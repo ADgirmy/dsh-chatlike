@@ -189,9 +189,9 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 
 ## 兼容性与验证
 
-- DSH `0.3.0-rc.2`（desktop profile），插件版本 `0.9.0`。
-- 自己实现依赖 DSH 内部接口：`sessionController.prompt`、surface-replace、`agent.phase` 轮次同步、会话消息投影、存储域和插件日志记录（`appendPluginRecord`）；DSH 升级后可能需要适配。
-- 当前测试：110 个逻辑、路由和 Client 模块测试通过；10 个针对真实 DSH surface 校验器的契约检查通过，包括原生操作日志记录、未完成错误回合及其重放、隐藏/恢复投影、子树删除载体、分支/原生载体、路径切换加后代复制、失败回滚和工具配对重放。
+- DSH `0.3.0-rc.3`（desktop profile），插件版本 `0.9.0`。
+- 自己实现依赖 DSH 内部接口：`sessionController.prompt`、surface-replace、`agent.phase` 轮次同步、会话消息投影、存储域、插件日志记录（`appendPluginRecord`）和槽位 owner 的 `TurnLocation` 结构；DSH 升级后可能需要适配。
+- 当前测试：111 个逻辑、路由和 Client 模块测试通过；10 个针对真实 DSH surface 校验器的契约检查通过，包括原生操作日志记录、未完成错误回合及其重放、隐藏/恢复投影、子树删除载体、分支/原生载体、路径切换加后代复制、失败回滚和工具配对重放。
 - 发布包注册 Host 条目 `dsh-chatlike`，并注册 Client 的 user-actions、assistant-actions、turn-tail、弹窗和隐藏行槽位；安装后请在插件页及插槽查看器中确认它们实际处于 active 状态。
 - 建议先在新建的小对话里测试：停止普通生成和分支重新生成、确认未完成版本保留且可编辑/重试；再测试原生重新生成过程中强制退出/重启后，重新打开会话能否恢复为回答版本、未完成版本或旧路径；然后测试隐藏一个版本并切到同轮其它版本、恢复隐藏版本、分别测试两种删除方式（含同轮多版本和后续消息），最后检查更早轮次的后续消息是否随父版本隐藏并能随旧版本恢复。不要在重要长对话中首次尝试，也不要在生成或切换期间收起重启、重载或禁用插件。
 - 如果页面上的按钮或文案没有出现，刷新当前的 DSH Web GUI 页面。
@@ -390,9 +390,9 @@ The fallback bypasses the agent loop and tools, stores only the final text as a 
 
 ## Compatibility and verification
 
-- DSH `0.3.0-rc.2` (desktop profile); plugin version `0.9.0`.
-- The implementation depends on internal DSH surfaces: `sessionController.prompt`, surface replacement, `agent.phase` turn sync, message projections, storage domains, and plugin log records (`appendPluginRecord`). A DSH upgrade may require changes.
-- 110 logic, route, and Client module tests pass; 10 contract checks against the real DSH surface validator pass, including the native operation journal record, an unfinished error turn and its replay, the hide/restore projection, subtree delete carriers, branch/native carriers, path switching with descendant copies, rollback, and paired-tool replay.
+- DSH `0.3.0-rc.3` (desktop profile); plugin version `0.9.0`.
+- The implementation depends on internal DSH surfaces: `sessionController.prompt`, surface replacement, `agent.phase` turn sync, message projections, storage domains, plugin log records (`appendPluginRecord`), and the `TurnLocation` slot-owner structure. A DSH upgrade may require changes.
+- 111 logic, route, and Client module tests pass; 10 contract checks against the real DSH surface validator pass, including the native operation journal record, an unfinished error turn and its replay, the hide/restore projection, subtree delete carriers, branch/native carriers, path switching with descendant copies, rollback, and paired-tool replay.
 - The package registers Host entry `dsh-chatlike` and Client slots for user-actions, assistant-actions, turn-tail, dialog, and hidden rows; confirm their actual active state in Plugin Manager and the Slot inspector after installation.
 - Test first in a new, small conversation: stop an ordinary generation and a branch regeneration and confirm the unfinished version remains editable and retryable; force-exit/restart during native regeneration and verify that reopening the session recovers an answer version, an unfinished version, or the old path; then hide one version and switch to sibling versions, restore it, try both delete modes with sibling versions and later messages, and check that earlier turns' descendants hide with the parent version and return with the old version. Do not try this first on an important long conversation, and do not restart/reload/disable the plugin during an operation that you are not prepared to test.
 - If controls or copy do not appear, refresh the DSH Web GUI page.

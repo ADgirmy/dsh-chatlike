@@ -1283,15 +1283,19 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function UnfinishedTurnActions({ sessionId, turn, controller, dialog, notice, t }) {
+    function UnfinishedTurnActions({ sessionId, turn: turnOwner, controller, dialog, notice, t }) {
       const state = useStore(controller)
       const [regenerating, setRegenerating] = useState(false)
       useEffect(() => {
         controller.ensureLoaded()
       }, [controller])
-      const entry = Object.entries(state.messages ?? {}).find(
-        ([, item]) => item?.role === 'user' && item.turn === turn,
-      )
+      // DSH passes a TurnLocation here; older builds passed its numeric turn.
+      const turn = typeof turnOwner === 'number' ? turnOwner : turnOwner?.turn
+      const entry = Number.isSafeInteger(turn)
+        ? Object.entries(state.messages ?? {}).find(
+          ([, item]) => item?.role === 'user' && item.turn === turn,
+        )
+        : undefined
       if (entry === undefined || state.writable !== true || entry[1].hostActions !== false) return null
       const [userMessageId, info] = entry
 

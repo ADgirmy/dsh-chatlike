@@ -188,6 +188,92 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   for (const cleanup of cleanups.reverse()) cleanup()
 })
 
+test('turn-tail fallback finds the numeric turn in a DSH TurnLocation owner', () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(entry) { loaded = entry },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) {
+      fn()
+      return () => {}
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const tail = registrations.find(item => item.key === 'conversation.chat.turnTail').value
+  const snapshot = {
+    writable: true,
+    busy: false,
+    pending: null,
+    messages: {
+      u3: {
+        role: 'user',
+        turn: 3,
+        hostActions: false,
+        unfinished: true,
+        hidden: false,
+        canHide: true,
+        canDelete: true,
+      },
+    },
+  }
+  const controller = {
+    get: () => snapshot,
+    subscribe: () => () => {},
+    ensureLoaded: () => {},
+  }
+  const call = turn => tail.component({
+    sessionId: 'session-x',
+    turn,
+    controller,
+    dialog: { set() {} },
+    notice: { set() {} },
+    t: key => key,
+  })
+  const labels = []
+  const visit = node => {
+    if (node === null || node === undefined) return
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child)
+      return
+    }
+    if (typeof node !== 'object') return
+    if (typeof node.props.label === 'string') labels.push(node.props.label)
+    if (node.children !== undefined) visit(node.children)
+  }
+  visit(call({ turn: 3, steps: [] }))
+  assert.ok(labels.includes('action.retry'))
+  assert.ok(labels.includes('action.hideTurn'))
+  assert.ok(labels.includes('action.deleteTurn'))
+  assert.equal(labels.includes('action.edit'), false)
+  assert.ok(call(3))
+})
+
 test('client controller starts a regenerate, polls until it finishes, and serializes mutations', async () => {
   let loaded
   const sandbox = {
