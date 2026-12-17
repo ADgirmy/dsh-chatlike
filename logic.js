@@ -1,0 +1,1200 @@
+// Pure session-log planning for dsh-chatlike.
+//
+// This module has no DeepSeek Harness imports so its behavior can be tested
+// with plain Node fixtures. Callers supply the current surface order produced
+// by the host's official foldSurface; the functions here only reason about
+// event brackets, message roles, text blocks, branch metadata, and the two
+// session records this plugin writes (variant overrides and delete carriers).
+
+export const PLUGIN_ID = 'dsh-chatlike'
+export const SOURCE_KIND = `plugin:${PLUGIN_ID}/delete`
+export const DELETE_OP = 'delete-turn'
+export const SHADOW_SOURCE_KIND = `plugin:${PLUGIN_ID}/shadow`
+export const SHADOW_OP = 'regenerate-turn'
+export const PATH_SWITCH_OP = 'switch-path'
+export const PLUGIN_SOURCE_PREFIX = `plugin:${PLUGIN_ID}/`
+export const VARIANT_RECORD_TYPE = `plugin:${PLUGIN_ID}/variant`
+export const VARIANT_VERSION = 1
+export const OPERATION_RECORD_TYPE = `plugin:${PLUGIN_ID}/operation`
+export const OPERATION_VERSION = 1
+export const VISIBILITY_VERSION = 2
+export const EXCHANGE_VERSION = 4
+export const VIRTUAL_ANSWER_PREFIX = 'dshcl-virtual-answer:'
+const HIDDEN_MESSAGE_TEXT = '\u200b'
+
+const EXPLICIT_TURN_TYPES = new Set([
+  'turn/start', 'turn/end', 'step/start', 'step/end',
+  'system/message', 'developer/message', 'assistant/message', 'assistant/attempt',
+  'tool/call', 'tool/result',
+])
+
+const BRANCH2_KINDS = new Set(['original', 'edit', 'regenerate', 'copy', 'unfinished'])
+
+/** A planning failure with a small machine-readable code. */
+export class LogicError extends Error {
+  constructor(code, message) {
+    super(message)
+    this.name = 'LogicError'
+    this.code = code
+  }
+}
+
+/**
+ * Mirror of the official surface fold for node order. Message projections do
+ * not change which nodes are present, so this local version is sufficient for
+ * reading a cold session; live sessions use their own authoritative surface.
+ */
+export function foldSurfaceNodes(events) {
+  const nodes = []
+  const replacements = []
+  for (const event of events) {
+    const op = event.surfaceOp
+    if (op === undefined) continue
+    if (op === 'append') {
+      nodes.push(event.seq)
+      continue
+    }
+    if (op === null || typeof op !== 'object' || op.op !== 'replace') continue
+    const startIdx = nodes.indexOf(op.startSeq)
+    const endIdx = nodes.indexOf(op.endSeq)
+    if (startIdx === -1 || endIdx === -1 || startIdx > endIdx) continue
+    const shadowed = nodes.slice(startIdx, endIdx + 1)
+    nodes.splice(startIdx, endIdx - startIdx + 1, event.seq)
+    replacements.push({ seq: event.seq, startSeq: op.startSeq, endSeq: op.endSeq, shadowed })
+  }
+  return { nodes, replacements }
+}
+
+/**
+ * Index the turn brackets and event coordinates of one contiguous log.
+ * Explicit event turn coordinates win; turn-less messages inherit the bracket
+ * that encloses them.
+ */
+export function indexEvents(events) {
+  const bySeq = new Map()
+  for (const event of events) bySeq.set(event.seq, event)
+  const turnOf = new Map()
+  const brackets = []
+  let current
+  for (const event of events) {
+    if (event.type === 'turn/start') {
+      const turn = event.data?.turn
+      current = { turn, startSeq: event.seq, endSeq: undefined }
+      brackets.push(current)
+      if (typeof turn === 'number') turnOf.set(event.seq, turn)
+      continue
+    }
+    if (event.type === 'turn/end') {
+      const turn = event.data?.turn
+      if (typeof turn === 'number') turnOf.set(event.seq, turn)
+      if (current !== undefined && (turn === undefined || turn === current.turn)) {
+        current.endSeq = event.seq
+        current = undefined
+      } else if (typeof turn === 'number') {
+        for (let i = brackets.length - 1; i >= 0; i -= 1) {
+          if (brackets[i].turn === turn && brackets[i].endSeq === undefined) {
+            brackets[i].endSeq = event.seq
+            break
+          }
+        }
+      }
+      continue
+    }
+    let turn
+    if (EXPLICIT_TURN_TYPES.has(event.type) && typeof event.data?.turn === 'number') {
+      turn = event.data.turn
+    } else {
+      turn = current?.turn
+    }
+    if (typeof turn === 'number') turnOf.set(event.seq, turn)
+  }
+  return { bySeq, turnOf, brackets }
+}
+
+/** Highest turn number opened in the log, or 0 for an empty log. */
+export function maxTurnOf(index) {
+  let max = 0
+  for (const bracket of index.brackets) {
+    if (typeof bracket.turn === 'number' && bracket.turn > max) max = bracket.turn
+  }
+  return max
+}
+
+/**
+ * Locate the turn bracket containing one event, preferring one with the
+ * requested turn when several brackets reuse a number.
+ */
+export function bracketFor(index, seq, turn) {
+  let fallback
+  for (const bracket of index.brackets) {
+    if (typeof bracket.startSeq !== 'number') continue
+    const end = bracket.endSeq ?? Number.POSITIVE_INFINITY
+    if (seq < bracket.startSeq || seq > end) continue
+    if (turn === undefined || bracket.turn === turn) {
+      if (turn !== undefined && bracket.turn === turn) return bracket
+      fallback ??= bracket
+    }
+  }
+  if (fallback !== undefined) return fallback
+  if (turn !== undefined) {
+    for (let i = index.brackets.length - 1; i >= 0; i -= 1) {
+      if (index.brackets[i].turn === turn) return index.brackets[i]
+    }
+  }
+  return undefined
+}
+
+/**
+ * Current surface messages addressable by this plugin.
+ * Human prompts use source.kind === 'user'; assistant replies use their durable
+ * message id. Branch data and client actions key off these ids.
+ */
+export function surfaceMessages(surfaceNodes, index) {
+  const out = []
+  for (const seq of surfaceNodes) {
+    const event = index.bySeq.get(seq)
+    if (event === undefined) continue
+    if (event.type === 'user/message') {
+      if (event.data?.source?.kind !== 'user' || typeof event.data.id !== 'string') continue
+      const turn = index.turnOf.get(seq)
+      if (typeof turn !== 'number') continue
+      out.push({ messageId: event.data.id, role: 'user', turn, seq, event })
+      continue
+    }
+    if (event.type === 'assistant/message') {
+      const messageId = event.data?.message?.id
+      const turn = typeof event.data?.turn === 'number' ? event.data.turn : index.turnOf.get(seq)
+      if (typeof messageId !== 'string' || typeof turn !== 'number') continue
+      out.push({ messageId, role: 'assistant', turn, seq, event })
+    }
+  }
+  return out
+}
+
+/** Map durable message ids to their current surface coordinates. */
+export function messageIndex(surfaceNodes, index) {
+  const map = new Map()
+  for (const item of surfaceMessages(surfaceNodes, index)) map.set(item.messageId, item)
+  return map
+}
+
+/** The current human prompt of one turn, when it is still on the surface. */
+export function humanPromptOfTurn(surfaceNodes, turn, index) {
+  for (const item of surfaceMessages(surfaceNodes, index)) {
+    if (item.role === 'user' && item.turn === turn) return item
+  }
+  return undefined
+}
+
+/**
+ * The message text a branch action targets. Assistant messages carry their
+ * durable payload under data.message; user messages carry it directly.
+ */
+export function messageContentOf(item) {
+  if (item.role === 'user') return item.event.data?.content
+  return item.event.data?.message?.content
+}
+
+/** Every surface node that belongs to one turn, excluding the system head. */
+export function turnMembers(surfaceNodes, turn, index) {
+  const members = []
+  for (let i = 0; i < surfaceNodes.length; i += 1) {
+    const event = index.bySeq.get(surfaceNodes[i])
+    if (event === undefined || event.type === 'system/message') continue
+    if (index.turnOf.get(event.seq) === turn) members.push({ index: i, seq: event.seq })
+  }
+  return members
+}
+
+/**
+ * Plan deletion of a message turn and every later visible turn. The returned
+ * surface range runs from the target turn through the current tail, so all
+ * visible descendant branches leave the model surface together. The system
+ * prompt at surface node 0 is never part of the range.
+ * @param surfaceNodes - current surface node sequences.
+ * @param turn - target turn number.
+ * @param index - `indexEvents()` result.
+ * @returns range, shadowed sequences, and turns the client should hide.
+ */
+export function planSubtreeDelete(surfaceNodes, turn, index) {
+  const members = turnMembers(surfaceNodes, turn, index)
+  if (members.length === 0) throw new LogicError('nothing-to-delete', 'this turn has no surface content left')
+  let start = members[0].index
+  const head = index.bySeq.get(surfaceNodes[0])
+  if (start === 0 && head?.type === 'system/message') start = 1
+  if (start > surfaceNodes.length - 1 || !members.some(member => member.index >= start)) {
+    throw new LogicError('nothing-to-delete', 'the turn only contains a protected system node')
+  }
+  const shadowedSeqs = surfaceNodes.slice(start)
+  if (shadowedSeqs.length === 0) throw new LogicError('nothing-to-delete', 'the turn has no deletable range')
+  const deletedTurns = new Set([turn])
+  for (const seq of shadowedSeqs) {
+    const owner = index.turnOf.get(seq)
+    if (typeof owner === 'number' && owner > 0) deletedTurns.add(owner)
+  }
+  return {
+    turn,
+    startSeq: shadowedSeqs[0],
+    endSeq: shadowedSeqs[shadowedSeqs.length - 1],
+    shadowedSeqs,
+    deletedTurns: [...deletedTurns].sort((a, b) => a - b),
+    memberSeqs: members.map(member => member.seq),
+  }
+}
+
+/**
+ * Plan deletion of one visible turn without the turns that follow it. The
+ * protected system prompt at surface node 0 is excluded and any unexpected
+ * foreign turn inside the target range is a consistency failure.
+ * @param surfaceNodes - current surface node sequences.
+ * @param turn - target turn number.
+ * @param index - `indexEvents()` result.
+ * @returns the single-turn range and the one turn the client should hide.
+ */
+export function planSingleTurnDelete(surfaceNodes, turn, index) {
+  const members = turnMembers(surfaceNodes, turn, index)
+  if (members.length === 0) throw new LogicError('nothing-to-delete', 'this turn has no surface content left')
+  let start = members[0].index
+  const end = members[members.length - 1].index
+  const head = index.bySeq.get(surfaceNodes[0])
+  if (start === 0 && head?.type === 'system/message') start = 1
+  if (start > end) throw new LogicError('nothing-to-delete', 'the turn only contains a protected system node')
+  for (let i = start; i <= end; i += 1) {
+    const event = index.bySeq.get(surfaceNodes[i])
+    if (event === undefined) continue
+    const owner = index.turnOf.get(event.seq)
+    if (typeof owner === 'number' && owner !== turn && event.type !== 'system/message') {
+      throw new LogicError('foreign-turn', 'the single-turn range would remove content from another turn')
+    }
+  }
+  const shadowedSeqs = surfaceNodes.slice(start, end + 1)
+  if (shadowedSeqs.length === 0) throw new LogicError('nothing-to-delete', 'the turn has no deletable range')
+  return {
+    turn,
+    startSeq: shadowedSeqs[0],
+    endSeq: shadowedSeqs[shadowedSeqs.length - 1],
+    shadowedSeqs,
+    deletedTurns: [turn],
+    memberSeqs: members.map(member => member.seq),
+  }
+}
+
+/** The turn-less silent carrier that retires one subtree and its visible turns. */
+export function deleteTurnsCarrier(turns, messageId) {
+  const deletedTurns = [...new Set(turns.filter(value => (
+    typeof value === 'number' && Number.isInteger(value) && value > 0
+  )))].sort((a, b) => a - b)
+  if (deletedTurns.length === 0) throw new LogicError('nothing-to-delete', 'no turns were selected for deletion')
+  return {
+    id: messageId,
+    role: 'user',
+    content: [{ type: 'text', text: '\u200b' }],
+    source: {
+      kind: SOURCE_KIND,
+      op: DELETE_OP,
+      deletedTurns,
+    },
+  }
+}
+
+/**
+ * The turn-free silent carrier that temporarily hides a target prompt and
+ * everything after it while the official agent loop regenerates a reply.
+ * `maskedTurns` is what the client hides; the carrier itself is a replacement
+ * user message with no readable text and is not an input-message Chat node.
+ */
+export function shadowCarrier(input) {
+  return {
+    id: input.id,
+    role: 'user',
+    content: [{ type: 'text', text: '\u200b' }],
+    source: {
+      kind: SHADOW_SOURCE_KIND,
+      op: SHADOW_OP,
+      branchOperationId: input.operationId,
+      branchRequestId: input.requestId,
+      targetPromptSeq: input.targetPromptSeq,
+      targetAssistantSeq: input.targetAssistantSeq,
+      targetTurn: input.targetTurn,
+      maskedTurns: [...input.maskedTurns],
+    },
+  }
+}
+
+/** The turn-free silent carrier that swaps one branch's descendant surface path. */
+export function pathSwitchCarrier(input) {
+  return {
+    id: input.id,
+    role: 'user',
+    content: [{ type: 'text', text: '\u200b' }],
+    source: {
+      kind: SHADOW_SOURCE_KIND,
+      op: PATH_SWITCH_OP,
+      branchOperationId: input.operationId,
+      targetPromptSeq: input.targetPromptSeq,
+      targetAssistantSeq: input.targetAssistantSeq,
+      targetTurn: input.targetTurn,
+      maskedTurns: [...input.maskedTurns],
+    },
+  }
+}
+
+/** Whether this event is one of this plugin's silent surface carriers. */
+export function isPluginCarrier(event) {
+  if (event?.type !== 'user/message') return false
+  const source = event.data?.source
+  return typeof source?.kind === 'string' && source.kind.startsWith(PLUGIN_SOURCE_PREFIX)
+}
+
+/** Turns hidden by this plugin's delete carriers, rebuilt from the raw log. */
+export function hiddenTurns(events) {
+  const turns = new Set()
+  for (const event of events) {
+    if (event.type !== 'user/message') continue
+    const source = event.data?.source
+    if (source?.kind === SOURCE_KIND && source?.op === DELETE_OP) {
+      if (Array.isArray(source.deletedTurns)) {
+        for (const value of source.deletedTurns) {
+          if (typeof value === 'number' && Number.isInteger(value) && value > 0) turns.add(value)
+        }
+      } else if (typeof source.deleteTurn === 'number' && Number.isInteger(source.deleteTurn) && source.deleteTurn > 0) {
+        turns.add(source.deleteTurn)
+      }
+      continue
+    }
+    if (source?.kind === SHADOW_SOURCE_KIND
+      && (source?.op === SHADOW_OP || source?.op === PATH_SWITCH_OP)
+      && Array.isArray(source.maskedTurns)) {
+      for (const value of source.maskedTurns) {
+        if (typeof value === 'number' && Number.isInteger(value) && value > 0) turns.add(value)
+      }
+    }
+  }
+  return [...turns].sort((a, b) => a - b)
+}
+
+/** Whether a turn is open or a compaction transaction is unfinished. */
+export function isBusyEvents(events) {
+  let open = 0
+  let compacting = false
+  for (const event of events) {
+    if (event.type === 'turn/start') open += 1
+    else if (event.type === 'turn/end') open = Math.max(0, open - 1)
+    else if (event.type === 'compaction/start') compacting = true
+    else if (event.type === 'compaction/end') compacting = false
+  }
+  return open > 0 || compacting
+}
+
+/** Concatenated readable text of content blocks. */
+export function extractText(content) {
+  if (!Array.isArray(content)) return ''
+  const parts = []
+  for (const block of content) {
+    if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text)
+  }
+  return parts.join('\n\n')
+}
+
+/** Whether any text block currently carries non-whitespace text. */
+export function hasNonEmptyText(content) {
+  if (!Array.isArray(content)) return false
+  return content.some(block => block?.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '')
+}
+
+/** Number of content blocks the text editor leaves untouched. */
+export function nonTextCount(content) {
+  if (!Array.isArray(content)) return 0
+  let count = 0
+  for (const block of content) {
+    if (block?.type !== 'text') count += 1
+  }
+  return count
+}
+
+/** Number of text blocks in one message body. */
+export function textBlockCount(content) {
+  if (!Array.isArray(content)) return 0
+  let count = 0
+  for (const block of content) {
+    if (block?.type === 'text') count += 1
+  }
+  return count
+}
+
+/**
+ * Replace the body text without moving any block when exactly one text block
+ * exists. Returns undefined when the body cannot be edited in place without
+ * reordering content.
+ */
+export function replaceSingleTextBlock(content, text) {
+  if (!Array.isArray(content) || textBlockCount(content) !== 1) return undefined
+  return content.map(block => (block?.type === 'text' ? { ...block, text } : block))
+}
+
+/**
+ * Replace the body text in place. A body with no text block gains one at the
+ * end. Multiple text blocks are rejected because collapsing them would move
+ * every non-text block between and after them.
+ */
+export function replaceTextContent(content, text) {
+  const source = Array.isArray(content) ? content : []
+  const count = textBlockCount(source)
+  if (count > 1) {
+    throw new LogicError(
+      'multiple-text-blocks',
+      'Messages with several text blocks cannot be edited without changing their block order.',
+    )
+  }
+  if (count === 1) return source.map(block => (block?.type === 'text' ? { ...block, text } : block))
+  return [...source, { type: 'text', text }]
+}
+
+/**
+ * The closing assistant message of one completed turn: the last durable,
+ * non-interrupted surface assistant message carrying readable text.
+ * @param messages - `surfaceMessages()` result.
+ * @param turn - turn number.
+ * @returns the closing message item, or undefined.
+ */
+export function closingAssistantOfTurn(messages, turn) {
+  let closing
+  for (const item of messages) {
+    if (item.role !== 'assistant' || item.turn !== turn) continue
+    if (!hasNonEmptyText(item.event?.data?.message?.content)) continue
+    closing = item
+  }
+  return closing
+}
+
+/** Whether a closing anchor is a synthetic unfinished answer (no durable assistant message). */
+export function isVirtualAnswerMessageId(messageId) {
+  return typeof messageId === 'string' && messageId.startsWith(VIRTUAL_ANSWER_PREFIX)
+}
+
+function virtualAnswerOfTurn(prompt, endSeq) {
+  const messageId = `${VIRTUAL_ANSWER_PREFIX}${prompt.turn}:${endSeq}`
+  return {
+    messageId,
+    role: 'assistant',
+    turn: prompt.turn,
+    seq: endSeq,
+    virtual: true,
+    event: {
+      type: 'assistant/message',
+      seq: endSeq,
+      data: {
+        turn: prompt.turn,
+        step: 0,
+        interrupted: true,
+        virtual: true,
+        message: {
+          id: messageId,
+          role: 'assistant',
+          content: [],
+        },
+      },
+    },
+  }
+}
+
+/**
+ * Resolve the answer anchor of a closed turn for branch history and UI state.
+ *
+ * A reply with readable text is preferred so the host can render its normal
+ * action row (including interrupted partials that already contain text).
+ * A turn that stopped after producing only reasoning/tool blocks still uses
+ * its durable assistant message. A turn with no durable assistant message at
+ * all receives a virtual, empty unfinished answer anchored at its turn end.
+ */
+export function answerAnchorOfTurn(messages, turn, index) {
+  const primary = closingAssistantOfTurn(messages, turn)
+  if (primary !== undefined) return primary
+  let fallback
+  for (const item of messages) {
+    if (item.role === 'assistant' && item.turn === turn) fallback = item
+  }
+  if (fallback !== undefined) return fallback
+  if (index === undefined) return undefined
+  const prompt = messages.find(item => item.role === 'user' && item.turn === turn)
+  if (prompt === undefined) return undefined
+  const endSeq = bracketFor(index, prompt.seq, turn)?.endSeq
+  if (endSeq === undefined) return undefined
+  return virtualAnswerOfTurn(prompt, endSeq)
+}
+
+// ---------------------------------------------------------------------------
+// Message-projection records
+// ---------------------------------------------------------------------------
+
+function parseVariantTargetBase(target, seen) {
+  if (target === null || typeof target !== 'object' || Array.isArray(target)) {
+    throw new LogicError('invalid-variant-record', 'variant target must be an object')
+  }
+  if (!Number.isSafeInteger(target.seq) || target.seq < 0) {
+    throw new LogicError('invalid-variant-record', 'variant target seq must be a non-negative safe integer')
+  }
+  if (typeof target.messageId !== 'string' || target.messageId === '') {
+    throw new LogicError('invalid-variant-record', 'variant target messageId must be a nonempty string')
+  }
+  if (seen.has(target.seq)) {
+    throw new LogicError('invalid-variant-record', 'variant targets must not repeat a sequence')
+  }
+  seen.add(target.seq)
+  return { seq: target.seq, messageId: target.messageId }
+}
+
+/**
+ * Validate one variant or visibility record payload.
+ * Version 1 records replace body text. Version 2 records either hide their
+ * target messages from the model or restore them.
+ * @param data - record payload.
+ * @returns normalized record (`{ version: 1, targets }` or
+ *   `{ version: 2, mode: 'hide' | 'show', targets }`).
+ * @throws when malformed.
+ */
+export function parseVariantRecordData(data) {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    throw new LogicError('invalid-variant-record', 'variant record data must be an object')
+  }
+  if (data.version !== VARIANT_VERSION && data.version !== VISIBILITY_VERSION) {
+    throw new LogicError('invalid-variant-record', `unsupported variant record version: ${String(data.version)}`)
+  }
+  if (!Array.isArray(data.targets) || data.targets.length === 0) {
+    throw new LogicError('invalid-variant-record', 'variant record targets must be a nonempty array')
+  }
+  if (data.version === VISIBILITY_VERSION) {
+    if (data.mode !== 'hide' && data.mode !== 'show') {
+      throw new LogicError('invalid-variant-record', 'visibility record mode must be hide or show')
+    }
+    const seen = new Set()
+    const targets = data.targets.map(target => parseVariantTargetBase(target, seen))
+    return { version: VISIBILITY_VERSION, mode: data.mode, targets }
+  }
+  const seen = new Set()
+  const targets = data.targets.map((target) => {
+    const base = parseVariantTargetBase(target, seen)
+    if (typeof target.text !== 'string') {
+      throw new LogicError('invalid-variant-record', 'variant target text must be a string')
+    }
+    return { ...base, text: target.text }
+  })
+  return { version: VARIANT_VERSION, targets }
+}
+
+/**
+ * Build a validated variant record payload.
+ * @param targets - `[{ seq, messageId, text }]`.
+ * @returns the payload for `appendPluginRecord`.
+ */
+export function buildVariantRecordData(targets) {
+  return parseVariantRecordData({ version: VARIANT_VERSION, targets })
+}
+
+/**
+ * Build a validated message-visibility projection payload.
+ * @param mode - `hide` removes the target messages from model input; `show`
+ *   restores their recorded messages.
+ * @param targets - `[{ seq, messageId }]`.
+ * @returns the payload for `appendPluginRecord`.
+ */
+export function buildVisibilityRecordData(mode, targets) {
+  return parseVariantRecordData({ version: VISIBILITY_VERSION, mode, targets })
+}
+
+/** Extract the durable message payload carried by a surface event. */
+function messageOfSurfaceEvent(event) {
+  if (event?.type === 'user/message') return event.data
+  if (event?.type === 'assistant/message') return event.data?.message
+  return undefined
+}
+
+/** Extract the payload of every message-producing surface event. */
+function surfaceMessageOfEvent(event) {
+  if (event?.type === 'user/message') return event.data
+  if (event?.type === 'assistant/message'
+    || event?.type === 'tool/result'
+    || event?.type === 'system/message'
+    || event?.type === 'developer/message') {
+    return event.data?.message
+  }
+  return undefined
+}
+
+/** Whether a surface event derives one model-facing message. */
+function contributesModelMessage(event, message) {
+  if (message === undefined || message === null || !Array.isArray(message.content)) return false
+  if (event.type === 'assistant/message'
+    || event.type === 'system/message'
+    || event.type === 'developer/message') {
+    return message.content.length > 0
+  }
+  return event.type === 'user/message' || event.type === 'tool/result'
+}
+
+/**
+ * A content-free stand-in for one hidden message. Tool/system/developer
+ * entries become empty user turns so no dangling tool-call protocol remains;
+ * user and assistant turns keep their role, a stable id, and clean sources.
+ */
+function hiddenMessageFor(event, message) {
+  const content = [{ type: 'text', text: HIDDEN_MESSAGE_TEXT }]
+  if (event.type === 'assistant/message') {
+    const source = message.source
+    const provider = typeof source?.provider === 'string' && source.provider !== '' ? source.provider : 'hidden'
+    const model = typeof source?.model === 'string' && source.model !== '' ? source.model : 'hidden'
+    return { id: message.id, role: 'assistant', content, source: { kind: 'model', provider, model } }
+  }
+  return {
+    id: message.id,
+    role: 'user',
+    content,
+    source: { kind: 'user' },
+  }
+}
+
+/**
+ * Replace a message's single text block without changing its identity, block
+ * order, source metadata, or replay metadata. Returns undefined when the target
+ * message is not a current user/assistant message with exactly one text block.
+ */
+export function applyVariantContent(event, previous, text) {
+  const base = previous ?? messageOfSurfaceEvent(event)
+  if (base === undefined || base === null || typeof base !== 'object') return undefined
+  if (!Array.isArray(base.content)) return undefined
+  const content = replaceSingleTextBlock(base.content, text)
+  if (content === undefined) return undefined
+  return { ...base, content }
+}
+
+/**
+ * Interpret one of this plugin's variant records against the surface fold
+ * context. Pure and non-throwing: an invalid record or a target that is no
+ * longer on the surface is skipped.
+ * @param data - record payload.
+ * @param context - host projection context.
+ * @returns map of changed messages keyed by the target sequence.
+ */
+export function projectVariantData(data, context) {
+  const out = new Map()
+  let record
+  try {
+    record = parseVariantRecordData(data)
+  } catch {
+    return out
+  }
+  const nodes = context !== null && typeof context === 'object' && context.nodes !== undefined ? context.nodes : []
+  const events = context !== null && typeof context === 'object' && context.events !== undefined ? context.events : []
+  const baseSeq = typeof context?.baseSeq === 'number' ? context.baseSeq : 0
+  const previousMessages = context?.messages
+  const nodeSet = new Set(nodes)
+  const visibility = record.version === VISIBILITY_VERSION
+  for (const target of record.targets) {
+    if (!nodeSet.has(target.seq)) continue
+    const sourceIndex = target.seq - baseSeq
+    if (!Number.isSafeInteger(sourceIndex) || sourceIndex < 0) continue
+    const event = events[sourceIndex]
+    if (event === undefined) continue
+    const message = visibility ? surfaceMessageOfEvent(event) : messageOfSurfaceEvent(event)
+    if (message === undefined || String(message.id) !== target.messageId) continue
+    if (visibility) {
+      if (!contributesModelMessage(event, message)) continue
+      out.set(target.seq, record.mode === 'hide' ? hiddenMessageFor(event, message) : message)
+      continue
+    }
+    const previous = typeof previousMessages?.get === 'function' ? previousMessages.get(target.seq) : undefined
+    const next = applyVariantContent(event, previous, target.text)
+    if (next !== undefined) out.set(target.seq, next)
+  }
+  return out
+}
+
+/**
+ * Message events that belong to one completed turn and contribute model
+ * input. The range starts at the human prompt and ends at the turn's closing
+ * event, so a global system prompt or an earlier turn never becomes a target.
+ * @param surfaceNodes - current surface node sequences.
+ * @param index - `indexEvents()` result.
+ * @param exchange - stored exchange record with current anchors.
+ * @returns `[{ seq, messageId }]` in surface order.
+ */
+export function visibilityTargetsForExchange(surfaceNodes, index, exchange) {
+  const promptEvent = index?.bySeq?.get?.(exchange?.userSeq)
+  const closingEvent = index?.bySeq?.get?.(exchange?.assistantSeq)
+  const virtual = isVirtualAnswerMessageId(exchange?.assistantMessageId)
+  if (promptEvent?.type !== 'user/message' || (!virtual && closingEvent?.type !== 'assistant/message')) {
+    throw new LogicError('nothing-to-hide', 'the exchange does not have current user and assistant anchors')
+  }
+  if (index.turnOf.get(exchange.userSeq) !== exchange.turn
+    || index.turnOf.get(exchange.assistantSeq) !== exchange.turn) {
+    throw new LogicError('nothing-to-hide', 'the exchange anchors do not belong to its recorded turn')
+  }
+  const bracket = bracketFor(index, exchange.userSeq, exchange.turn)
+  if (bracket?.endSeq === undefined) {
+    throw new LogicError('nothing-to-hide', 'the exchange turn is not complete')
+  }
+  const targets = []
+  for (const seq of surfaceNodes) {
+    if (typeof seq !== 'number' || seq < exchange.userSeq || seq > bracket.endSeq) continue
+    const event = index.bySeq.get(seq)
+    if (event === undefined || isPluginCarrier(event)) continue
+    const message = surfaceMessageOfEvent(event)
+    if (!contributesModelMessage(event, message)) continue
+    if (typeof message.id !== 'string' || message.id === '') continue
+    targets.push({ seq, messageId: message.id })
+  }
+  if (!targets.some(target => target.seq === exchange.userSeq)
+    || (!virtual && !targets.some(target => target.seq === exchange.assistantSeq))) {
+    throw new LogicError('nothing-to-hide', 'the exchange messages are not on the current surface')
+  }
+  return targets
+}
+
+/** Message projection definition for the variant record type. */
+export function variantProjection() {
+  return {
+    type: VARIANT_RECORD_TYPE,
+    project(event, context) {
+      try {
+        return projectVariantData(event?.data, context)
+      } catch {
+        return new Map()
+      }
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Branch exchange records
+// ---------------------------------------------------------------------------
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function requireString(value, label) {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new LogicError('invalid-exchange-record', `${label} must be a nonempty string`)
+  }
+  return value
+}
+
+function requireTextString(value, label) {
+  if (typeof value !== 'string') {
+    throw new LogicError('invalid-exchange-record', `${label} must be a string`)
+  }
+  return value
+}
+
+function requireTime(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new LogicError('invalid-exchange-record', `${label} must be a finite number`)
+  }
+  return value
+}
+
+function requireSeq(value, label) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new LogicError('invalid-exchange-record', `${label} must be a non-negative safe integer`)
+  }
+  return value
+}
+
+function parseBranch2(record, label) {
+  if (!isRecord(record)) throw new LogicError('invalid-exchange-record', `${label} must be an object`)
+  const id = requireString(record.id, `${label}.id`)
+  const kind = typeof record.kind === 'string' && BRANCH2_KINDS.has(record.kind)
+    ? record.kind
+    : (() => { throw new LogicError('invalid-exchange-record', `${label}.kind is invalid`) })()
+  return {
+    id,
+    kind,
+    text: requireTextString(record.text, `${label}.text`),
+    createdAt: requireTime(record.createdAt, `${label}.createdAt`),
+  }
+}
+
+function parseBranch1(record, label) {
+  if (!isRecord(record)) throw new LogicError('invalid-exchange-record', `${label} must be an object`)
+  const id = requireString(record.id, `${label}.id`)
+  const text = requireTextString(record.text, `${label}.text`)
+  const createdAt = requireTime(record.createdAt, `${label}.createdAt`)
+  if (!Array.isArray(record.branch2s) || record.branch2s.length === 0) {
+    throw new LogicError('invalid-exchange-record', `${label}.branch2s must be nonempty`)
+  }
+  const branch2s = record.branch2s.map((entry, index) => parseBranch2(entry, `${label}.branch2s[${index}]`))
+  const activeBranch2Id = requireString(record.activeBranch2Id, `${label}.activeBranch2Id`)
+  if (!branch2s.some(entry => entry.id === activeBranch2Id)) {
+    throw new LogicError('invalid-exchange-record', `${label}.activeBranch2Id does not name a branch2`)
+  }
+  return { id, text, createdAt, activeBranch2Id, branch2s }
+}
+
+function parseHiddenPairs(branch1s, value) {
+  if (!Array.isArray(value)) {
+    throw new LogicError('invalid-exchange-record', 'hiddenPairs must be an array')
+  }
+  const seen = new Set()
+  return value.map((entry, index) => {
+    const label = `hiddenPairs[${index}]`
+    if (!isRecord(entry)) throw new LogicError('invalid-exchange-record', `${label} must be an object`)
+    const branch1Id = requireString(entry.branch1Id, `${label}.branch1Id`)
+    const branch2Id = requireString(entry.branch2Id, `${label}.branch2Id`)
+    const branch1 = branch1s.find(candidate => candidate.id === branch1Id)
+    if (branch1 === undefined || !branch1.branch2s.some(candidate => candidate.id === branch2Id)) {
+      throw new LogicError('invalid-exchange-record', `${label} does not name existing question and answer versions`)
+    }
+    const key = `${branch1Id}\u0000${branch2Id}`
+    if (seen.has(key)) {
+      throw new LogicError('invalid-exchange-record', `${label} duplicates another hidden pair`)
+    }
+    seen.add(key)
+    return { branch1Id, branch2Id }
+  })
+}
+
+/**
+ * Validate one persisted exchange record and return a normalized copy.
+ * @param record - storage value.
+ * @returns normalized exchange record.
+ * @throws when malformed.
+ */
+export function parseExchangeRecord(record) {
+  if (!isRecord(record)) throw new LogicError('invalid-exchange-record', 'exchange record must be an object')
+  if (record.version !== 1 && record.version !== 2 && record.version !== 3 && record.version !== EXCHANGE_VERSION) {
+    throw new LogicError('invalid-exchange-record', `unsupported exchange record version: ${String(record.version)}`)
+  }
+  const id = requireString(record.id, 'id')
+  const sessionId = requireString(record.sessionId, 'sessionId')
+  const turn = Number.isSafeInteger(record.turn) && record.turn > 0
+    ? record.turn
+    : (() => { throw new LogicError('invalid-exchange-record', 'turn must be a positive integer') })()
+  const createdAt = requireTime(record.createdAt, 'createdAt')
+  const updatedAt = requireTime(record.updatedAt, 'updatedAt')
+  const userSeq = requireSeq(record.userSeq, 'userSeq')
+  const userMessageId = requireString(record.userMessageId, 'userMessageId')
+  const assistantSeq = requireSeq(record.assistantSeq, 'assistantSeq')
+  const assistantMessageId = requireString(record.assistantMessageId, 'assistantMessageId')
+  if (!Array.isArray(record.branch1s) || record.branch1s.length === 0) {
+    throw new LogicError('invalid-exchange-record', 'branch1s must be nonempty')
+  }
+  const branch1s = record.branch1s.map((entry, index) => parseBranch1(entry, `branch1s[${index}]`))
+  const activeBranch1Id = requireString(record.activeBranch1Id, 'activeBranch1Id')
+  if (!branch1s.some(entry => entry.id === activeBranch1Id)) {
+    throw new LogicError('invalid-exchange-record', 'activeBranch1Id does not name a branch1')
+  }
+  const base = {
+    version: record.version,
+    id,
+    sessionId,
+    turn,
+    createdAt,
+    updatedAt,
+    userSeq,
+    userMessageId,
+    assistantSeq,
+    assistantMessageId,
+    activeBranch1Id,
+    branch1s,
+  }
+  if (record.version === 1) return base
+  const parentBranch2Id = record.parentBranch2Id
+  if (parentBranch2Id !== null
+    && (typeof parentBranch2Id !== 'string' || parentBranch2Id.length === 0)) {
+    throw new LogicError('invalid-exchange-record', 'parentBranch2Id must be null or a nonempty string')
+  }
+  if (record.version === 2) return { ...base, parentBranch2Id }
+  if (record.version === 3) {
+    if (typeof record.hidden !== 'boolean') {
+      throw new LogicError('invalid-exchange-record', 'hidden must be a boolean')
+    }
+    return { ...base, parentBranch2Id, hidden: record.hidden }
+  }
+  return { ...base, parentBranch2Id, hiddenPairs: parseHiddenPairs(branch1s, record.hiddenPairs) }
+}
+
+/**
+ * Build the initial exchange record from the original prompt and reply texts.
+ * @param input - anchors, texts, ids, and timestamp.
+ * @returns a valid exchange record.
+ */
+export function createExchangeRecord(input) {
+  const {
+    id, sessionId, turn, userSeq, userMessageId, assistantSeq, assistantMessageId,
+    userText, assistantText, branch1Id, branch2Id, branch2Kind = 'original',
+    parentBranch2Id = null, now,
+  } = input
+  const record = {
+    version: EXCHANGE_VERSION,
+    id,
+    sessionId,
+    turn,
+    createdAt: now,
+    updatedAt: now,
+    userSeq,
+    userMessageId,
+    assistantSeq,
+    assistantMessageId,
+    activeBranch1Id: branch1Id,
+    parentBranch2Id,
+    hiddenPairs: [],
+    branch1s: [{
+      id: branch1Id,
+      text: userText,
+      createdAt: now,
+      activeBranch2Id: branch2Id,
+      branch2s: [{ id: branch2Id, kind: branch2Kind, text: assistantText, createdAt: now }],
+    }],
+  }
+  return parseExchangeRecord(record)
+}
+
+/** The selected branch1 of one valid exchange record. */
+export function activeBranch1Of(exchange) {
+  return exchange.branch1s.find(entry => entry.id === exchange.activeBranch1Id)
+}
+
+/** The selected branch2 inside one branch1. */
+export function activeBranch2Of(branch1) {
+  return branch1?.branch2s?.find(entry => entry.id === branch1.activeBranch2Id)
+}
+
+/** 0-based index of the active branch1, or -1. */
+export function branch1IndexOf(exchange) {
+  return exchange.branch1s.findIndex(entry => entry.id === exchange.activeBranch1Id)
+}
+
+/** 0-based index of the active branch2, or -1. */
+export function branch2IndexOf(branch1) {
+  return branch1?.branch2s?.findIndex(entry => entry.id === branch1.activeBranch2Id) ?? -1
+}
+
+/**
+ * The hidden question+answer pairs of an exchange. Version 4 stores the pairs
+ * directly; version 3's whole-turn `hidden` flag is interpreted as the pair
+ * that was selected when that record was migrated.
+ */
+export function hiddenPairsOf(exchange) {
+  if (Array.isArray(exchange?.hiddenPairs)) {
+    return exchange.hiddenPairs.map(pair => ({
+      branch1Id: pair.branch1Id,
+      branch2Id: pair.branch2Id,
+    }))
+  }
+  if (exchange?.hidden === true) {
+    const branch1 = activeBranch1Of(exchange)
+    const branch2 = activeBranch2Of(branch1)
+    if (branch1 !== undefined && branch2 !== undefined) {
+      return [{ branch1Id: branch1.id, branch2Id: branch2.id }]
+    }
+  }
+  return []
+}
+
+/** Whether the currently selected question+answer pair is hidden from the model. */
+export function isActivePairHidden(exchange) {
+  const branch1 = activeBranch1Of(exchange)
+  const branch2 = activeBranch2Of(branch1)
+  if (branch1 === undefined || branch2 === undefined) return false
+  return hiddenPairsOf(exchange).some(pair => (
+    pair.branch1Id === branch1.id && pair.branch2Id === branch2.id
+  ))
+}
+
+/** Clone an exchange and add or remove its currently selected pair's hidden flag. */
+export function setActivePairHidden(exchange, hidden, now = Date.now()) {
+  const next = structuredClone(exchange)
+  const branch1 = activeBranch1Of(next)
+  const branch2 = activeBranch2Of(branch1)
+  if (branch1 === undefined || branch2 === undefined) {
+    throw new LogicError('invalid-branch', 'the exchange has no active question+answer version')
+  }
+  const pairs = hiddenPairsOf(next).filter(pair => !(
+    pair.branch1Id === branch1.id && pair.branch2Id === branch2.id
+  ))
+  if (hidden) pairs.push({ branch1Id: branch1.id, branch2Id: branch2.id })
+  next.version = EXCHANGE_VERSION
+  next.hiddenPairs = usableHiddenPairs(next, pairs)
+  next.updatedAt = now
+  return parseExchangeRecord({
+    ...next,
+    version: EXCHANGE_VERSION,
+    hiddenPairs: next.hiddenPairs,
+  })
+}
+
+function usableHiddenPairs(exchange, pairs) {
+  const seen = new Set()
+  const usable = []
+  for (const pair of pairs) {
+    if (!isRecord(pair)) continue
+    const branch1 = exchange.branch1s.find(entry => entry.id === pair.branch1Id)
+    if (branch1 === undefined || !branch1.branch2s.some(entry => entry.id === pair.branch2Id)) continue
+    const key = `${pair.branch1Id}\u0000${pair.branch2Id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    usable.push({ branch1Id: pair.branch1Id, branch2Id: pair.branch2Id })
+  }
+  return usable
+}
+
+function pruneHiddenPairs(exchange) {
+  if (exchange?.version === EXCHANGE_VERSION && Array.isArray(exchange.hiddenPairs)) {
+    exchange.hiddenPairs = usableHiddenPairs(exchange, exchange.hiddenPairs)
+  }
+  return exchange
+}
+
+/** Clone and select one branch1 by 1-based index. */
+export function selectBranch1(exchange, index, now = Date.now()) {
+  if (!Number.isInteger(index) || index < 1 || index > exchange.branch1s.length) {
+    throw new LogicError('invalid-branch', 'branch1 index is out of range')
+  }
+  const next = structuredClone(exchange)
+  next.activeBranch1Id = next.branch1s[index - 1].id
+  next.updatedAt = now
+  return next
+}
+
+/** Clone and select one branch2 inside the active branch1 by 1-based index. */
+export function selectBranch2(exchange, index, now = Date.now()) {
+  const next = structuredClone(exchange)
+  const branch1 = activeBranch1Of(next)
+  if (branch1 === undefined || !Number.isInteger(index) || index < 1 || index > branch1.branch2s.length) {
+    throw new LogicError('invalid-branch', 'branch2 index is out of range')
+  }
+  branch1.activeBranch2Id = branch1.branch2s[index - 1].id
+  next.updatedAt = now
+  return next
+}
+
+/**
+ * Add a branch1 (an edited user bubble) and select it. The new branch1 starts
+ * with one copy of the source branch1's currently selected branch2 answer.
+ */
+export function addBranch1(exchange, input) {
+  const { id, branch2Id, text, now = Date.now() } = input
+  const next = structuredClone(exchange)
+  const source = activeBranch1Of(next)
+  const sourceBranch2 = activeBranch2Of(source)
+  if (source === undefined || sourceBranch2 === undefined) {
+    throw new LogicError('invalid-branch', 'the exchange has no active branch1 to extend')
+  }
+  next.branch1s.push({
+    id,
+    text,
+    createdAt: now,
+    activeBranch2Id: branch2Id,
+    branch2s: [{ id: branch2Id, kind: 'copy', text: sourceBranch2.text, createdAt: now }],
+  })
+  next.activeBranch1Id = id
+  next.updatedAt = now
+  return next
+}
+
+/** Add a branch2 (an edited or regenerated reply) under the active branch1 and select it. */
+export function addBranch2(exchange, input) {
+  const { id, text, kind, now = Date.now() } = input
+  if (!BRANCH2_KINDS.has(kind) || kind === 'original' || kind === 'copy') {
+    throw new LogicError('invalid-branch', 'a new branch2 must be an edit or a regenerated answer')
+  }
+  const next = structuredClone(exchange)
+  const branch1 = activeBranch1Of(next)
+  if (branch1 === undefined) throw new LogicError('invalid-branch', 'the exchange has no active branch1')
+  branch1.branch2s.push({ id, kind, text, createdAt: now })
+  branch1.activeBranch2Id = id
+  next.updatedAt = now
+  return next
+}
+
+/**
+ * Replace one branch2 in place and select it. This is used when an edit's
+ * automatic regeneration should occupy one of the new branch1's initial reply
+ * slots rather than append another reply version.
+ */
+export function replaceBranch2(exchange, input) {
+  const { branch1Id, branch2Id, id, text, kind, now = Date.now() } = input
+  if (!BRANCH2_KINDS.has(kind) || kind === 'original' || kind === 'copy') {
+    throw new LogicError('invalid-branch', 'a replacement branch2 must be an edit or a regenerated answer')
+  }
+  const next = structuredClone(exchange)
+  const branch1 = next.branch1s.find(entry => entry.id === branch1Id)
+  if (branch1 === undefined) throw new LogicError('invalid-branch', 'the branch1 to update is missing')
+  const branch2Index = branch1.branch2s.findIndex(entry => entry.id === branch2Id)
+  if (branch2Index === -1) throw new LogicError('invalid-branch', 'the branch2 to replace is missing')
+  branch1.branch2s[branch2Index] = { id, kind, text, createdAt: now }
+  branch1.activeBranch2Id = id
+  next.updatedAt = now
+  return pruneHiddenPairs(next)
+}
+
+/**
+ * Remove the currently selected question+answer pair from an exchange. The
+ * question version is removed only when it has no other answer versions left;
+ * sibling versions stay. A natural neighbouring version becomes selected.
+ *
+ * @returns `{ record, removedBranch1Id, removedBranch2Id }`; `record` is null
+ * when the exchange has no versions left.
+ */
+export function removeActivePair(exchange, now = Date.now()) {
+  const next = structuredClone(exchange)
+  const branch1Index = branch1IndexOf(next)
+  const branch1 = activeBranch1Of(next)
+  const branch2 = activeBranch2Of(branch1)
+  if (branch1Index < 0 || branch1 === undefined || branch2 === undefined) {
+    throw new LogicError('invalid-branch', 'the exchange has no active question+answer version to remove')
+  }
+  const branch2Index = branch2IndexOf(branch1)
+  branch1.branch2s.splice(branch2Index, 1)
+  let removedBranch1Id
+  if (branch1.branch2s.length === 0) {
+    removedBranch1Id = branch1.id
+    next.branch1s.splice(branch1Index, 1)
+  } else {
+    branch1.activeBranch2Id = branch1.branch2s[Math.min(branch2Index, branch1.branch2s.length - 1)].id
+  }
+  if (next.branch1s.length === 0) {
+    return { record: null, removedBranch1Id, removedBranch2Id: branch2.id }
+  }
+  if (removedBranch1Id !== undefined) {
+    const nextBranch1 = next.branch1s[Math.min(branch1Index, next.branch1s.length - 1)]
+    next.activeBranch1Id = nextBranch1.id
+  }
+  const active = activeBranch1Of(next)
+  if (active === undefined) {
+    throw new LogicError('invalid-branch', 'the exchange lost its active question version')
+  }
+  if (!active.branch2s.some(entry => entry.id === active.activeBranch2Id)) {
+    active.activeBranch2Id = active.branch2s[0].id
+  }
+  pruneHiddenPairs(next)
+  next.updatedAt = now
+  return { record: next, removedBranch1Id, removedBranch2Id: branch2.id }
+}
+
+/**
+ * Merge the remaining question versions of one exchange into another. The
+ * target's answer versions, active selections, and timing remain; the source's
+ * branches are appended and their hidden-pair flags are carried over.
+ */
+export function mergeExchangeVersions(target, source, now = Date.now()) {
+  const next = structuredClone(target)
+  const branch1Ids = new Set(next.branch1s.map(entry => entry.id))
+  const branch2Ids = new Set(next.branch1s.flatMap(entry => entry.branch2s.map(branch2 => branch2.id)))
+  for (const branch1 of source.branch1s) {
+    if (branch1Ids.has(branch1.id)) {
+      throw new LogicError('invalid-branch', 'cannot merge two exchanges with the same question version')
+    }
+    for (const branch2 of branch1.branch2s) {
+      if (branch2Ids.has(branch2.id)) {
+        throw new LogicError('invalid-branch', 'cannot merge two exchanges with the same answer version')
+      }
+    }
+    next.branch1s.push(structuredClone(branch1))
+    branch1Ids.add(branch1.id)
+    for (const branch2 of branch1.branch2s) branch2Ids.add(branch2.id)
+  }
+  next.hiddenPairs = usableHiddenPairs(next, [...hiddenPairsOf(next), ...hiddenPairsOf(source)])
+  next.updatedAt = now
+  return next
+}

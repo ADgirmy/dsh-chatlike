@@ -1,0 +1,3646 @@
+// Host half of dsh-chatlike.
+//
+// Branch variants live in one conversation. The client renders the switchers
+// and patches the visible message content; the model request reads the same
+// active text through message projections owned by this plugin. This host
+// never creates a second session.
+//
+// Model-visible text overrides are plugin records interpreted by a message
+// projection. The projection definition is kept for the process lifetime: a
+// live Session whose surface has already folded a projection cannot be read
+// after that projection disappears from the registry. Branch edits therefore
+// keep working across plugin reloads; after a DSH restart, a disabled plugin's
+// records are skipped and the original logged text comes back.
+//
+// Branch metadata (the branch1/branch2 tree and active selections) lives in
+// the plugin's storage domain. Whole-turn delete still uses the official
+// surface-replace carrier and the client hides the turn's transcript rows.
+
+import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import {
+  LogicError,
+  EXCHANGE_VERSION,
+  OPERATION_RECORD_TYPE,
+  OPERATION_VERSION,
+  PLUGIN_ID,
+  VARIANT_RECORD_TYPE,
+  activeBranch1Of,
+  activeBranch2Of,
+  addBranch1,
+  addBranch2,
+  answerAnchorOfTurn,
+  applyVariantContent,
+  branch1IndexOf,
+  branch2IndexOf,
+  bracketFor,
+  buildVariantRecordData,
+  buildVisibilityRecordData,
+  closingAssistantOfTurn,
+  createExchangeRecord,
+  deleteTurnsCarrier,
+  extractText,
+  foldSurfaceNodes,
+  hiddenPairsOf,
+  hiddenTurns,
+  indexEvents,
+  isBusyEvents,
+  isActivePairHidden,
+  isPluginCarrier,
+  isVirtualAnswerMessageId,
+  messageContentOf,
+  mergeExchangeVersions,
+  nonTextCount,
+  pathSwitchCarrier,
+  parseExchangeRecord,
+  planSingleTurnDelete,
+  planSubtreeDelete,
+  projectVariantData,
+  removeActivePair,
+  replaceBranch2,
+  selectBranch1,
+  selectBranch2,
+  setActivePairHidden,
+  shadowCarrier,
+  surfaceMessages,
+  textBlockCount,
+  visibilityTargetsForExchange,
+} from './logic.js'
+import {
+  buildReplayWrites,
+  findPromptEvent,
+  findTurnEnd,
+  lastTurnOf,
+  syncAgentTurn,
+} from './native.js'
+
+const ROUTE_BASE = '/dsh-chatlike'
+const MAX_BODY_BYTES = 4 * 1024 * 1024
+const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const SESSION_STORE_SPECIFIER = '@deepseek-ai/dsh-session-store'
+const PROJECTION_KEY = '__DSH_CHATLIKE_VARIANT_PROJECTION__'
+const PROJECTION_HANDLER_KEY = '__DSH_CHATLIKE_VARIANT_HANDLER__'
+const IDLE_POLL_MS = 250
+const IDLE_WAIT_MS = 10 * 60 * 1000
+const NATIVE_PROMPT_DEADLINE_MS = 30_000
+
+function parseBranchGroup(record) {
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) {
+    throw new Error('branch group record must be an object')
+  }
+  const { id, createdAt, branches } = record
+  if (typeof id !== 'string' || id.length === 0) throw new Error('branch group id is invalid')
+  if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) throw new Error('branch group createdAt is invalid')
+  if (!Array.isArray(branches) || branches.length === 0) throw new Error('branch group has no branches')
+  const normalizedBranches = branches.map((branch) => {
+    if (branch === null || typeof branch !== 'object' || Array.isArray(branch)) {
+      throw new Error('branch member must be an object')
+    }
+    if (typeof branch.sessionId !== 'string' || branch.sessionId.length === 0) {
+      throw new Error('branch member sessionId is invalid')
+    }
+    if (!Number.isInteger(branch.turn) || branch.turn < 0) throw new Error('branch member turn is invalid')
+    if (typeof branch.createdAt !== 'number' || !Number.isFinite(branch.createdAt)) {
+      throw new Error('branch member createdAt is invalid')
+    }
+    return { sessionId: branch.sessionId, turn: branch.turn, createdAt: branch.createdAt }
+  })
+  return { id, createdAt, branches: normalizedBranches }
+}
+
+// `groups` is the v1 branch-session table. It stays declared so old rows keep
+// validating; the in-conversation implementation only uses `exchanges`.
+const branchDomainSpec = {
+  name: 'dsh_chatlike',
+  version: 1,
+  tables: {
+    groups: { valueSchema: { parse: parseBranchGroup } },
+    exchanges: { valueSchema: { parse: parseExchangeRecord } },
+  },
+}
+
+export const name = 'dsh-chatlike'
+export const inject = ['webServer']
+
+class HttpError extends Error {
+  constructor(status, code, message, details) {
+    super(message)
+    this.name = 'HttpError'
+    this.status = status
+    this.code = code
+    if (details !== undefined) this.details = details
+  }
+}
+
+function errorText(error) {
+  if (error instanceof Error) return error.message
+  if (error !== null && typeof error === 'object' && typeof error.message === 'string') return error.message
+  return String(error)
+}
+
+function logWarn(ctx, message) {
+  try {
+    if (typeof ctx.logger?.warn === 'function') ctx.logger.warn(message)
+  } catch {
+    // Logging is diagnostic only and must never affect a route response.
+  }
+}
+
+function errorStatus(code) {
+  if (typeof code !== 'string') return 500
+  if (code.includes('not-found')) return 404
+  if (code.includes('bad-request') || code.includes('invalid') || code.includes('title-invalid')) return 400
+  if (code.includes('busy') || code.includes('writer-held') || code.includes('fork-unavailable') || code.includes('migration-required')) return 409
+  if (code.includes('forbidden') || code.includes('unauthorized')) return 403
+  return 500
+}
+
+function serviceError(error) {
+  if (error instanceof HttpError) return error
+  if (error instanceof LogicError) return new HttpError(400, error.code, error.message)
+  const code = typeof error?.code === 'string' ? error.code : 'internal'
+  const message = errorText(error)
+  return new HttpError(errorStatus(code), code, message)
+}
+
+function requireService(ctx, key) {
+  const service = ctx.get(key)
+  if (service === undefined || service === null) {
+    throw new HttpError(503, 'service-unavailable', `DSH service "${key}" is not available in this profile.`)
+  }
+  return service
+}
+
+function surfaceNodesFor(ctx, sessionId, events) {
+  const liveNodes = ctx.get('sessions')?.get?.(sessionId)?.surface?.nodes
+  if (Array.isArray(liveNodes)) return [...liveNodes]
+  return foldSurfaceNodes(events).nodes
+}
+
+async function readLog(ctx, sessionId) {
+  const live = ctx.get('sessions')?.get?.(sessionId)
+  if (live !== undefined) {
+    const events = typeof live.readEvents === 'function'
+      ? await live.readEvents()
+      : live.snapshotEvents()
+    return {
+      header: live.header,
+      inheritedEventCount: live.inheritedEventCount,
+      events: [...events],
+      live: true,
+    }
+  }
+  const query = requireService(ctx, 'sessionQuery')
+  try {
+    const snapshot = await query.readSession(sessionId)
+    return {
+      header: snapshot.session,
+      inheritedEventCount: snapshot.inheritedEventCount,
+      events: [...snapshot.events],
+      live: false,
+    }
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw serviceError(error)
+  }
+}
+
+async function liveAgentFor(ctx, sessionId) {
+  const controller = requireService(ctx, 'sessionController')
+  let result
+  try {
+    result = await controller.resolveAgent(sessionId)
+  } catch (error) {
+    throw serviceError(error)
+  }
+  if (result?.agent !== undefined) return result.agent
+  if (result?.error !== undefined) throw serviceError(result.error)
+  if (result && typeof result === 'object' && result.session !== undefined) return result
+  throw new HttpError(404, 'session-not-found', `Session "${sessionId}" was not found.`)
+}
+
+function selectionOf(value) {
+  if (value === null || typeof value !== 'object') return undefined
+  if (typeof value.provider !== 'string' || typeof value.model !== 'string') return undefined
+  const selection = { provider: value.provider, model: value.model }
+  if (value.reasoningEffort !== undefined) selection.reasoningEffort = value.reasoningEffort
+  return selection
+}
+
+function sourceSelection(ctx, agent, events) {
+  const current = selectionOf(agent?.model?.current?.())
+  if (current !== undefined) return current
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]
+    if (event.type !== 'request/header') continue
+    const choice = selectionOf(event.data?.header?.config)
+    if (choice !== undefined) return choice
+  }
+  const defaults = ctx.get('agentDefaultModel')
+  if (typeof defaults?.currentSelection === 'function') {
+    return selectionOf(defaults.currentSelection())
+  }
+  return undefined
+}
+
+function hasPendingInput(agent) {
+  const nextTurn = Array.isArray(agent?.inbox?.nextTurn) ? agent.inbox.nextTurn.length : 0
+  const nextStep = Array.isArray(agent?.inbox?.nextStep) ? agent.inbox.nextStep.length : 0
+  return nextTurn + nextStep > 0
+}
+
+function exchangeKey(sessionId, userSeq) {
+  return `${sessionId}:${userSeq}`
+}
+
+function sharedVariantProjection() {
+  try {
+    const existing = globalThis[PROJECTION_KEY]
+    if (existing !== undefined && existing !== null
+      && existing.type === VARIANT_RECORD_TYPE
+      && typeof existing.project === 'function') {
+      return existing
+    }
+    const projection = {
+      type: VARIANT_RECORD_TYPE,
+      project(event, context) {
+        const handler = globalThis[PROJECTION_HANDLER_KEY]
+        try {
+          return typeof handler === 'function'
+            ? handler(event, context)
+            : projectVariantData(event?.data, context)
+        } catch {
+          return new Map()
+        }
+      },
+    }
+    globalThis[PROJECTION_KEY] = projection
+    return projection
+  } catch {
+    return {
+      type: VARIANT_RECORD_TYPE,
+      project(event, context) {
+        try {
+          return projectVariantData(event?.data, context)
+        } catch {
+          return new Map()
+        }
+      },
+    }
+  }
+}
+
+let fallbackProjectionRegistered = false
+
+/**
+ * Install the message projection for this process. This deliberately does not
+ * use the fiber-owned registration helper: an open session that already folded
+ * a projection becomes unreadable when its projection object leaves the
+ * registry, so the definition is retained for the process lifetime.
+ */
+function installVariantProjection(ctx) {
+  try {
+    globalThis[PROJECTION_HANDLER_KEY] = (event, context) => projectVariantData(event?.data, context)
+  } catch {
+    // A frozen globalThis only disables hot-reload handler replacement.
+  }
+  const sessions = ctx.get('sessions')
+  if (sessions === undefined || sessions === null) {
+    throw new HttpError(503, 'projection-unavailable', 'The DSH session store is not available for branch projections.')
+  }
+  const projections = sessions.messageProjections
+  if (Array.isArray(projections)) {
+    if (!projections.some(entry => entry?.type === VARIANT_RECORD_TYPE)) {
+      projections.push(sharedVariantProjection())
+    }
+    return
+  }
+  if (typeof sessions.registerMessageProjection === 'function') {
+    if (fallbackProjectionRegistered) return
+    try {
+      sessions.registerMessageProjection(sharedVariantProjection())
+      fallbackProjectionRegistered = true
+    } catch (error) {
+      if (!/already registered/iu.test(errorText(error))) {
+        throw new HttpError(503, 'projection-unavailable', `Cannot register the branch projection: ${errorText(error)}`)
+      }
+      fallbackProjectionRegistered = true
+    }
+    return
+  }
+  throw new HttpError(503, 'projection-unavailable', 'This DSH session store exposes no message projection registry.')
+}
+
+let hostSessionStorePromise
+
+/**
+ * Resolve the host's own session-store module instance. Linked plugins cannot
+ * resolve official packages from their workspace, so the module is loaded from
+ * the running DSH installation and must be the same class identity the host
+ * uses: `Session.#appendRecord` is brand-checked.
+ */
+async function loadHostSessionStore() {
+  if (hostSessionStorePromise !== undefined) return hostSessionStorePromise
+  hostSessionStorePromise = (async () => {
+    const attempts = [
+      ['bare', () => import(SESSION_STORE_SPECIFIER)],
+      ['host-entry', async () => {
+        const require = createRequire(process.argv[1] ?? import.meta.url)
+        const resolved = require.resolve(SESSION_STORE_SPECIFIER)
+        return import(pathToFileURL(resolved).href)
+      }],
+      ['resources', async () => {
+        const resources = process.resourcesPath ?? join(process.execPath, '..', 'resources')
+        const resolved = join(
+          resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session-store', 'lib', 'index.js',
+        )
+        return import(pathToFileURL(resolved).href)
+      }],
+    ]
+    const failures = []
+    for (const [name, load] of attempts) {
+      try {
+        const module = await load()
+        if (typeof module?.appendPluginRecord === 'function' && typeof module?.Session === 'function') {
+          return module
+        }
+        failures.push(`${name}: module has no appendPluginRecord/Session`)
+      } catch (error) {
+        failures.push(`${name}: ${errorText(error)}`)
+      }
+    }
+    throw new Error(`Cannot resolve the host session store (${failures.join('; ')})`)
+  })()
+  hostSessionStorePromise.catch(() => {
+    hostSessionStorePromise = undefined
+  })
+  return hostSessionStorePromise
+}
+
+function createHostRuntime(ctx) {
+  let readyPromise
+  return {
+    installProjection() {
+      installVariantProjection(ctx)
+    },
+    ensureReady() {
+      if (readyPromise !== undefined) return readyPromise
+      readyPromise = (async () => {
+        installVariantProjection(ctx)
+        const module = await loadHostSessionStore()
+        const live = ctx.get('sessions')?.list?.() ?? []
+        if (live.length > 0 && !live.some(session => session.constructor === module.Session)) {
+          throw new HttpError(
+            503,
+            'projection-unavailable',
+            'The loaded session store is not the running DSH copy; restart DSH so the branch projection can attach to live sessions.',
+          )
+        }
+        return module
+      })()
+      readyPromise.catch(() => {
+        readyPromise = undefined
+      })
+      return readyPromise
+    },
+    async appendVariant(session, data) {
+      const module = await loadHostSessionStore()
+      if (!(session instanceof module.Session)) {
+        throw new HttpError(
+          503,
+          'projection-unavailable',
+          'The branch writer does not belong to the running DSH session store.',
+        )
+      }
+      return module.appendPluginRecord(session, VARIANT_RECORD_TYPE, data)
+    },
+    async appendOperation(session, data) {
+      const module = await loadHostSessionStore()
+      if (!(session instanceof module.Session)) {
+        throw new HttpError(
+          503,
+          'projection-unavailable',
+          'The branch writer does not belong to the running DSH session store.',
+        )
+      }
+      return module.appendPluginRecord(session, OPERATION_RECORD_TYPE, data)
+    },
+    async flush(session) {
+      const sessions = ctx.get('sessions')
+      if (typeof sessions?.flush === 'function') {
+        try {
+          const handled = await sessions.flush(session)
+          if (handled !== false) return { flushed: true }
+        } catch (error) {
+          return { flushed: false, warning: `The session could not be flushed: ${errorText(error)}` }
+        }
+      }
+      const persistence = ctx.get('sessionPersistence')
+      if (typeof persistence?.flush === 'function') {
+        try {
+          await persistence.flush()
+          return { flushed: true }
+        } catch (error) {
+          return { flushed: false, warning: `The session could not be flushed: ${errorText(error)}` }
+        }
+      }
+      return { flushed: false, warning: 'No session flush handler handled the session.' }
+    },
+  }
+}
+
+function createService(ctx, runtime = createHostRuntime(ctx)) {
+  let exchangeDomain
+  let exchangeTablePromise
+  const sessionQueues = new Map()
+  const generations = new Map()
+
+  async function getExchangeTable() {
+    if (exchangeTablePromise !== undefined) return exchangeTablePromise
+    exchangeTablePromise = (async () => {
+      const domainService = requireService(ctx, 'storageDomain')
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          exchangeDomain = await domainService.open(branchDomainSpec)
+          return exchangeDomain.table('exchanges')
+        } catch (error) {
+          // A hot reload can race the previous fiber's asynchronous close.
+          if (attempt < 4 && /already-open|still closing/iu.test(errorText(error))) {
+            await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)))
+            continue
+          }
+          throw new HttpError(503, 'storage-unavailable', `Cannot open the branch store: ${errorText(error)}`)
+        }
+      }
+      throw new HttpError(503, 'storage-unavailable', 'Cannot open the branch store.')
+    })()
+    exchangeTablePromise.catch(() => {
+      exchangeTablePromise = undefined
+    })
+    return exchangeTablePromise
+  }
+
+  function withSessionLock(sessionId, operation) {
+    const previous = sessionQueues.get(sessionId) ?? Promise.resolve()
+    const run = previous.then(operation)
+    const settled = run.then(() => undefined, () => undefined)
+    sessionQueues.set(sessionId, settled)
+    return run.finally(() => {
+      if (sessionQueues.get(sessionId) === settled) sessionQueues.delete(sessionId)
+    })
+  }
+
+  async function ensureReady() {
+    if (typeof runtime.ensureReady !== 'function') return
+    try {
+      await runtime.ensureReady()
+    } catch (error) {
+      if (error instanceof HttpError) throw error
+      throw new HttpError(503, 'branch-unavailable', `Branch support is not available: ${errorText(error)}`)
+    }
+  }
+
+  function assertNoGeneration(sessionId) {
+    const entry = generations.get(sessionId)
+    if (entry?.pending === true) {
+      throw new HttpError(409, 'pending', 'A branch reply is still being generated for this session.')
+    }
+  }
+
+  function assertWritableSession(agent, events) {
+    if (agent.session.header.origin !== undefined) {
+      throw new HttpError(403, 'unsupported', 'Only ordinary conversation sessions support edits and branches.')
+    }
+    if (agent.status === 'running' || hasPendingInput(agent) || isBusyEvents(events)) {
+      throw new HttpError(409, 'busy', 'The session is generating, compacting, or has queued input. Try again when it is idle.')
+    }
+  }
+
+  function nativeOperationPlanForJournal(plan) {
+    return {
+      sessionId: plan.sessionId,
+      operationId: plan.operationId,
+      promptRequestId: plan.promptRequestId,
+      targetPromptSeq: plan.targetPromptSeq,
+      targetPromptMessageId: plan.targetPromptMessageId,
+      targetAssistantSeq: plan.targetAssistantSeq,
+      targetAssistantMessageId: plan.targetAssistantMessageId,
+      targetTurn: plan.targetTurn,
+      prefixLastSeq: Number.isInteger(plan.prefixLastSeq) ? plan.prefixLastSeq : null,
+      previousKey: plan.previousKey ?? null,
+      previousExchange: plan.previousExchange === undefined
+        ? null
+        : structuredClone(plan.previousExchange),
+      replaceBranch2: plan.replaceBranch2 === undefined ? null : structuredClone(plan.replaceBranch2),
+      branch1Text: plan.branch1Text,
+      previousAssistantText: plan.previousAssistantText,
+      shadowed: [...plan.shadowed],
+      maskedTurns: Array.isArray(plan.maskedTurns) ? [...plan.maskedTurns] : [],
+    }
+  }
+
+  function nativeOperationPlanFromJournal(plan) {
+    if (plan === null || typeof plan !== 'object' || Array.isArray(plan)) {
+      throw new Error('native operation journal has no plan')
+    }
+    if (typeof plan.operationId !== 'string' || plan.operationId === ''
+      || typeof plan.promptRequestId !== 'string' || plan.promptRequestId === ''
+      || typeof plan.targetPromptMessageId !== 'string'
+      || typeof plan.targetAssistantMessageId !== 'string'
+      || !Number.isInteger(plan.targetPromptSeq)
+      || !Number.isInteger(plan.targetAssistantSeq)
+      || !Number.isInteger(plan.targetTurn)
+      || !Array.isArray(plan.shadowed)
+      || !plan.shadowed.every(seq => Number.isInteger(seq))
+      || typeof plan.branch1Text !== 'string'
+      || typeof plan.previousAssistantText !== 'string') {
+      throw new Error('native operation journal plan is incomplete')
+    }
+    const previousExchange = plan.previousExchange === null || plan.previousExchange === undefined
+      ? undefined
+      : parseExchangeRecord(plan.previousExchange)
+    const previousKey = typeof plan.previousKey === 'string'
+      ? plan.previousKey
+      : previousExchange?.id
+    return {
+      sessionId: typeof plan.sessionId === 'string' ? plan.sessionId : undefined,
+      operationId: plan.operationId,
+      promptRequestId: plan.promptRequestId,
+      targetPromptSeq: plan.targetPromptSeq,
+      targetPromptMessageId: plan.targetPromptMessageId,
+      targetAssistantSeq: plan.targetAssistantSeq,
+      targetAssistantMessageId: plan.targetAssistantMessageId,
+      targetTurn: plan.targetTurn,
+      prefixLastSeq: Number.isInteger(plan.prefixLastSeq) ? plan.prefixLastSeq : null,
+      shadowed: [...plan.shadowed],
+      maskedTurns: Array.isArray(plan.maskedTurns)
+        ? plan.maskedTurns.filter(turn => Number.isInteger(turn))
+        : [],
+      previousExchange,
+      previousKey,
+      branch1Text: plan.branch1Text,
+      previousAssistantText: plan.previousAssistantText,
+      replaceBranch2: plan.replaceBranch2 ?? undefined,
+    }
+  }
+
+  function pendingNativeOperations(events, sessionId) {
+    const operations = new Map()
+    for (const event of events) {
+      if (event?.type !== OPERATION_RECORD_TYPE) continue
+      const data = event.data
+      if (data === null || typeof data !== 'object' || data.version !== OPERATION_VERSION) continue
+      if (typeof data.operationId !== 'string' || data.operationId === '') continue
+      if (data.sessionId !== sessionId) continue
+      if (data.phase === 'settled') {
+        operations.delete(data.operationId)
+      } else if (data.phase === 'pending') {
+        operations.set(data.operationId, {
+          operationId: data.operationId,
+          plan: data.plan,
+          pendingSeq: event.seq,
+        })
+      }
+    }
+    return [...operations.values()]
+  }
+
+  function nativeOperationCarriers(events, operationId) {
+    return events.filter(event => (
+      isPluginCarrier(event)
+      && event.data?.source?.branchOperationId === operationId
+    ))
+  }
+
+  function nativeOperationHasPhase(events, sessionId, operationId, phase) {
+    return events.some(event => (
+      event?.type === OPERATION_RECORD_TYPE
+      && event.data?.version === OPERATION_VERSION
+      && event.data?.sessionId === sessionId
+      && event.data?.operationId === operationId
+      && event.data?.phase === phase
+    ))
+  }
+
+  async function appendNativeOperationPhase(session, operationId, phase) {
+    if (typeof runtime.appendOperation !== 'function') {
+      throw new Error('the host runtime cannot write operation journal records')
+    }
+    await runtime.appendOperation(session, {
+      version: OPERATION_VERSION,
+      sessionId: session.header?.id,
+      operationId,
+      phase,
+      at: Date.now(),
+    })
+  }
+
+  async function appendNativeOperationReopen(session, plan, reason) {
+    if (typeof runtime.appendOperation !== 'function') return false
+    const sessionId = session.header?.id
+    const reopenPlan = { ...plan, sessionId: sessionId ?? plan.sessionId }
+    try {
+      await runtime.appendOperation(session, {
+        version: OPERATION_VERSION,
+        sessionId,
+        operationId: plan.operationId,
+        phase: 'pending',
+        reopenedAt: Date.now(),
+        reason,
+        plan: nativeOperationPlanForJournal(reopenPlan),
+      })
+      return true
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] could not reopen the native operation journal after a durability failure: ${errorText(error)}`)
+      return false
+    }
+  }
+
+  async function appendNativeOperationSettlement(session, operationId, outcome) {
+    if (typeof operationId !== 'string' || operationId === '') return false
+    try {
+      await runtime.appendOperation(session, {
+        version: OPERATION_VERSION,
+        sessionId: session.header?.id,
+        operationId,
+        phase: 'settled',
+        outcome,
+        at: Date.now(),
+      })
+      return true
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] could not settle the native operation journal: ${errorText(error)}`)
+      return false
+    }
+  }
+
+  async function flushNativeSettlement(session, plan, label) {
+    let flushed = false
+    if (typeof runtime.flush === 'function') {
+      try {
+        const result = await runtime.flush(session)
+        flushed = result?.flushed === true
+        if (!flushed) logWarn(ctx, `${result?.warning ?? label}`)
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] ${label}: ${errorText(error)}`)
+      }
+    } else {
+      logWarn(ctx, `[${PLUGIN_ID}] ${label}: no session durability service was available.`)
+    }
+    if (!flushed) await appendNativeOperationReopen(session, plan, 'settlement-flush-failed')
+    return flushed
+  }
+
+  async function appendNativeOperationJournal(session, plan) {
+    if (typeof runtime.appendOperation !== 'function') {
+      throw new Error('the host runtime cannot write operation journal records')
+    }
+    await runtime.appendOperation(session, {
+      version: OPERATION_VERSION,
+      sessionId: plan.sessionId,
+      operationId: plan.operationId,
+      phase: 'pending',
+      startedAt: Date.now(),
+      plan: nativeOperationPlanForJournal(plan),
+    })
+    if (typeof runtime.flush !== 'function') {
+      throw new Error('the host runtime cannot confirm operation journal durability')
+    }
+    const flushed = await runtime.flush(session)
+    if (flushed?.flushed !== true) {
+      throw new Error(flushed?.warning ?? 'the operation journal could not be flushed')
+    }
+  }
+
+  async function bestEffortSessionFlush(session, label) {
+    if (typeof runtime.flush !== 'function') return false
+    try {
+      const flushed = await runtime.flush(session)
+      if (flushed?.flushed !== true) {
+        logWarn(ctx, `${flushed?.warning ?? `${label} could not be flushed.`}`)
+        return false
+      }
+      return true
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] ${label} could not be flushed: ${errorText(error)}`)
+      return false
+    }
+  }
+
+  function nativeReplayEvents(events, operationId) {
+    return events.filter((event) => {
+      const source = event?.type === 'user/message'
+        ? event.data?.source
+        : event?.type === 'assistant/message' || event?.type === 'tool/result'
+          ? event.data?.message?.source
+          : undefined
+      return source?.branchReplayId === operationId
+    })
+  }
+
+  function nativeReplayMap(events, operationId, surfaceNodes) {
+    const visible = new Set(surfaceNodes)
+    const index = indexEvents(events)
+    const appended = []
+    for (const event of events) {
+      if (!visible.has(event.seq)) continue
+      const source = event.type === 'user/message'
+        ? event.data?.source
+        : event.type === 'assistant/message' || event.type === 'tool/result'
+          ? event.data?.message?.source
+          : undefined
+      if (source?.branchReplayId !== operationId
+        || typeof source.branchReplayOriginalSeq !== 'number') continue
+      appended.push({
+        write: { replayOf: source.branchReplayOriginalSeq },
+        event,
+      })
+    }
+    return appendedMessages(index, appended)
+  }
+
+  async function finishRecoveredRollback(sessionId, agent, table, plan, events, log) {
+    const replayed = nativeReplayEvents(events, plan.operationId)
+    const replayComplete = nativeOperationHasPhase(
+      events, sessionId, plan.operationId, 'rollback-replay-complete',
+    )
+    if (!replayComplete) {
+      if (replayed.length > 0) {
+        // The process exited partway through (or after) replay writes without
+        // reaching the durable completion marker. Mask the current tail after
+        // the operation prefix, then restore the old path from the original
+        // sources instead of settling a partial replay as complete.
+        const nodes = surfaceNodesFor(ctx, sessionId, log.events)
+        const prefixLastSeq = plan.prefixLastSeq
+        const prefixIndex = prefixLastSeq === null || prefixLastSeq === undefined
+          ? -1
+          : nodes.indexOf(prefixLastSeq)
+        if (prefixLastSeq !== null && prefixLastSeq !== undefined && prefixIndex < 0) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not locate the preserved prefix while restarting a native rollback.`)
+          return { deferred: true, reason: 'rollback-prefix-missing' }
+        }
+        const tail = nodes.slice(prefixIndex + 1)
+        if (tail.length > 0) {
+          const index = indexEvents(log.events)
+          const maskedTurns = [...new Set(tail
+            .map(seq => index.turnOf.get(seq))
+            .filter(turn => typeof turn === 'number' && turn > 0))]
+          const carrier = shadowCarrier({
+            id: randomUUID(),
+            operationId: plan.operationId,
+            requestId: plan.promptRequestId,
+            targetPromptSeq: plan.targetPromptSeq,
+            targetAssistantSeq: plan.targetAssistantSeq,
+            targetTurn: plan.targetTurn,
+            maskedTurns,
+          })
+          try {
+            agent.session.append('user/message', carrier, {
+              surfaceOp: {
+                op: 'replace',
+                startSeq: tail[0],
+                endSeq: tail[tail.length - 1],
+              },
+              sourceEventSeqs: tail,
+            })
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not mask a partial native rollback before retrying: ${errorText(error)}`)
+            return { deferred: true, reason: 'rollback-mask-failed' }
+          }
+        }
+      }
+      await rollbackNativeLocked(sessionId, {
+        plan,
+        operationId: plan.operationId,
+        promptRequestId: plan.promptRequestId,
+        targetMessageId: plan.targetAssistantMessageId,
+        startedAt: Date.now(),
+      })
+      return { settled: true, action: 'rolled-back' }
+    }
+    // The durable marker says every replay write landed. Finish exchange
+    // migration and check that the visible path and branch tree agree.
+    const markerFlushed = await bestEffortSessionFlush(
+      agent.session, 'The recovered native rollback replay marker',
+    )
+    if (!markerFlushed) {
+      return { deferred: true, reason: 'rollback-marker-not-durable' }
+    }
+    const index = indexEvents(log.events)
+    const nodes = surfaceNodesFor(ctx, sessionId, log.events)
+    const replayMap = nativeReplayMap(log.events, plan.operationId, nodes)
+    await migrateNativeExchanges({
+      session: agent.session,
+      table,
+      sessionId,
+      plan,
+      targetNext: undefined,
+      replayMap,
+      now: Date.now(),
+      surfaceNodes: nodes,
+      surfaceIndex: index,
+    })
+    const messages = surfaceMessages(nodes, index)
+    try {
+      await ensureTreeLocked({ sessionId, table, index, messages })
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] could not finish a partially applied native rollback: ${errorText(error)}`)
+      return { deferred: true, reason: 'rollback-incomplete' }
+    }
+    await appendNativeOperationSettlement(agent.session, plan.operationId, 'rolled-back')
+    const flushed = await flushNativeSettlement(
+      agent.session, plan, 'The recovered native rollback could not be flushed.',
+    )
+    return flushed
+      ? { settled: true, action: 'rolled-back' }
+      : { deferred: true, reason: 'settlement-flush-failed' }
+  }
+
+  async function finishRecoveredCommit(sessionId, agent, table, plan, promptEvent, record) {
+    if (typeof plan.previousKey === 'string' && plan.previousKey !== record.id) {
+      const previous = await table.get(plan.previousKey)
+      if (previous !== undefined) {
+        if (previous.sessionId !== sessionId) {
+          logWarn(ctx, `[${PLUGIN_ID}] refused to retire an exchange record owned by another session.`)
+          return { deferred: true, reason: 'journal-ownership-mismatch' }
+        }
+        await table.delete(plan.previousKey)
+      }
+    }
+    const log = await readLog(ctx, sessionId)
+    const index = indexEvents(log.events)
+    const nodes = surfaceNodesFor(ctx, sessionId, log.events)
+    await appendRecordProjections(agent.session, [record], nodes, index)
+    const outcome = activeBranch2Of(activeBranch1Of(record))?.kind === 'unfinished'
+      ? 'unfinished'
+      : 'committed'
+    await appendNativeOperationSettlement(agent.session, plan.operationId, outcome)
+    const flushed = await flushNativeSettlement(
+      agent.session, plan, 'The recovered native regeneration could not be flushed.',
+    )
+    return flushed
+      ? { settled: true, action: 'committed' }
+      : { deferred: true, reason: 'settlement-flush-failed' }
+  }
+
+  async function recoverOneNativeOperationLocked(sessionId, agent, table, operation, currentLog) {
+    const operationId = operation.operationId
+    const events = currentLog.events
+    const carriers = nativeOperationCarriers(events, operationId)
+    if (carriers.length === 0) {
+      await appendNativeOperationSettlement(agent.session, operationId, 'aborted')
+      await bestEffortSessionFlush(agent.session, 'The abandoned native operation settlement')
+      return { settled: true, action: 'noop' }
+    }
+    let plan
+    try {
+      plan = nativeOperationPlanFromJournal(operation.plan)
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] could not read a native operation journal record: ${errorText(error)}`)
+      return { deferred: true, reason: 'invalid-journal' }
+    }
+    if (plan.sessionId !== sessionId || plan.operationId !== operationId) {
+      logWarn(ctx, `[${PLUGIN_ID}] ignored a native operation journal record owned by another session or operation.`)
+      return { deferred: true, reason: 'foreign-journal' }
+    }
+    if (plan.previousExchange !== undefined
+      && (plan.previousExchange.sessionId !== sessionId
+        || (typeof plan.previousKey === 'string' && plan.previousExchange.id !== plan.previousKey))) {
+      logWarn(ctx, `[${PLUGIN_ID}] ignored a native operation journal record with mismatched exchange ownership.`)
+      return { deferred: true, reason: 'journal-ownership-mismatch' }
+    }
+    const promptEvent = findPromptEvent(events, plan.promptRequestId)
+    if (promptEvent === undefined) {
+      return await finishRecoveredRollback(sessionId, agent, table, plan, events, currentLog)
+    }
+    const tempKey = exchangeKey(sessionId, promptEvent.seq)
+    const tempRecord = await table.get(tempKey)
+    if (tempRecord?.sessionId === sessionId
+      && tempRecord?.userSeq === promptEvent.seq
+      && tempRecord?.userMessageId === promptEvent.data?.id) {
+      return await finishRecoveredCommit(sessionId, agent, table, plan, promptEvent, tempRecord)
+    }
+    const index = indexEvents(events)
+    const turn = index.turnOf.get(promptEvent.seq)
+    if (typeof turn !== 'number') return { deferred: true, reason: 'native-turn-missing' }
+    const end = findTurnEnd(events, turn, promptEvent.seq)
+    if (end === undefined) return { deferred: true, reason: 'native-turn-open' }
+    const nodes = surfaceNodesFor(ctx, sessionId, events)
+    const messages = surfaceMessages(nodes, index)
+    const surfacePrompt = messages.find(item => (
+      item.role === 'user'
+      && item.seq === promptEvent.seq
+      && item.messageId === promptEvent.data?.id
+    ))
+    const endKind = end.data?.reason?.kind
+    if (endKind !== 'completed' && endKind !== 'max-tokens') {
+      if (surfacePrompt === undefined || nativeReplayEvents(events, operationId).length > 0) {
+        return await finishRecoveredRollback(sessionId, agent, table, plan, events, currentLog)
+      }
+      const outcome = {
+        ok: false,
+        unfinished: true,
+        promptEvent,
+        turn,
+        end,
+        error: nativeError(
+          endKind === 'aborted' ? 'aborted' : 'regenerate-failed',
+          `The official regeneration ended with ${endKind ?? 'an unknown reason'}.`,
+        ),
+      }
+      await finalizeNativeUnfinishedLocked(sessionId, {
+        plan,
+        operationId,
+        promptRequestId: plan.promptRequestId,
+        signal: undefined,
+      }, outcome)
+      return { settled: true, action: 'unfinished' }
+    }
+    if (surfacePrompt === undefined || nativeReplayEvents(events, operationId).length > 0) {
+      return await finishRecoveredRollback(sessionId, agent, table, plan, events, currentLog)
+    }
+    const closing = closingAssistantOfTurn(messages, turn)
+    if (closing !== undefined) {
+      const closingContent = messageContentOf(closing)
+      const closingText = extractText(closingContent)
+      if (textBlockCount(closingContent) === 1 && closingText.trim() !== '') {
+        const promptText = extractText(messageContentOf(surfacePrompt))
+        await finalizeNativeSuccessLocked(sessionId, {
+          plan,
+          operationId,
+          promptRequestId: plan.promptRequestId,
+          signal: undefined,
+        }, {
+          ok: true,
+          promptEvent,
+          prompt: { ...surfacePrompt, nativeText: promptText },
+          closing: { ...closing, nativeText: closingText },
+          closingText,
+          turn,
+          end,
+        })
+        return { settled: true, action: 'committed' }
+      }
+    }
+    return await finishRecoveredRollback(sessionId, agent, table, plan, events, currentLog)
+  }
+
+  async function recoverNativeOperationsLocked(sessionId, options = {}) {
+    const requireSettled = options.requireSettled === true
+    let log = await readLog(ctx, sessionId)
+    if (log.header.origin !== undefined) return { pending: 0, recovered: 0 }
+    let pending = pendingNativeOperations(log.events, sessionId)
+    if (pending.length === 0) return { pending: 0, recovered: 0 }
+    const existingAgent = ctx.get('agents')?.get?.(sessionId)
+    const agent = existingAgent ?? await liveAgentFor(ctx, sessionId)
+    log = await readLog(ctx, sessionId)
+    const busy = agent.status === 'running'
+      || hasPendingInput(agent)
+      || isBusyEvents(log.events)
+      || generations.get(sessionId)?.pending === true
+    if (busy) {
+      if (requireSettled) {
+        throw new HttpError(409, 'busy', 'The session is generating, compacting, or has queued input. Try again when it is idle.')
+      }
+      return { pending: pendingNativeOperations(log.events, sessionId).length, recovered: 0 }
+    }
+    const table = await getExchangeTable()
+    let recovered = 0
+    let lastAttempted
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      if (attempt > 0) log = await readLog(ctx, sessionId)
+      const operations = pendingNativeOperations(log.events, sessionId)
+      if (operations.length === 0) {
+        return { pending: 0, recovered }
+      }
+      if (agent.status === 'running' || hasPendingInput(agent) || isBusyEvents(log.events)
+        || generations.get(sessionId)?.pending === true) {
+        if (requireSettled) {
+          throw new HttpError(409, 'busy', 'The session is generating, compacting, or has queued input. Try again when it is idle.')
+        }
+        return { pending: operations.length, recovered }
+      }
+      if (lastAttempted !== undefined && operations[0].operationId === lastAttempted) {
+        if (requireSettled) {
+          throw new HttpError(
+            409,
+            'recovery-pending',
+            'An interrupted native regeneration is still pending after a recovery attempt.',
+          )
+        }
+        return { pending: operations.length, recovered }
+      }
+      lastAttempted = operations[0].operationId
+      const result = await recoverOneNativeOperationLocked(sessionId, agent, table, operations[0], log)
+      if (result?.settled === true) {
+        recovered += 1
+        continue
+      }
+      if (requireSettled) {
+        throw new HttpError(
+          409,
+          'recovery-pending',
+          `An interrupted native regeneration is still pending (${result?.reason ?? 'unknown'}).`,
+        )
+      }
+      return { pending: operations.length, recovered }
+    }
+    if (requireSettled) {
+      throw new HttpError(409, 'recovery-pending', 'Interrupted native regenerations are still pending.')
+    }
+    return { pending: pendingNativeOperations(log.events, sessionId).length, recovered }
+  }
+
+  function generationView(sessionId) {
+    const entry = generations.get(sessionId)
+    if (entry === undefined) return null
+    return {
+      pending: entry.pending === true,
+      mode: entry.native === true ? 'native' : 'direct',
+      ...(entry.targetMessageId === undefined ? {} : { targetMessageId: entry.targetMessageId }),
+      ...(entry.startedAt === undefined ? {} : { startedAt: entry.startedAt }),
+      ...(entry.finishedAt === undefined ? {} : { finishedAt: entry.finishedAt }),
+      ...(entry.result === undefined ? {} : { result: entry.result }),
+      ...(entry.preserveWarning === undefined ? {} : { preserveWarning: entry.preserveWarning }),
+      ...(entry.error === undefined ? {} : {
+        error: {
+          code: entry.error.code,
+          message: entry.error.message,
+          targetMessageId: entry.targetMessageId,
+        },
+      }),
+    }
+  }
+
+  async function state(sessionId) {
+    await ensureReady()
+    let log = await readLog(ctx, sessionId)
+    if (log.header.origin === undefined && pendingNativeOperations(log.events, sessionId).length > 0) {
+      const initialAgent = ctx.get('agents')?.get?.(sessionId)
+      const initialBusy = initialAgent?.status === 'running'
+        || hasPendingInput(initialAgent)
+        || isBusyEvents(log.events)
+        || generations.get(sessionId)?.pending === true
+      if (!initialBusy) {
+        try {
+          await withSessionLock(sessionId, () => recoverNativeOperationsLocked(sessionId))
+          log = await readLog(ctx, sessionId)
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not recover an interrupted native operation during state: ${errorText(error)}`)
+        }
+      }
+    }
+    const nodes = surfaceNodesFor(ctx, sessionId, log.events)
+    const index = indexEvents(log.events)
+    const messages = surfaceMessages(nodes, index)
+    const agent = ctx.get('agents')?.get?.(sessionId)
+    const pendingGeneration = generations.get(sessionId)?.pending === true
+    const busy = agent?.status === 'running' || hasPendingInput(agent) || isBusyEvents(log.events) || pendingGeneration
+    const writable = log.header.origin === undefined
+    const table = writable ? await getExchangeTable() : undefined
+    const messageMap = {}
+    const seenTurns = new Set()
+
+    if (writable && table !== undefined && !busy && pendingNativeOperations(log.events, sessionId).length === 0) {
+      try {
+        await withSessionLock(sessionId, async () => {
+          await ensureTreeLocked({ sessionId, table, index, messages })
+        })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not refresh branch anchors during state: ${errorText(error)}`)
+      }
+    }
+
+    for (const prompt of messages) {
+      if (prompt.role !== 'user' || seenTurns.has(prompt.turn)) continue
+      seenTurns.add(prompt.turn)
+      const turn = prompt.turn
+      const closed = bracketFor(index, prompt.seq, turn)?.endSeq !== undefined
+      const primary = closingAssistantOfTurn(messages, turn)
+      const anchor = closed ? answerAnchorOfTurn(messages, turn, index) : primary
+      const promptContent = messageContentOf(prompt)
+      const promptText = extractText(promptContent)
+      const promptHasText = textBlockCount(promptContent) === 1 && promptText.trim() !== ''
+      const assistantContent = primary === undefined ? undefined : messageContentOf(primary)
+      const assistantText = assistantContent === undefined ? '' : extractText(assistantContent)
+      const assistantHasText = assistantContent !== undefined
+        && textBlockCount(assistantContent) === 1
+        && assistantText.trim() !== ''
+      let exchange
+      if (writable && closed && anchor !== undefined) {
+        const key = exchangeKey(sessionId, prompt.seq)
+        const candidate = await table.get(key)
+        if (candidate?.sessionId === sessionId
+          && candidate?.userSeq === prompt.seq
+          && candidate?.userMessageId === prompt.messageId
+          && candidate?.assistantSeq === anchor.seq
+          && candidate?.assistantMessageId === anchor.messageId) {
+          exchange = candidate
+        }
+      }
+
+      const branch1 = exchange === undefined ? undefined : activeBranch1Of(exchange)
+      const branch2 = branch1 === undefined ? undefined : activeBranch2Of(branch1)
+      const hidden = exchange === undefined ? false : isActivePairHidden(exchange)
+      const hasAnswer = anchor !== undefined
+      const answerVersionCount = exchange !== undefined && branch1 !== undefined
+        ? branch1.branch2s.length
+        : (hasAnswer ? 1 : 0)
+      const unfinished = branch2?.kind === 'unfinished'
+        || (closed && primary === undefined && anchor !== undefined)
+      const userCanEdit = writable && closed && promptHasText
+      messageMap[prompt.messageId] = {
+        role: 'user',
+        turn,
+        nativeText: promptText,
+        text: branch1?.text ?? promptText,
+        canEdit: userCanEdit,
+        canHide: writable && closed,
+        canDelete: writable,
+        hostActions: primary !== undefined,
+        hasAnswer,
+        answerVersionCount,
+        unfinished,
+        hidden,
+        nonTextBlocks: nonTextCount(promptContent),
+        ...(exchange !== undefined && branch1 !== undefined
+          ? { branch1: { index: branch1IndexOf(exchange) + 1, total: exchange.branch1s.length } }
+          : {}),
+        ...(exchange !== undefined && branch1 !== undefined && branch2 !== undefined
+          ? { branch2: { index: branch2IndexOf(branch1) + 1, total: branch1.branch2s.length } }
+          : {}),
+      }
+
+      if (primary !== undefined) {
+        const assistantCanEdit = writable && closed && promptText.trim() !== '' && assistantHasText
+        messageMap[primary.messageId] = {
+          role: 'assistant',
+          turn,
+          nativeText: assistantText,
+          text: branch2?.text ?? assistantText,
+          canEdit: assistantCanEdit,
+          canRegenerate: assistantCanEdit,
+          canHide: writable && closed,
+          canDelete: writable,
+          hostActions: true,
+          hasAnswer: true,
+          answerVersionCount,
+          unfinished,
+          hidden,
+          nonTextBlocks: nonTextCount(assistantContent),
+          ...(exchange !== undefined && branch2 !== undefined
+            ? { branch2: { index: branch2IndexOf(branch1) + 1, total: branch1.branch2s.length } }
+            : {}),
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      sessionId,
+      busy,
+      writable,
+      hiddenTurns: hiddenTurns(log.events),
+      generation: generationView(sessionId),
+      messages: messageMap,
+    }
+  }
+
+  function validatePair({ prompt, closing, closed, item, role }) {
+    if (item === undefined) {
+      throw new HttpError(404, 'not-on-surface', 'This message is no longer on the current model surface.')
+    }
+    if (!closed) {
+      throw new HttpError(409, 'busy', 'This turn has not finished yet. Try again when it is idle.')
+    }
+    if (prompt === undefined || closing === undefined) {
+      throw new HttpError(409, 'not-available', 'This turn does not have a completed question and reply to branch.')
+    }
+    if (role === 'user') {
+      if (item.role !== 'user' || item.messageId !== prompt.messageId) {
+        throw new HttpError(409, 'unsupported', 'Branches can only be created on the human prompt that opens a turn.')
+      }
+    } else if (item.role !== 'assistant' || item.messageId !== closing.messageId) {
+      throw new HttpError(409, 'unsupported', 'Branches can only be created on the final reply of a turn.')
+    }
+  }
+
+  function contentForRole(item) {
+    const content = messageContentOf(item)
+    return {
+      content,
+      text: extractText(content),
+      textBlocks: textBlockCount(content),
+    }
+  }
+
+  async function exchangeForPair({ table, sessionId, prompt, closing }) {
+    const key = exchangeKey(sessionId, prompt.seq)
+    const raw = await table.get(key)
+    if (raw?.sessionId === sessionId
+      && raw?.userSeq === prompt.seq
+      && raw?.userMessageId === prompt.messageId
+      && raw?.assistantSeq === closing.seq
+      && raw?.assistantMessageId === closing.messageId) {
+      return { key, previous: raw }
+    }
+    return { key, previous: undefined }
+  }
+
+  function newExchange({
+    key, sessionId, prompt, closing, userText, assistantText, branch2Kind = 'original', parentBranch2Id = null,
+  }) {
+    const now = Date.now()
+    return createExchangeRecord({
+      id: key,
+      sessionId,
+      turn: prompt.turn,
+      userSeq: prompt.seq,
+      userMessageId: prompt.messageId,
+      assistantSeq: closing.seq,
+      assistantMessageId: closing.messageId,
+      userText,
+      assistantText,
+      branch2Kind,
+      branch1Id: randomUUID(),
+      branch2Id: randomUUID(),
+      parentBranch2Id,
+      now,
+    })
+  }
+
+  function activeBranch2IdOf(exchange) {
+    const branch1 = activeBranch1Of(exchange)
+    return branch1 === undefined ? undefined : activeBranch2Of(branch1)?.id
+  }
+
+  function childExchangeOf(entries, branch2Id) {
+    let found
+    for (const entry of entries) {
+      if (entry.record.parentBranch2Id !== branch2Id) continue
+      if (found !== undefined) {
+        throw new HttpError(409, 'tree-inconsistent', 'More than one turn is attached to the same branch.')
+      }
+      found = entry
+    }
+    return found
+  }
+
+  function exchangeEntriesForSession(table, sessionId) {
+    const entries = []
+    for (const [key, record] of table.entries()) {
+      if (record?.sessionId === sessionId) entries.push({ key, record })
+    }
+    return entries
+  }
+
+  function exchangeSubtreeEntries(entries, roots) {
+    const byParent = new Map()
+    for (const entry of entries) {
+      const parent = entry.record.parentBranch2Id
+      if (typeof parent !== 'string') continue
+      const list = byParent.get(parent)
+      if (list === undefined) byParent.set(parent, [entry])
+      else list.push(entry)
+    }
+    const subtree = []
+    const seen = new Set()
+    const queue = [...roots]
+    while (queue.length > 0) {
+      const entry = queue.pop()
+      if (entry === undefined || seen.has(entry.key)) continue
+      seen.add(entry.key)
+      subtree.push(entry)
+      for (const branch1 of entry.record.branch1s) {
+        for (const branch2 of branch1.branch2s) {
+          for (const child of byParent.get(branch2.id) ?? []) queue.push(child)
+        }
+      }
+    }
+    return subtree
+  }
+
+  /**
+   * Make the current surface a persistence-backed tree. Completed turns that
+   * predate the tree get their linear order as parent links; older branch
+   * records are attached along the currently visible path.
+   */
+  async function ensureTreeLocked({ sessionId, table, index, messages }) {
+    const entries = exchangeEntriesForSession(table, sessionId)
+    const byKey = new Map(entries.map(entry => [entry.key, entry]))
+    const updates = new Map()
+    const inserted = new Set()
+    const seenTurns = new Set()
+    let previousRecord
+    for (const prompt of messages) {
+      if (prompt.role !== 'user' || seenTurns.has(prompt.turn)) continue
+      seenTurns.add(prompt.turn)
+      const bracket = bracketFor(index, prompt.seq, prompt.turn)
+      if (bracket?.endSeq === undefined) continue
+      const closing = answerAnchorOfTurn(messages, prompt.turn, index)
+      if (closing === undefined) continue
+      const primary = closingAssistantOfTurn(messages, prompt.turn)
+      const endKind = index.bySeq.get(bracket.endSeq)?.data?.reason?.kind
+      const branch2Kind = primary === undefined
+        || endKind === 'aborted' || endKind === 'error' || endKind === 'interrupted'
+        ? 'unfinished'
+        : 'original'
+      const expectedParent = previousRecord === undefined
+        ? null
+        : activeBranch2IdOf(previousRecord) ?? null
+      const reparentAllowed = previousRecord !== undefined && inserted.has(previousRecord.id)
+      const key = exchangeKey(sessionId, prompt.seq)
+      const existing = byKey.get(key)
+      let record = existing?.record?.sessionId === sessionId
+        && existing.record.userSeq === prompt.seq
+        && existing.record.userMessageId === prompt.messageId
+        && existing.record.assistantSeq === closing.seq
+        && existing.record.assistantMessageId === closing.messageId
+        ? existing.record
+        : undefined
+      if (record === undefined) {
+        record = newExchange({
+          key,
+          sessionId,
+          prompt,
+          closing,
+          userText: contentForRole(prompt).text,
+          assistantText: contentForRole(closing).text,
+          branch2Kind,
+          parentBranch2Id: expectedParent,
+        })
+        byKey.set(key, { key, record })
+        updates.set(key, record)
+        inserted.add(record.id)
+      } else if (record.version !== EXCHANGE_VERSION) {
+        if (record.version !== 1 && record.parentBranch2Id !== expectedParent && !reparentAllowed) {
+          throw new HttpError(409, 'tree-inconsistent', 'The visible conversation does not match its saved branch ownership.')
+        }
+        record = parseExchangeRecord({
+          ...record,
+          version: EXCHANGE_VERSION,
+          parentBranch2Id: expectedParent,
+          hiddenPairs: hiddenPairsOf(record),
+        })
+        byKey.set(key, { key, record })
+        updates.set(key, record)
+      } else if (record.parentBranch2Id !== expectedParent) {
+        if (!reparentAllowed) {
+          throw new HttpError(409, 'tree-inconsistent', 'The visible conversation does not match its saved branch ownership.')
+        }
+        record = parseExchangeRecord({ ...record, parentBranch2Id: expectedParent })
+        byKey.set(key, { key, record })
+        updates.set(key, record)
+      }
+
+      previousRecord = record
+    }
+    const attachedByParent = new Map()
+    for (const entry of byKey.values()) {
+      const parent = entry.record.parentBranch2Id
+      if (parent === null || parent === undefined) continue
+      const attached = attachedByParent.get(parent)
+      if (attached === undefined) attachedByParent.set(parent, entry)
+      else throw new HttpError(409, 'tree-inconsistent', 'More than one turn is attached to the same branch.')
+    }
+    for (const [key, record] of updates) await table.put(key, record)
+    return { entries: [...byKey.values()], records: [...byKey.values()].map(entry => entry.record) }
+  }
+
+  /**
+   * After a branch selection or a new branch version at `target`, replace the
+   * visible descendant path with the path owned by the newly active branch.
+   * Descendants of the old branch stay in the raw log and in the tree; they are
+   * only replaced out of the surface.
+   */
+  async function syncDescendantsLocked({
+    sessionId, agent, table, target, now = Date.now(),
+  }) {
+    const log = await readLog(ctx, sessionId)
+    const events = [...log.events]
+    const nodes = surfaceNodesFor(ctx, sessionId, events)
+    const index = indexEvents(events)
+    const messages = surfaceMessages(nodes, index)
+    const prompt = messages.find(item => (
+      item.role === 'user'
+      && item.seq === target.userSeq
+      && item.messageId === target.userMessageId
+    ))
+    const answer = prompt === undefined ? undefined : answerAnchorOfTurn(messages, prompt.turn, index)
+    if (prompt === undefined || answer === undefined) {
+      throw new HttpError(409, 'target-gone', 'The branch target is no longer the completed reply on the surface.')
+    }
+    const closingIndex = answer.virtual === true
+      ? nodes.reduce((last, seq, position) => (
+        index.turnOf.get(seq) === prompt.turn ? position : last
+      ), -1)
+      : nodes.indexOf(answer.seq)
+    if (closingIndex < 0) {
+      throw new HttpError(409, 'not-on-surface', 'The branch target is no longer on the surface.')
+    }
+
+    const entries = exchangeEntriesForSession(table, sessionId)
+    if (!entries.some(entry => entry.record.id === target.id)) {
+      entries.push({ key: target.id, record: target })
+    }
+    const chain = []
+    const seen = new Set([target.id])
+    let current = target
+    while (true) {
+      const branch2 = activeBranch2Of(activeBranch1Of(current))
+      if (branch2 === undefined) break
+      const child = childExchangeOf(entries, branch2.id)
+      if (child === undefined) break
+      if (seen.has(child.record.id)) {
+        throw new HttpError(409, 'tree-inconsistent', 'The branch tree contains a cycle.')
+      }
+      seen.add(child.record.id)
+      chain.push(child.record)
+      current = child.record
+    }
+
+    const tail = nodes.slice(closingIndex + 1)
+    if (tail.length === 0 && chain.length === 0) {
+      return { warnings: [], changed: false, maskedTurns: [] }
+    }
+
+    const maskedTurns = tail.length === 0
+      ? []
+      : [...new Set(tail
+        .map(seq => index.turnOf.get(seq))
+        .filter(turn => typeof turn === 'number' && turn > 0 && turn !== target.turn))]
+    const operationId = randomUUID()
+    const carrier = tail.length === 0
+      ? undefined
+      : pathSwitchCarrier({
+        id: randomUUID(),
+        operationId,
+        targetPromptSeq: target.userSeq,
+        targetAssistantSeq: answer.seq,
+        targetTurn: target.turn,
+        maskedTurns,
+      })
+
+    const sourceSeqs = []
+    const sourceTurns = []
+    const seenTurns = new Set()
+    const bySeq = index.bySeq
+    for (const record of chain) {
+      const sourceTurn = index.turnOf.get(record.userSeq)
+      const virtual = isVirtualAnswerMessageId(record.assistantMessageId)
+      const assistantTurn = virtual ? sourceTurn : index.turnOf.get(record.assistantSeq)
+      const promptEvent = bySeq.get(record.userSeq)
+      const assistantEvent = virtual ? undefined : bySeq.get(record.assistantSeq)
+      if (typeof sourceTurn !== 'number' || promptEvent?.type !== 'user/message'
+        || (!virtual && (assistantTurn !== sourceTurn || assistantEvent?.type !== 'assistant/message'))) {
+        throw new HttpError(409, 'tree-inconsistent', 'A descendant turn has no usable source events.')
+      }
+      if (virtual && bracketFor(index, record.userSeq, sourceTurn)?.endSeq !== record.assistantSeq) {
+        throw new HttpError(409, 'tree-inconsistent', 'A descendant turn has no usable source events.')
+      }
+      if (seenTurns.has(sourceTurn)) {
+        throw new HttpError(409, 'tree-inconsistent', 'Two descendant turns share one physical log turn.')
+      }
+      seenTurns.add(sourceTurn)
+      sourceTurns.push(sourceTurn)
+      const seeded = []
+      for (const event of events) {
+        if (index.turnOf.get(event.seq) !== sourceTurn) continue
+        if (event.type !== 'user/message' && event.type !== 'assistant/message' && event.type !== 'tool/result') continue
+        if (isPluginCarrier(event)) continue
+        seeded.push(event.seq)
+      }
+      if (!seeded.includes(record.userSeq) || (!virtual && !seeded.includes(record.assistantSeq))) {
+        throw new HttpError(409, 'tree-inconsistent', 'A descendant turn is missing its prompt or reply source.')
+      }
+      sourceSeqs.push(...seeded)
+    }
+
+    const baseTurn = lastTurnOf(events) + 1
+    const startSeq = nextSeqOf(events) + (tail.length > 0 ? 1 : 0)
+    const writes = chain.length === 0
+      ? []
+      : buildReplayWrites({
+        events,
+        plan: { shadowed: sourceSeqs, promptSeq: -1, turn: 0 },
+        promptCopied: true,
+        baseTurn,
+        startSeq,
+        operationId,
+        turnOrder: sourceTurns,
+      })
+    const copiedSources = new Set(writes
+      .filter(write => typeof write.replayOf === 'number')
+      .map(write => write.replayOf))
+    for (const record of chain) {
+      if (!copiedSources.has(record.userSeq)
+        || (!isVirtualAnswerMessageId(record.assistantMessageId) && !copiedSources.has(record.assistantSeq))) {
+        throw new HttpError(409, 'tree-inconsistent', 'A descendant turn could not be replayed.')
+      }
+    }
+
+    let carrierEvent
+    if (carrier !== undefined) {
+      try {
+        carrierEvent = agent.session.append('user/message', carrier, {
+          surfaceOp: {
+            op: 'replace',
+            startSeq: tail[0],
+            endSeq: tail[tail.length - 1],
+          },
+          sourceEventSeqs: tail,
+        })
+      } catch (error) {
+        throw new HttpError(503, 'branch-record-failed', `The session refused the path switch: ${errorText(error)}`)
+      }
+    }
+    const appended = writes.length > 0 ? appendReplayWrites(agent.session, writes) : []
+    const allEvents = [
+      ...events,
+      ...(carrierEvent === undefined ? [] : [carrierEvent]),
+      ...appended.map(item => item.event),
+    ]
+    const finalIndex = indexEvents(allEvents)
+    const replayMap = appendedMessages(finalIndex, appended)
+    const finalNodes = surfaceNodesFor(ctx, sessionId, allEvents)
+    const finalMessages = surfaceMessages(finalNodes, finalIndex)
+    const migrated = []
+    if (chain.length > 0) {
+      const plannedKeys = new Map()
+      for (const record of chain) {
+        const newPrompt = replayMap.get(record.userSeq)
+        const virtual = isVirtualAnswerMessageId(record.assistantMessageId)
+        let newClosing = replayMap.get(record.assistantSeq)
+        if (newPrompt?.role !== 'user') {
+          throw new HttpError(409, 'tree-inconsistent', 'A descendant turn replay did not produce its anchors.')
+        }
+        if (virtual) {
+          newClosing = answerAnchorOfTurn(finalMessages, newPrompt.turn, finalIndex)
+          if (newClosing === undefined) {
+            throw new HttpError(409, 'tree-inconsistent', 'A descendant turn replay did not produce an unfinished anchor.')
+          }
+        } else if (newClosing?.role !== 'assistant') {
+          throw new HttpError(409, 'tree-inconsistent', 'A descendant turn replay did not produce its anchors.')
+        }
+        const newKey = exchangeKey(sessionId, newPrompt.seq)
+        if (plannedKeys.has(newKey)) {
+          throw new HttpError(409, 'tree-inconsistent', 'Two descendant turns would share one replay anchor.')
+        }
+        if (entries.some(entry => entry.key === newKey && !seen.has(entry.record.id))) {
+          throw new HttpError(409, 'tree-inconsistent', 'A descendant replay anchor already belongs to another turn.')
+        }
+        const rebased = reanchorExchange(record, newKey, newPrompt, newClosing, now)
+        plannedKeys.set(newKey, rebased)
+        migrated.push({ oldKey: record.id, record: rebased })
+      }
+      await appendRecordProjections(
+        agent.session,
+        migrated.map(entry => entry.record),
+        finalNodes,
+        finalIndex,
+      )
+      for (const { record } of migrated) await table.put(record.id, record)
+      for (const { oldKey, record } of migrated) {
+        if (oldKey === record.id) continue
+        try {
+          await table.delete(oldKey)
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not retire hidden exchange "${oldKey}": ${errorText(error)}`)
+        }
+      }
+      const sync = syncAgentTurn(agent, maxWriteTurn(writes))
+      if (sync === 'unavailable') {
+        logWarn(ctx, `[${PLUGIN_ID}] could not re-point the agent loop after a branch-path replay.`)
+      }
+    }
+
+    let warnings = []
+    if (typeof runtime.flush === 'function') {
+      const flushed = await runtime.flush(agent.session)
+      if (!flushed.flushed) {
+        warnings = ['branch-flush-failed']
+        logWarn(ctx, `${flushed.warning ?? 'The branch path switch could not be flushed.'}`)
+      }
+    } else {
+      warnings = ['branch-flush-failed']
+    }
+    return { warnings, changed: true, maskedTurns, migrated }
+  }
+
+  function projectionTargets(exchange) {
+    const branch1 = activeBranch1Of(exchange)
+    const branch2 = activeBranch2Of(branch1)
+    const targets = [{ seq: exchange.userSeq, messageId: exchange.userMessageId, text: branch1.text }]
+    if (!isVirtualAnswerMessageId(exchange.assistantMessageId)) {
+      targets.push({ seq: exchange.assistantSeq, messageId: exchange.assistantMessageId, text: branch2.text })
+    }
+    return targets
+  }
+
+  function hiddenTargetsOrThrow(nodes, index, exchange) {
+    try {
+      const targets = visibilityTargetsForExchange(nodes, index, exchange)
+      if (targets.length === 0) throw new Error('this turn has no model-visible messages')
+      return targets
+    } catch (error) {
+      throw new HttpError(409, 'tree-inconsistent', `Cannot locate the hidden turn in the session surface: ${errorText(error)}`)
+    }
+  }
+
+  /**
+   * Project the active texts of records whose selected version pair is
+   * visible, and empty stand-ins for records whose selected version pair is
+   * hidden. A copied record receives a fresh surface, so it never needs a show
+   * record here.
+   */
+  async function appendRecordProjections(session, records, nodes, index) {
+    const visible = records.filter(record => !isActivePairHidden(record))
+    if (visible.length > 0) {
+      await runtime.appendVariant(session, buildVariantRecordData(visible.flatMap(projectionTargets)))
+    }
+    const hidden = records.filter(record => isActivePairHidden(record))
+    if (hidden.length > 0) {
+      const targets = hidden.flatMap(record => hiddenTargetsOrThrow(nodes, index, record))
+      await runtime.appendVariant(session, buildVisibilityRecordData('hide', targets))
+    }
+  }
+
+  function nativeTargets({ prompt, closing, promptText, assistantText }) {
+    return [
+      { seq: prompt.seq, messageId: prompt.messageId, text: promptText },
+      { seq: closing.seq, messageId: closing.messageId, text: assistantText },
+    ]
+  }
+
+  async function commitExchange({
+    session, table, key, previous, next, prompt, closing, promptText, assistantText, nodes, index,
+  }) {
+    let warnings = []
+    const previousHidden = previous !== undefined && isActivePairHidden(previous)
+    const nextHidden = isActivePairHidden(next)
+    const show = previousHidden && !nextHidden
+    const hide = !previousHidden && nextHidden
+    const targets = show || hide ? hiddenTargetsOrThrow(nodes, index, next) : undefined
+    try {
+      if (show) {
+        await runtime.appendVariant(session, buildVisibilityRecordData('show', targets))
+      }
+      if (hide) {
+        await runtime.appendVariant(session, buildVisibilityRecordData('hide', targets))
+      }
+      if (!nextHidden) {
+        await runtime.appendVariant(session, buildVariantRecordData(projectionTargets(next)))
+      }
+    } catch (error) {
+      throw new HttpError(503, 'branch-record-failed', `Cannot record the active branch in the session log: ${errorText(error)}`)
+    }
+    try {
+      await table.put(key, next)
+    } catch (error) {
+      try {
+        if (previousHidden && !nextHidden) {
+          const previousTargets = hiddenTargetsOrThrow(nodes, index, previous)
+          await runtime.appendVariant(session, buildVisibilityRecordData('hide', previousTargets))
+        } else if (!previousHidden && nextHidden) {
+          const previousTargets = hiddenTargetsOrThrow(nodes, index, previous ?? next)
+          await runtime.appendVariant(session, buildVisibilityRecordData('show', previousTargets))
+          const correction = previous !== undefined
+            ? projectionTargets(previous)
+            : nativeTargets({ prompt, closing, promptText, assistantText })
+          await runtime.appendVariant(session, buildVariantRecordData(correction))
+        } else if (!nextHidden) {
+          const correction = previous !== undefined
+            ? projectionTargets(previous)
+            : nativeTargets({ prompt, closing, promptText, assistantText })
+          await runtime.appendVariant(session, buildVariantRecordData(correction))
+        }
+      } catch (correctionError) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not restore the previous active text after a storage failure: ${errorText(correctionError)}`)
+      }
+      throw new HttpError(503, 'branch-store-failed', `Cannot save the branch tree: ${errorText(error)}`)
+    }
+    if (typeof runtime.flush === 'function') {
+      const flushed = await runtime.flush(session)
+      if (!flushed.flushed) {
+        warnings = ['branch-flush-failed']
+        logWarn(ctx, `${flushed.warning ?? 'The branch record could not be flushed.'}`)
+      }
+    } else {
+      warnings = ['branch-flush-failed']
+    }
+    return warnings
+  }
+
+  function nativeError(code, message) {
+    const error = new Error(message)
+    error.code = code
+    return error
+  }
+
+  function messageItemFromEvent(index, event) {
+    if (event?.type === 'user/message') {
+      const turn = index.turnOf.get(event.seq)
+      if (typeof event.data?.id !== 'string' || typeof turn !== 'number') return undefined
+      return { messageId: event.data.id, role: 'user', turn, seq: event.seq, event }
+    }
+    if (event?.type === 'assistant/message') {
+      const messageId = event.data?.message?.id
+      const turn = typeof event.data?.turn === 'number' ? event.data.turn : index.turnOf.get(event.seq)
+      if (typeof messageId !== 'string' || typeof turn !== 'number') return undefined
+      return { messageId, role: 'assistant', turn, seq: event.seq, event }
+    }
+    return undefined
+  }
+
+  /**
+   * The official prompt accepts text and encoded images. Re-admit images from
+   * the target prompt so a regenerated turn has the same attachments; prompts
+   * with file or unknown blocks keep the old direct path.
+   */
+  async function nativePromptContent(promptEvent, branch1Text) {
+    const content = promptEvent?.data?.content
+    if (!Array.isArray(content) || branch1Text.trim() === '') return undefined
+    if (!content.every(block => block?.type === 'text' || block?.type === 'image')) return undefined
+    const parts = []
+    let textPlaced = false
+    const attachments = ctx.get('attachments')
+    for (const block of content) {
+      if (block.type === 'text') {
+        if (!textPlaced) {
+          parts.push({ type: 'text', text: branch1Text })
+          textPlaced = true
+        }
+        continue
+      }
+      if (block.type === 'image') {
+        const ref = block.attachment
+        if (ref === undefined || typeof attachments?.readImage !== 'function') return undefined
+        try {
+          const stored = await attachments.readImage(ref)
+          parts.push({
+            type: 'image',
+            mediaType: ref.mediaType,
+            data: Buffer.from(stored.data).toString('base64'),
+            ...(ref.name === undefined ? {} : { name: ref.name }),
+          })
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not re-admit a prompt image for native regeneration: ${errorText(error)}`)
+          return undefined
+        }
+        continue
+      }
+      return undefined
+    }
+    if (!textPlaced) parts.unshift({ type: 'text', text: branch1Text })
+    return parts
+  }
+
+  function nextSeqOf(events) {
+    let next = 0
+    for (const event of events) {
+      if (typeof event.seq === 'number' && event.seq >= next) next = event.seq + 1
+    }
+    return next
+  }
+
+  function appendNativeWrite(session, write) {
+    const intent = write.surfaceOp === undefined
+      ? undefined
+      : {
+        surfaceOp: write.surfaceOp,
+        ...(write.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: write.sourceEventSeqs }),
+      }
+    return session.append(write.type, write.data, intent)
+  }
+
+  function appendReplayWrites(session, writes) {
+    const appended = []
+    for (const write of writes) {
+      const event = appendNativeWrite(session, write)
+      appended.push({ write, event })
+    }
+    return appended
+  }
+
+  function maxWriteTurn(writes) {
+    let max = 0
+    for (const write of writes) {
+      const turn = write.data?.turn
+      if (typeof turn === 'number' && turn > max) max = turn
+    }
+    return max
+  }
+
+  function reanchorExchange(record, key, prompt, closing, now) {
+    return parseExchangeRecord({
+      ...record,
+      id: key,
+      turn: prompt.turn,
+      userSeq: prompt.seq,
+      userMessageId: prompt.messageId,
+      assistantSeq: closing.seq,
+      assistantMessageId: closing.messageId,
+      updatedAt: now,
+    })
+  }
+
+  function appendedMessages(index, appended) {
+    const map = new Map()
+    for (const { write, event } of appended) {
+      if (typeof write.replayOf !== 'number') continue
+      const item = messageItemFromEvent(index, event)
+      if (item !== undefined) map.set(write.replayOf, item)
+    }
+    return map
+  }
+
+  /**
+   * Move exchange anchors after a native regeneration or rollback. Successful
+   * native regeneration passes an empty replay map because old descendants stay
+   * with their previous branch version; rollback passes the restored descendant
+   * copies. Records whose prompt/reply were replayed are re-keyed best-effort,
+   * and retired keys are deleted.
+   */
+  async function migrateNativeExchanges({
+    session, table, sessionId, plan, targetNext, replayMap, now, surfaceNodes, surfaceIndex,
+  }) {
+    const entries = [...table.entries()]
+    const planned = new Map()
+    const oldKeys = new Set()
+
+    if (targetNext !== undefined) {
+      planned.set(targetNext.id, targetNext)
+      if (typeof plan.previousKey === 'string' && plan.previousKey !== targetNext.id) {
+        const previous = entries.find(([key]) => key === plan.previousKey)?.[1]
+        if (previous !== undefined) {
+          if (previous.sessionId !== sessionId) {
+            throw new Error(`refusing to retire exchange "${plan.previousKey}" owned by another session`)
+          }
+          oldKeys.add(plan.previousKey)
+        }
+      }
+    }
+    let migratedMessages
+    const messagesForMigration = () => {
+      if (migratedMessages === undefined) {
+        migratedMessages = surfaceMessages(surfaceNodes, surfaceIndex)
+      }
+      return migratedMessages
+    }
+
+    for (const [key, record] of entries) {
+      if (record.sessionId !== sessionId) continue
+      if (targetNext !== undefined && key === plan.previousKey) continue
+      const prompt = replayMap.get(record.userSeq)
+      let closing = replayMap.get(record.assistantSeq)
+      if (closing === undefined && prompt !== undefined
+        && isVirtualAnswerMessageId(record.assistantMessageId)
+        && surfaceNodes !== undefined && surfaceIndex !== undefined) {
+        closing = answerAnchorOfTurn(messagesForMigration(), prompt.turn, surfaceIndex)
+      }
+      if (prompt === undefined || closing === undefined || prompt.turn !== closing.turn) continue
+      const newKey = exchangeKey(sessionId, prompt.seq)
+      if (newKey === key) continue
+      const rebased = reanchorExchange(record, newKey, prompt, closing, now)
+      if (planned.has(newKey)) {
+        const previous = planned.get(newKey)
+        if (previous.id !== rebased.id) {
+          throw new Error(`two exchanges would move to the same anchor: ${newKey}`)
+        }
+        continue
+      }
+      planned.set(newKey, rebased)
+      oldKeys.add(key)
+    }
+
+    if (planned.size === 0) return
+    const records = [...planned.values()]
+    await appendRecordProjections(session, records, surfaceNodes, surfaceIndex)
+    for (const record of records) await table.put(record.id, record)
+    for (const oldKey of oldKeys) {
+      await table.delete(oldKey)
+    }
+  }
+
+  async function waitForNativeOutcome(sessionId, entry) {
+    const deadline = Date.now() + IDLE_WAIT_MS
+    while (true) {
+      if (entry.signal?.aborted) {
+        throw nativeError('aborted', 'The native regeneration was cancelled.')
+      }
+      const log = await readLog(ctx, sessionId)
+      const events = [...log.events]
+      const promptEvent = findPromptEvent(events, entry.promptRequestId)
+      if (promptEvent !== undefined) {
+        const index = indexEvents(events)
+        const turn = index.turnOf.get(promptEvent.seq)
+        if (typeof turn === 'number') {
+          const end = findTurnEnd(events, turn, promptEvent.seq)
+          if (end !== undefined) {
+            const endKind = end.data?.reason?.kind
+            if (endKind !== 'completed' && endKind !== 'max-tokens') {
+              return {
+                ok: false,
+                unfinished: true,
+                promptEvent,
+                turn,
+                end,
+                error: nativeError(
+                  endKind === 'aborted' ? 'aborted' : 'regenerate-failed',
+                  `The official regeneration ended with ${endKind ?? 'an unknown reason'}.`,
+                ),
+              }
+            }
+            const nodes = surfaceNodesFor(ctx, sessionId, events)
+            const currentIndex = indexEvents(events)
+            const messages = surfaceMessages(nodes, currentIndex)
+            const prompt = messages.find(item => (
+              item.role === 'user'
+              && item.messageId === promptEvent.data?.id
+              && item.seq === promptEvent.seq
+            ))
+            const closing = closingAssistantOfTurn(messages, turn)
+            if (prompt === undefined || closing === undefined) {
+              return {
+                ok: false,
+                promptEvent,
+                error: nativeError('regenerate-failed', 'The regenerated reply was not left as a finalized answer.'),
+              }
+            }
+            const content = messageContentOf(closing)
+            const text = extractText(content)
+            if (textBlockCount(content) !== 1 || text.trim() === '') {
+              return {
+                ok: false,
+                promptEvent,
+                error: nativeError('empty-answer', 'The regenerated reply does not have one usable body text block.'),
+              }
+            }
+            return {
+              ok: true,
+              promptEvent,
+              prompt: { ...prompt, nativeText: text },
+              closing: { ...closing, nativeText: text },
+              closingText: text,
+              turn,
+              end,
+            }
+          }
+        }
+      }
+      if (Date.now() > deadline) {
+        return {
+          ok: false,
+          timedOut: true,
+          ...(promptEvent === undefined ? {} : { promptEvent }),
+          error: nativeError('regenerate-failed', 'The official regeneration did not finish in time.'),
+        }
+      }
+      await wait(IDLE_POLL_MS)
+    }
+  }
+
+  async function finalizeNativeSuccessLocked(sessionId, entry, outcome) {
+    const plan = entry.plan
+      entry.finalizeMutated = false
+      const agent = await liveAgentFor(ctx, sessionId)
+      const log = await readLog(ctx, sessionId)
+      const events = [...log.events]
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const prompt = messages.find(item => (
+        item.role === 'user'
+        && item.messageId === outcome.prompt.messageId
+        && item.seq === outcome.prompt.seq
+      ))
+      const closing = prompt === undefined ? undefined : closingAssistantOfTurn(messages, prompt.turn)
+      if (prompt === undefined || closing === undefined || closing.messageId !== outcome.closing.messageId) {
+        throw new HttpError(409, 'target-gone', 'The regenerated turn moved before its branch could be saved.')
+      }
+      const closingContent = messageContentOf(closing)
+      const closingText = extractText(closingContent)
+      if (textBlockCount(closingContent) !== 1 || closingText.trim() === '') {
+        throw new HttpError(409, 'empty-answer', 'The regenerated reply does not have one usable body text block.')
+      }
+
+      const now = Date.now()
+      const targetKey = exchangeKey(sessionId, prompt.seq)
+      let targetNext
+      if (plan.replaceBranch2 !== undefined) {
+        if (plan.previousExchange === undefined
+          || activeBranch1Of(plan.previousExchange)?.id !== plan.replaceBranch2.branch1Id) {
+          throw new HttpError(409, 'target-gone', 'The new question version moved before its automatic reply could be saved.')
+        }
+        targetNext = replaceBranch2(plan.previousExchange, {
+          ...plan.replaceBranch2,
+          id: randomUUID(),
+          text: closingText,
+          kind: 'regenerate',
+          now,
+        })
+        targetNext = reanchorExchange(targetNext, targetKey, prompt, closing, now)
+      } else if (plan.previousExchange !== undefined) {
+        targetNext = addBranch2(plan.previousExchange, {
+          id: randomUUID(),
+          text: closingText,
+          kind: 'regenerate',
+          now,
+        })
+        targetNext = reanchorExchange(targetNext, targetKey, prompt, closing, now)
+      } else {
+        const base = createExchangeRecord({
+          id: targetKey,
+          sessionId,
+          turn: prompt.turn,
+          userSeq: prompt.seq,
+          userMessageId: prompt.messageId,
+          assistantSeq: closing.seq,
+          assistantMessageId: closing.messageId,
+          userText: plan.branch1Text,
+          assistantText: plan.previousAssistantText,
+          branch1Id: randomUUID(),
+          branch2Id: randomUUID(),
+          now,
+        })
+        targetNext = addBranch2(base, {
+          id: randomUUID(),
+          text: closingText,
+          kind: 'regenerate',
+          now,
+        })
+      }
+
+      const table = await getExchangeTable()
+      entry.finalizeMutated = true
+      await migrateNativeExchanges({
+        session: agent.session,
+        table,
+        sessionId,
+        plan,
+        targetNext,
+        replayMap: new Map(),
+        now,
+        surfaceNodes: nodes,
+        surfaceIndex: index,
+      })
+      await appendNativeOperationSettlement(agent.session, entry.operationId, 'committed')
+      await flushNativeSettlement(agent.session, plan, 'The native regeneration could not be flushed.')
+      const branch1 = activeBranch1Of(targetNext)
+      entry.result = {
+        messageId: targetNext.assistantMessageId,
+        branch1: {
+          index: branch1IndexOf(targetNext) + 1,
+          total: targetNext.branch1s.length,
+        },
+        branch2: {
+          index: branch2IndexOf(branch1) + 1,
+          total: branch1.branch2s.length,
+        },
+      }
+      entry.targetMessageId = targetNext.assistantMessageId
+      entry.phase = 'done'
+  }
+
+  async function finalizeNativeSuccess(sessionId, entry, outcome) {
+    return withSessionLock(sessionId, () => finalizeNativeSuccessLocked(sessionId, entry, outcome))
+  }
+
+  async function finalizeNativeUnfinishedLocked(sessionId, entry, outcome) {
+    const plan = entry.plan
+      entry.finalizeMutated = false
+      const agent = await liveAgentFor(ctx, sessionId)
+      await waitForIdle(agent, entry.signal)
+      const log = await readLog(ctx, sessionId)
+      const events = [...log.events]
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const prompt = messages.find(item => (
+        item.role === 'user'
+        && item.seq === outcome.promptEvent.seq
+        && item.messageId === outcome.promptEvent.data?.id
+      ))
+      if (prompt === undefined) {
+        throw new HttpError(409, 'target-gone', 'The unfinished regenerated turn is no longer on the surface.')
+      }
+      const anchor = answerAnchorOfTurn(messages, prompt.turn, index)
+      if (anchor === undefined) {
+        throw new HttpError(409, 'target-gone', 'The unfinished regenerated turn has no usable answer anchor.')
+      }
+      const partialText = extractText(messageContentOf(anchor))
+      const now = Date.now()
+      const targetKey = exchangeKey(sessionId, prompt.seq)
+      let targetNext
+      if (plan.replaceBranch2 !== undefined) {
+        if (plan.previousExchange === undefined
+          || activeBranch1Of(plan.previousExchange)?.id !== plan.replaceBranch2.branch1Id) {
+          throw new HttpError(409, 'target-gone', 'The new question version moved before its unfinished automatic reply could be saved.')
+        }
+        targetNext = replaceBranch2(plan.previousExchange, {
+          ...plan.replaceBranch2,
+          id: randomUUID(),
+          text: partialText,
+          kind: 'unfinished',
+          now,
+        })
+        targetNext = reanchorExchange(targetNext, targetKey, prompt, anchor, now)
+      } else if (plan.previousExchange !== undefined) {
+        targetNext = addBranch2(plan.previousExchange, {
+          id: randomUUID(),
+          text: partialText,
+          kind: 'unfinished',
+          now,
+        })
+        targetNext = reanchorExchange(targetNext, targetKey, prompt, anchor, now)
+      } else {
+        const base = createExchangeRecord({
+          id: targetKey,
+          sessionId,
+          turn: prompt.turn,
+          userSeq: prompt.seq,
+          userMessageId: prompt.messageId,
+          assistantSeq: anchor.seq,
+          assistantMessageId: anchor.messageId,
+          userText: plan.branch1Text,
+          assistantText: plan.previousAssistantText,
+          branch1Id: randomUUID(),
+          branch2Id: randomUUID(),
+          now,
+        })
+        targetNext = addBranch2(base, {
+          id: randomUUID(),
+          text: partialText,
+          kind: 'unfinished',
+          now,
+        })
+      }
+
+      const table = await getExchangeTable()
+      entry.finalizeMutated = true
+      await migrateNativeExchanges({
+        session: agent.session,
+        table,
+        sessionId,
+        plan,
+        targetNext,
+        replayMap: new Map(),
+        now,
+        surfaceNodes: nodes,
+        surfaceIndex: index,
+      })
+      await appendNativeOperationSettlement(agent.session, entry.operationId, 'unfinished')
+      await flushNativeSettlement(agent.session, plan, 'The unfinished native regeneration could not be flushed.')
+      const branch1 = activeBranch1Of(targetNext)
+      entry.result = {
+        messageId: anchor.messageId,
+        branch1: {
+          index: branch1IndexOf(targetNext) + 1,
+          total: targetNext.branch1s.length,
+        },
+        branch2: {
+          index: branch2IndexOf(branch1) + 1,
+          total: branch1.branch2s.length,
+        },
+      }
+      entry.targetMessageId = anchor.messageId
+      entry.phase = 'done'
+  }
+
+  async function finalizeNativeUnfinished(sessionId, entry, outcome) {
+    return withSessionLock(sessionId, () => finalizeNativeUnfinishedLocked(sessionId, entry, outcome))
+  }
+
+  async function rollbackNativeLocked(sessionId, entry) {
+      const agent = await liveAgentFor(ctx, sessionId)
+      await waitForIdle(agent, entry.signal)
+      const log = await readLog(ctx, sessionId)
+      let events = [...log.events]
+      let nodes = surfaceNodesFor(ctx, sessionId, events)
+      const promptEvent = findPromptEvent(events, entry.promptRequestId)
+      if (promptEvent !== undefined) {
+        const index = indexEvents(events)
+        const prompt = surfaceMessages(nodes, index)
+          .find(item => item.role === 'user' && item.seq === promptEvent.seq && item.messageId === promptEvent.data?.id)
+        if (prompt !== undefined) {
+          const start = nodes.indexOf(promptEvent.seq)
+          if (start >= 0) {
+            const hiddenNodes = nodes.slice(start)
+            const maskedTurns = new Set()
+            for (const seq of hiddenNodes) {
+              const turn = index.turnOf.get(seq)
+              if (typeof turn === 'number' && turn > 0) maskedTurns.add(turn)
+            }
+            const carrier = shadowCarrier({
+              id: randomUUID(),
+              operationId: entry.operationId,
+              requestId: entry.promptRequestId,
+              targetPromptSeq: entry.plan.targetPromptSeq,
+              targetAssistantSeq: entry.plan.targetAssistantSeq,
+              targetTurn: entry.plan.targetTurn,
+              maskedTurns: [...maskedTurns],
+            })
+            const appended = agent.session.append('user/message', carrier, {
+              surfaceOp: { op: 'replace', startSeq: hiddenNodes[0], endSeq: hiddenNodes[hiddenNodes.length - 1] },
+              sourceEventSeqs: hiddenNodes,
+            })
+            events.push(appended)
+            nodes = surfaceNodesFor(ctx, sessionId, events)
+          }
+        }
+      }
+
+      const table = await getExchangeTable()
+      const writes = buildReplayWrites({
+        events,
+        plan: {
+          shadowed: entry.plan.shadowed,
+          promptSeq: entry.plan.targetPromptSeq,
+          turn: entry.plan.targetTurn,
+        },
+        promptCopied: true,
+        baseTurn: lastTurnOf(events) + 1,
+        startSeq: nextSeqOf(events),
+        operationId: entry.operationId,
+      })
+      const appended = appendReplayWrites(agent.session, writes)
+      await appendNativeOperationPhase(agent.session, entry.operationId, 'rollback-replay-complete')
+      const replayFlushed = await bestEffortSessionFlush(agent.session, 'The native rollback replay')
+      if (!replayFlushed) {
+        throw new Error('The native rollback replay could not be flushed before migrating branch records.')
+      }
+      const currentEvents = [...(await agent.session.readEvents())]
+      const finalIndex = indexEvents(currentEvents)
+      const finalNodes = surfaceNodesFor(ctx, sessionId, currentEvents)
+      const replayMap = appendedMessages(finalIndex, appended)
+      if (writes.length > 0) {
+        const sync = syncAgentTurn(agent, maxWriteTurn(writes))
+        if (sync === 'unavailable') {
+          logWarn(ctx, `[${PLUGIN_ID}] could not re-point the agent loop after a native-regeneration rollback.`)
+        }
+      }
+      await migrateNativeExchanges({
+        session: agent.session,
+        table,
+        sessionId,
+        plan: entry.plan,
+        targetNext: undefined,
+        replayMap,
+        now: Date.now(),
+        surfaceNodes: finalNodes,
+        surfaceIndex: finalIndex,
+      })
+      await appendNativeOperationSettlement(agent.session, entry.operationId, 'rolled-back')
+      await flushNativeSettlement(agent.session, entry.plan, 'The native-regeneration rollback could not be flushed.')
+      const restored = replayMap.get(entry.plan.targetAssistantSeq)
+      if (restored !== undefined) entry.targetMessageId = restored.messageId
+  }
+
+  async function rollbackNative(sessionId, entry) {
+    return withSessionLock(sessionId, () => rollbackNativeLocked(sessionId, entry))
+  }
+
+  async function runNativeRegeneration(sessionId, entry) {
+    try {
+      const controller = requireService(ctx, 'sessionController')
+      entry.phase = 'prompting'
+      try {
+        await controller.prompt(
+          {
+            requestId: entry.promptRequestId,
+            sessionId,
+            mode: 'queue',
+            content: entry.plan.requestContent,
+          },
+          AbortSignal.timeout(NATIVE_PROMPT_DEADLINE_MS),
+        )
+      } catch (error) {
+        entry.phase = 'rolling-back'
+        await rollbackNative(sessionId, entry)
+        finishGeneration(sessionId, entry, nativeError(
+          'regenerate-failed',
+          `The official regeneration prompt could not be admitted: ${errorText(error)}`,
+        ))
+        return
+      }
+
+      entry.phase = 'waiting'
+      const outcome = await waitForNativeOutcome(sessionId, entry)
+      if (outcome.ok !== true) {
+        if (outcome.timedOut === true && outcome.promptEvent !== undefined) {
+          entry.preserveOnFailure = true
+          entry.preserveWarning = 'native-outcome-timeout'
+          finishGeneration(sessionId, entry, outcome.error)
+          return
+        }
+        if (outcome.unfinished === true && outcome.promptEvent !== undefined) {
+          entry.preserveOnFailure = true
+          entry.preserveWarning = 'unfinished-not-preserved'
+          const agent = await liveAgentFor(ctx, sessionId)
+          await waitForIdle(agent, entry.signal)
+          entry.phase = 'finalizing'
+          await finalizeNativeUnfinished(sessionId, entry, outcome)
+          entry.preserveWarning = undefined
+          finishGeneration(sessionId, entry, outcome.error)
+          return
+        }
+        entry.phase = 'rolling-back'
+        await rollbackNative(sessionId, entry)
+        finishGeneration(sessionId, entry, outcome.error)
+        return
+      }
+
+      // Old descendants stay with their previous branch version. Wait for any
+      // queued follow-up that raced this operation so the target has a stable
+      // surface anchor before re-anchoring the exchange.
+      entry.preserveOnFailure = true
+      entry.preserveWarning = 'branch-update-failed'
+      const agent = await liveAgentFor(ctx, sessionId)
+      await waitForIdle(agent, entry.signal)
+      entry.phase = 'finalizing'
+      await finalizeNativeSuccess(sessionId, entry, outcome)
+      entry.preserveWarning = undefined
+      finishGeneration(sessionId, entry, undefined)
+    } catch (error) {
+      const finalizingWithoutMutation = entry.phase === 'finalizing' && entry.finalizeMutated !== true
+      if (entry.phase !== 'rolling-back' && entry.phase !== 'done'
+        && (entry.phase !== 'finalizing' || finalizingWithoutMutation)
+        && entry.preserveOnFailure !== true) {
+        entry.phase = 'rolling-back'
+        try {
+          await rollbackNative(sessionId, entry)
+        } catch (rollbackError) {
+          logWarn(ctx, `[${PLUGIN_ID}] native-regeneration rollback failed: ${errorText(rollbackError)}`)
+        }
+      }
+      logWarn(ctx, `[${PLUGIN_ID}] native regeneration failed: ${errorText(error)}`)
+      finishGeneration(sessionId, entry, error)
+    }
+  }
+
+  async function resolveLivePair({ sessionId, messageId, events, nodes, index, messages }) {
+    const item = messages.find(message => message.messageId === messageId)
+    if (item === undefined) {
+      throw new HttpError(404, 'not-on-surface', 'This message is no longer on the current model surface.')
+    }
+    const turn = item.turn
+    const prompt = messages.find(message => message.role === 'user' && message.turn === turn)
+    const closing = closingAssistantOfTurn(messages, turn)
+    const closed = prompt !== undefined && bracketFor(index, prompt.seq, turn)?.endSeq !== undefined
+    const answer = closed ? answerAnchorOfTurn(messages, turn, index) : closing
+    return { item, prompt, closing, answer, closed }
+  }
+
+  async function edit(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    const messageId = requireBodyString(body.messageId, 'messageId')
+    if (typeof body.text !== 'string') throw new HttpError(400, 'invalid', 'text must be a string')
+    if (body.text.trim() === '') throw new HttpError(400, 'empty', 'The message body cannot be empty.')
+    if (body.regenerate !== undefined && typeof body.regenerate !== 'boolean') {
+      throw new HttpError(400, 'invalid', 'regenerate must be a boolean')
+    }
+    const shouldRegenerate = body.regenerate === true
+    await ensureReady()
+    const saved = await withSessionLock(sessionId, async () => {
+      assertNoGeneration(sessionId)
+      await recoverNativeOperationsLocked(sessionId, { requireSettled: true })
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      assertWritableSession(agent, events)
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const table = await getExchangeTable()
+      const { item, prompt, closing: primaryClosing, answer, closed } = await resolveLivePair({
+        sessionId, messageId, events, nodes, index, messages,
+      })
+      validatePair({ prompt, closing: answer, closed, item, role: item.role === 'assistant' ? 'assistant' : 'user' })
+      const pairText = contentForRole(prompt)
+      const answerText = contentForRole(answer)
+      let { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing: answer })
+      if (item.role === 'user') {
+        if (pairText.textBlocks !== 1 || pairText.text.trim() === '') {
+          throw new HttpError(409, 'not-available', 'This prompt does not have a single editable text block.')
+        }
+        const activeText = previous === undefined ? pairText.text : activeBranch1Of(previous).text
+        if (activeText === body.text) {
+          return { response: { ok: true, unchanged: true } }
+        }
+      } else {
+        if (answerText.textBlocks !== 1 || answerText.text.trim() === '') {
+          throw new HttpError(409, 'not-available', 'This reply does not have a single editable text block.')
+        }
+        if (pairText.text.trim() === '') {
+          throw new HttpError(409, 'not-available', 'This prompt has no text that can root a branch.')
+        }
+        const activeText = previous === undefined
+          ? answerText.text
+          : activeBranch2Of(activeBranch1Of(previous)).text
+        if (activeText === body.text) {
+          return { response: { ok: true, unchanged: true } }
+        }
+      }
+      await ensureTreeLocked({ sessionId, table, index, messages })
+      const treePair = await exchangeForPair({ table, sessionId, prompt, closing: answer })
+      key = treePair.key
+      previous = treePair.previous
+      const base = previous ?? newExchange({
+        key, sessionId, prompt, closing: answer, userText: pairText.text, assistantText: answerText.text,
+      })
+      const now = Date.now()
+      let next
+      let kind
+      let indexInLevel
+      let total
+      if (item.role === 'user') {
+        next = addBranch1(base, {
+          id: randomUUID(),
+          branch2Id: randomUUID(),
+          text: body.text,
+          now,
+        })
+        kind = 'branch1'
+        indexInLevel = branch1IndexOf(next) + 1
+        total = next.branch1s.length
+      } else {
+        next = addBranch2(base, { id: randomUUID(), text: body.text, kind: 'edit', now })
+        kind = 'branch2'
+        const branch1 = activeBranch1Of(next)
+        indexInLevel = branch2IndexOf(branch1) + 1
+        total = branch1.branch2s.length
+      }
+      let warnings = await commitExchange({
+        session: agent.session,
+        table,
+        key,
+        previous,
+        next,
+        prompt,
+        closing: answer,
+        promptText: pairText.text,
+        assistantText: answerText.text,
+        nodes,
+        index,
+      })
+      const branchSync = await syncDescendantsLocked({
+        sessionId,
+        agent,
+        table,
+        target: next,
+      })
+      if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
+      return {
+        response: { ok: true, kind, index: indexInLevel, total, warnings },
+        autoTarget: shouldRegenerate && item.role === 'user' && kind === 'branch1'
+          ? (primaryClosing === undefined ? prompt.messageId : primaryClosing.messageId)
+          : undefined,
+      }
+    })
+    if (saved.autoTarget === undefined) {
+      return { ...saved.response, state: await state(sessionId) }
+    }
+    try {
+      const auto = await regenerate(
+        { sessionId, messageId: saved.autoTarget },
+        { replaceFirstBranch2: true },
+      )
+      return {
+        ...saved.response,
+        autoRegenerate: {
+          requested: true,
+          started: true,
+          pending: auto.pending === true,
+          ...(auto.native === true ? { native: true } : {}),
+        },
+        state: auto.state,
+      }
+    } catch (error) {
+      const http = serviceError(error)
+      if (http.status >= 500) {
+        logWarn(ctx, `[${PLUGIN_ID}] automatic branch regeneration could not start: ${http.message}`)
+      }
+      return {
+        ...saved.response,
+        autoRegenerate: {
+          requested: true,
+          started: false,
+          error: { code: http.code, message: http.message },
+        },
+        state: await state(sessionId),
+      }
+    }
+  }
+
+  async function selectBranch(body, level) {
+    const sessionId = requireSessionId(body.sessionId)
+    const messageId = requireBodyString(body.messageId, 'messageId')
+    if (!Number.isInteger(body.index) || body.index < 1) {
+      throw new HttpError(400, 'invalid', 'index must be a positive integer')
+    }
+    const index = body.index
+    await ensureReady()
+    return withSessionLock(sessionId, async () => {
+      assertNoGeneration(sessionId)
+      await recoverNativeOperationsLocked(sessionId, { requireSettled: true })
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      assertWritableSession(agent, events)
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const indexEventsResult = indexEvents(events)
+      const messages = surfaceMessages(nodes, indexEventsResult)
+      const table = await getExchangeTable()
+      await ensureTreeLocked({ sessionId, table, index: indexEventsResult, messages })
+      const { item, prompt, closing, answer, closed } = await resolveLivePair({
+        sessionId, messageId, events, nodes, index: indexEventsResult, messages,
+      })
+      validatePair({ prompt, closing: answer, closed, item, role: level === 'branch2' ? 'assistant' : 'user' })
+      const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing: answer })
+      if (previous === undefined) {
+        throw new HttpError(409, 'not-available', 'This exchange has no branch history yet.')
+      }
+      const promptText = contentForRole(prompt).text
+      const assistantText = contentForRole(answer).text
+      const next = level === 'branch1' ? selectBranch1(previous, index) : selectBranch2(previous, index)
+      const previousBranch1 = activeBranch1Of(previous)
+      const nextBranch1 = activeBranch1Of(next)
+      const changed = level === 'branch1'
+        ? previous.activeBranch1Id !== next.activeBranch1Id
+        : activeBranch2Of(previousBranch1)?.id !== activeBranch2Of(nextBranch1)?.id
+      let warnings = []
+      if (changed) {
+        warnings = await commitExchange({
+          session: agent.session,
+          table,
+          key,
+          previous,
+          next,
+          prompt,
+          closing: answer,
+          promptText,
+          assistantText,
+          nodes,
+          index: indexEventsResult,
+        })
+        const branchSync = await syncDescendantsLocked({
+          sessionId,
+          agent,
+          table,
+          target: next,
+        })
+        if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
+      }
+      const branch1 = activeBranch1Of(next)
+      const resultIndex = level === 'branch1' ? branch1IndexOf(next) + 1 : branch2IndexOf(branch1) + 1
+      const total = level === 'branch1' ? next.branch1s.length : branch1.branch2s.length
+      return { ok: true, level, index: resultIndex, total, warnings }
+    }).then(async (result) => ({ ...result, state: await state(sessionId) }))
+  }
+
+  function wait(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms))
+  }
+
+  async function waitForIdle(agent, signal) {
+    const started = Date.now()
+    while (true) {
+      if (signal?.aborted) {
+        const error = new Error('The branch generation was cancelled.')
+        error.code = 'aborted'
+        throw error
+      }
+      const events = [...(await agent.session.readEvents())]
+      if (agent.status !== 'running' && !hasPendingInput(agent) && !isBusyEvents(events)) return events
+      if (Date.now() - started > IDLE_WAIT_MS) {
+        const error = new Error('The session did not become idle while applying the branch reply.')
+        error.code = 'idle-timeout'
+        throw error
+      }
+      await wait(IDLE_POLL_MS)
+    }
+  }
+
+  async function generateText(ctxValue, request, signal) {
+    const llm = requireService(ctxValue, 'llm')
+    let text = ''
+    let fallback = ''
+    let sawDelta = false
+    let failure
+    let finished = false
+    try {
+      const stream = llm.stream({ ...request, signal })
+      for await (const chunk of stream) {
+        if (signal.aborted) {
+          const error = new Error('The branch generation was cancelled.')
+          error.code = 'aborted'
+          error.partialText = (sawDelta ? text : fallback).trim()
+          throw error
+        }
+        if (chunk.type === 'text-delta') {
+          if (typeof chunk.text === 'string') {
+            sawDelta = true
+            text += chunk.text
+          }
+        } else if (chunk.type === 'block-end' && chunk.block?.type === 'text' && typeof chunk.block.text === 'string') {
+          fallback += chunk.block.text
+        } else if (chunk.type === 'finish') {
+          finished = true
+          if (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted') {
+            failure = chunk.reason.failure ?? new Error(`model call finished with ${chunk.reason.kind}`)
+          }
+        }
+      }
+    } catch (error) {
+      if (error !== null && typeof error === 'object' && error.partialText === undefined) {
+        error.partialText = (sawDelta ? text : fallback).trim()
+      }
+      throw error
+    }
+    if (failure !== undefined) {
+      const error = new Error(errorText(failure))
+      error.code = 'regenerate-failed'
+      error.partialText = (sawDelta ? text : fallback).trim()
+      throw error
+    }
+    const answer = (sawDelta ? text : fallback).trim()
+    if (answer === '') {
+      const error = new Error('The model returned no text for the new branch.')
+      error.code = 'empty-answer'
+      error.partialText = ''
+      throw error
+    }
+    if (!finished) {
+      // Some adapters end a successful stream without a finish chunk; nonempty
+      // text is still a usable answer.
+    }
+    return answer
+  }
+
+  function buildGenerationMessages(agent, userMessageId, replacement) {
+    const derived = agent.session.deriveMessages()
+    const promptIndex = derived.findIndex(message => String(message.id) === userMessageId)
+    if (promptIndex === -1) {
+      throw new HttpError(409, 'not-available', 'The prompt is no longer in the model history.')
+    }
+    if (replacement !== undefined) derived[promptIndex] = replacement
+    let end = derived.length
+    for (let i = promptIndex + 1; i < derived.length; i += 1) {
+      if (derived[i].role === 'assistant') {
+        end = i
+        break
+      }
+    }
+    return derived.slice(0, end)
+  }
+
+  function finishGeneration(sessionId, entry, error) {
+    const current = generations.get(sessionId)
+    if (current !== entry) return
+    entry.pending = false
+    entry.finishedAt = Date.now()
+    entry.controller = undefined
+    if (error === undefined) {
+      entry.error = undefined
+    } else {
+      entry.error = {
+        code: typeof error?.code === 'string' ? error.code : 'regenerate-failed',
+        message: errorText(error),
+      }
+    }
+  }
+
+  async function finalizeDirectUnfinished(sessionId, entry, plan, partialText) {
+    return withSessionLock(sessionId, async () => {
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const prompt = messages.find(message => (
+        message.role === 'user'
+        && message.messageId === plan.promptMessageId
+        && message.seq === plan.promptSeq
+      ))
+      const closing = messages.find(message => (
+        message.role === 'assistant'
+        && message.messageId === plan.assistantMessageId
+        && message.seq === plan.assistantSeq
+      ))
+      if (prompt === undefined || closing === undefined
+        || prompt.turn !== plan.turn
+        || closingAssistantOfTurn(messages, prompt.turn)?.messageId !== closing.messageId) {
+        return { preserved: false, reason: 'target-moved' }
+      }
+      const table = await getExchangeTable()
+      const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing })
+      if ((previous === undefined && plan.branch1IdAtStart !== undefined)
+        || (previous !== undefined && previous.activeBranch1Id !== plan.branch1IdAtStart)) {
+        return { preserved: false, reason: 'branch-changed' }
+      }
+      const promptText = contentForRole(prompt).text
+      const assistantText = contentForRole(closing).text
+      const base = previous ?? newExchange({
+        key, sessionId, prompt, closing, userText: promptText, assistantText,
+      })
+      let next
+      if (plan.replaceBranch2 !== undefined) {
+        if (previous === undefined || activeBranch1Of(previous)?.id !== plan.replaceBranch2.branch1Id) {
+          return { preserved: false, reason: 'branch-changed' }
+        }
+        next = replaceBranch2(base, {
+          ...plan.replaceBranch2,
+          id: randomUUID(),
+          text: partialText,
+          kind: 'unfinished',
+          now: Date.now(),
+        })
+      } else {
+        next = addBranch2(base, {
+          id: randomUUID(),
+          text: partialText,
+          kind: 'unfinished',
+          now: Date.now(),
+        })
+      }
+      await commitExchange({
+        session: agent.session,
+        table,
+        key,
+        previous,
+        next,
+        prompt,
+        closing,
+        promptText,
+        assistantText,
+        nodes,
+        index,
+      })
+      await syncDescendantsLocked({
+        sessionId,
+        agent,
+        table,
+        target: next,
+      })
+      const branch1 = activeBranch1Of(next)
+      entry.result = {
+        messageId: next.assistantMessageId,
+        branch1: {
+          index: branch1IndexOf(next) + 1,
+          total: next.branch1s.length,
+        },
+        branch2: {
+          index: branch2IndexOf(branch1) + 1,
+          total: branch1.branch2s.length,
+        },
+      }
+      return { preserved: true }
+    })
+  }
+
+  async function executeGeneration(sessionId, entry, plan) {
+    try {
+      const answer = await generateText(ctx, plan.request, entry.signal)
+      const eventsAfter = await withSessionLock(sessionId, async () => {
+        const agent = await liveAgentFor(ctx, sessionId)
+        await waitForIdle(agent, entry.signal)
+        const events = [...(await agent.session.readEvents())]
+        const nodes = surfaceNodesFor(ctx, sessionId, events)
+        const index = indexEvents(events)
+        const messages = surfaceMessages(nodes, index)
+        const prompt = messages.find(message => message.messageId === plan.promptMessageId && message.role === 'user')
+        const closing = messages.find(message => message.messageId === plan.assistantMessageId && message.role === 'assistant')
+        if (prompt === undefined || closing === undefined) {
+          throw new HttpError(409, 'target-gone', 'The target turn is no longer available.')
+        }
+        if (!closingAssistantOfTurn(messages, prompt.turn) || closingAssistantOfTurn(messages, prompt.turn).messageId !== closing.messageId) {
+          throw new HttpError(409, 'target-gone', 'The target reply is no longer the closing reply of its turn.')
+        }
+        if (prompt.turn !== plan.turn || closing.seq !== plan.assistantSeq || prompt.seq !== plan.promptSeq) {
+          throw new HttpError(409, 'target-gone', 'The target turn moved while the reply was being generated.')
+        }
+        const table = await getExchangeTable()
+        const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing })
+        if (previous !== undefined && previous.activeBranch1Id !== plan.branch1IdAtStart) {
+          throw new HttpError(409, 'target-gone', 'The active branch changed while the reply was being generated.')
+        }
+        if (previous === undefined && plan.branch1IdAtStart !== undefined) {
+          throw new HttpError(409, 'target-gone', 'The branch history disappeared while the reply was being generated.')
+        }
+        const promptText = contentForRole(prompt).text
+        const assistantText = contentForRole(closing).text
+        const base = previous ?? newExchange({
+          key, sessionId, prompt, closing, userText: promptText, assistantText,
+        })
+        let next
+        if (plan.replaceBranch2 !== undefined) {
+          if (previous === undefined || activeBranch1Of(previous)?.id !== plan.replaceBranch2.branch1Id) {
+            throw new HttpError(409, 'target-gone', 'The new question version moved before its automatic reply could be saved.')
+          }
+          next = replaceBranch2(base, {
+            ...plan.replaceBranch2,
+            id: randomUUID(),
+            text: answer,
+            kind: 'regenerate',
+            now: Date.now(),
+          })
+        } else {
+          next = addBranch2(base, {
+            id: randomUUID(),
+            text: answer,
+            kind: 'regenerate',
+            now: Date.now(),
+          })
+        }
+        let warnings = await commitExchange({
+          session: agent.session,
+          table,
+          key,
+          previous,
+          next,
+          prompt,
+          closing,
+          promptText,
+          assistantText,
+          nodes,
+          index,
+        })
+        const branchSync = await syncDescendantsLocked({
+          sessionId,
+          agent,
+          table,
+          target: next,
+        })
+        if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
+        return { warnings, events }
+      })
+      finishGeneration(sessionId, entry, undefined)
+      return eventsAfter
+    } catch (error) {
+      if (error?.partialText !== undefined) {
+        try {
+          const preserved = await finalizeDirectUnfinished(sessionId, entry, plan, error.partialText)
+          if (preserved?.preserved !== true) {
+            entry.preserveWarning = 'unfinished-not-preserved'
+            logWarn(ctx, `[${PLUGIN_ID}] could not preserve the unfinished direct reply: ${preserved?.reason ?? 'unknown reason'}`)
+          }
+        } catch (preserveError) {
+          entry.preserveWarning = 'unfinished-not-preserved'
+          logWarn(ctx, `[${PLUGIN_ID}] could not preserve the unfinished direct reply: ${errorText(preserveError)}`)
+        }
+      }
+      finishGeneration(sessionId, entry, error)
+      if (entry.signal?.aborted !== true) {
+        logWarn(ctx, `[${PLUGIN_ID}] branch regeneration failed: ${errorText(error)}`)
+      }
+    }
+  }
+
+  async function regenerate(body, options = {}) {
+    const sessionId = requireSessionId(body.sessionId)
+    const messageId = requireBodyString(body.messageId, 'messageId')
+    await ensureReady()
+    const started = await withSessionLock(sessionId, async () => {
+      assertNoGeneration(sessionId)
+      await recoverNativeOperationsLocked(sessionId, { requireSettled: true })
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      assertWritableSession(agent, events)
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const table = await getExchangeTable()
+      await ensureTreeLocked({ sessionId, table, index, messages })
+      const { item, prompt, closing: primaryClosing, answer, closed } = await resolveLivePair({
+        sessionId, messageId, events, nodes, index, messages,
+      })
+      const retryFromPrompt = item.role === 'user'
+      const closing = retryFromPrompt ? answer : primaryClosing
+      if (retryFromPrompt) {
+        if (primaryClosing !== undefined) {
+          throw new HttpError(409, 'unsupported', 'Only a reply without final text can be regenerated from its prompt.')
+        }
+        validatePair({ prompt, closing, closed, item, role: 'user' })
+      } else {
+        validatePair({ prompt, closing, closed, item, role: 'assistant' })
+        const text = contentForRole(closing)
+        if (text.textBlocks !== 1 || text.text.trim() === '') {
+          throw new HttpError(409, 'not-available', 'This reply does not have a single regenerable text block.')
+        }
+      }
+      const answerText = contentForRole(closing)
+      if (!retryFromPrompt && (answerText.textBlocks !== 1 || answerText.text.trim() === '')) {
+        throw new HttpError(409, 'not-available', 'This reply does not have a single regenerable text block.')
+      }
+      const promptText = contentForRole(prompt)
+      if (promptText.text.trim() === '') {
+        throw new HttpError(409, 'not-available', 'This prompt has no text that can root a branch.')
+      }
+      const selection = sourceSelection(ctx, agent, events)
+      if (selection === undefined) {
+        throw new HttpError(409, 'model-unavailable', 'The session has no model selection for a new reply.')
+      }
+      const { key: previousKey, previous } = await exchangeForPair({ table, sessionId, prompt, closing })
+      const branch1Text = previous === undefined ? promptText.text : activeBranch1Of(previous).text
+      const replaceBranch2Target = options.replaceFirstBranch2 === true
+        ? (() => {
+            const active = previous === undefined ? undefined : activeBranch1Of(previous)
+            const first = active?.branch2s?.[0]
+            if (active === undefined || first === undefined) {
+              throw new HttpError(409, 'not-available', 'The new question version has no initial reply to replace.')
+            }
+            return { branch1Id: active.id, branch2Id: first.id }
+          })()
+        : undefined
+      const sessionController = ctx.get('sessionController')
+      const nativeContent = typeof sessionController?.prompt === 'function'
+        ? await nativePromptContent(prompt.event, branch1Text)
+        : undefined
+      if (retryFromPrompt && nativeContent === undefined) {
+        throw new HttpError(409, 'native-required', 'This unfinished reply can only be regenerated through the native streaming path.')
+      }
+      if (nativeContent !== undefined) {
+        const startIndex = nodes.indexOf(prompt.seq)
+        if (startIndex < 0) {
+          throw new HttpError(409, 'not-on-surface', 'The prompt is no longer on the current model surface.')
+        }
+        const shadowed = nodes.slice(startIndex)
+        const maskedTurns = [...new Set(shadowed
+          .map(seq => index.turnOf.get(seq))
+          .filter(turn => typeof turn === 'number' && turn > 0))]
+        const prefixLastSeq = startIndex > 0 ? nodes[startIndex - 1] : null
+        const operationId = randomUUID()
+        const promptRequestId = randomUUID()
+        const plan = {
+          sessionId,
+          operationId,
+          promptRequestId,
+          targetPromptSeq: prompt.seq,
+          targetPromptMessageId: prompt.messageId,
+          targetAssistantSeq: closing.seq,
+          targetAssistantMessageId: closing.messageId,
+          targetTurn: prompt.turn,
+          prefixLastSeq,
+          shadowed,
+          maskedTurns,
+          previousExchange: previous === undefined ? undefined : structuredClone(previous),
+          previousKey,
+          branch1Text,
+          previousAssistantText: answerText.text,
+          requestContent: nativeContent,
+          replaceBranch2: replaceBranch2Target,
+        }
+        try {
+          await appendNativeOperationJournal(agent.session, plan)
+        } catch (error) {
+          throw new HttpError(
+            503,
+            'branch-record-failed',
+            `The native regeneration could not be recorded durably before changing the conversation: ${errorText(error)}`,
+          )
+        }
+        const carrier = shadowCarrier({
+          id: randomUUID(),
+          operationId,
+          requestId: promptRequestId,
+          targetPromptSeq: prompt.seq,
+          targetAssistantSeq: closing.seq,
+          targetTurn: prompt.turn,
+          maskedTurns,
+        })
+        let carrierSeq
+        try {
+          const appended = agent.session.append('user/message', carrier, {
+            surfaceOp: {
+              op: 'replace',
+              startSeq: shadowed[0],
+              endSeq: shadowed[shadowed.length - 1],
+            },
+            sourceEventSeqs: shadowed,
+          })
+          carrierSeq = appended.seq
+        } catch (error) {
+          await appendNativeOperationSettlement(agent.session, operationId, 'aborted')
+          if (typeof runtime.flush === 'function') {
+            try { await runtime.flush(agent.session) } catch { /* best effort */ }
+          }
+          throw new HttpError(500, 'branch-record-failed', `The session refused the native regeneration mask: ${errorText(error)}`)
+        }
+        plan.carrierSeq = carrierSeq
+        const controller = new AbortController()
+        const entry = {
+          pending: true,
+          native: true,
+          targetMessageId: closing.messageId,
+          startedAt: Date.now(),
+          controller,
+          signal: controller.signal,
+          branch1IdAtStart: previous?.activeBranch1Id,
+          operationId,
+          promptRequestId,
+          phase: 'masked',
+          plan,
+        }
+        generations.set(sessionId, entry)
+        return { entry, native: true }
+      }
+      const requestMessages = buildGenerationMessages(
+        agent,
+        prompt.messageId,
+        previous !== undefined && isActivePairHidden(previous)
+          ? applyVariantContent(prompt.event, undefined, branch1Text) ?? prompt.event.data
+          : undefined,
+      )
+      const request = {
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+        ...(Number.isFinite(agent?.options?.maxTokens) ? { maxTokens: agent.options.maxTokens } : {}),
+        messages: requestMessages,
+        sessionId,
+      }
+      const controller = new AbortController()
+      const entry = {
+        pending: true,
+        targetMessageId: closing.messageId,
+        startedAt: Date.now(),
+        controller,
+        signal: controller.signal,
+        branch1IdAtStart: previous?.activeBranch1Id,
+      }
+      generations.set(sessionId, entry)
+      const plan = {
+        request,
+        turn: prompt.turn,
+        promptSeq: prompt.seq,
+        promptMessageId: prompt.messageId,
+        assistantSeq: closing.seq,
+        assistantMessageId: closing.messageId,
+        branch1IdAtStart: previous?.activeBranch1Id,
+        replaceBranch2: replaceBranch2Target,
+      }
+      return { entry, plan, native: false }
+    })
+    if (started.native) {
+      void runNativeRegeneration(sessionId, started.entry)
+    } else {
+      void executeGeneration(sessionId, started.entry, started.plan)
+    }
+    const view = await state(sessionId)
+    return {
+      ok: true,
+      pending: view.generation?.pending === true,
+      targetMessageId: messageId,
+      state: view,
+      ...(started.native ? { native: true } : {}),
+    }
+  }
+
+  async function setVisibility(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    if (!Number.isInteger(body.turn) || body.turn < 1) {
+      throw new HttpError(400, 'invalid', 'turn must be a positive integer')
+    }
+    if (typeof body.hidden !== 'boolean') {
+      throw new HttpError(400, 'invalid', 'hidden must be a boolean')
+    }
+    const turn = body.turn
+    const hidden = body.hidden
+    await ensureReady()
+    return withSessionLock(sessionId, async () => {
+      assertNoGeneration(sessionId)
+      await recoverNativeOperationsLocked(sessionId, { requireSettled: true })
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      assertWritableSession(agent, events)
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = messagesOf(nodes, index)
+      const table = await getExchangeTable()
+      await ensureTreeLocked({ sessionId, table, index, messages })
+      const prompt = messages.find(message => message.role === 'user' && message.turn === turn)
+      const closed = prompt !== undefined && bracketFor(index, prompt.seq, turn)?.endSeq !== undefined
+      const answer = closed ? answerAnchorOfTurn(messages, turn, index) : undefined
+      if (prompt === undefined || answer === undefined) {
+        throw new HttpError(409, 'not-available', 'This turn does not have a completed question and reply to hide.')
+      }
+      const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing: answer })
+      if (previous === undefined) {
+        throw new HttpError(409, 'not-available', 'This turn has no branch history to hide.')
+      }
+      if (isActivePairHidden(previous) === hidden) {
+        return { ok: true, turn, hidden, warnings: [] }
+      }
+      const targets = hiddenTargetsOrThrow(nodes, index, previous)
+      try {
+        if (hidden) {
+          await runtime.appendVariant(agent.session, buildVisibilityRecordData('hide', targets))
+        } else {
+          await runtime.appendVariant(agent.session, buildVisibilityRecordData('show', targets))
+          await runtime.appendVariant(agent.session, buildVariantRecordData(projectionTargets(previous)))
+        }
+      } catch (error) {
+        if (!hidden) {
+          try {
+            await runtime.appendVariant(agent.session, buildVisibilityRecordData('hide', targets))
+          } catch (revertError) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not restore hidden model state after a visibility failure: ${errorText(revertError)}`)
+          }
+        }
+        throw new HttpError(503, 'branch-record-failed', `Cannot change the model visibility in the session log: ${errorText(error)}`)
+      }
+      const next = setActivePairHidden(previous, hidden, Date.now())
+      try {
+        await table.put(key, next)
+      } catch (error) {
+        try {
+          if (hidden) {
+            await runtime.appendVariant(agent.session, buildVisibilityRecordData('show', targets))
+            await runtime.appendVariant(agent.session, buildVariantRecordData(projectionTargets(previous)))
+          } else {
+            await runtime.appendVariant(agent.session, buildVisibilityRecordData('hide', targets))
+          }
+        } catch (correctionError) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not restore visibility after a branch-store failure: ${errorText(correctionError)}`)
+        }
+        throw new HttpError(503, 'branch-store-failed', `Cannot save the branch tree: ${errorText(error)}`)
+      }
+      let warnings = []
+      if (typeof runtime.flush === 'function') {
+        const flushed = await runtime.flush(agent.session)
+        if (!flushed.flushed) {
+          warnings = ['branch-flush-failed']
+          logWarn(ctx, `${flushed.warning ?? 'The visibility change could not be flushed.'}`)
+        }
+      } else {
+        warnings = ['branch-flush-failed']
+      }
+      return { ok: true, turn, hidden, warnings }
+    }).then(async result => ({
+      ...result,
+      state: await state(sessionId),
+    }))
+  }
+
+  function appendDeleteCarrier(agent, plan) {
+    const carrier = deleteTurnsCarrier(plan.deletedTurns, randomUUID())
+    try {
+      return agent.session.append('user/message', carrier, {
+        surfaceOp: { op: 'replace', startSeq: plan.startSeq, endSeq: plan.endSeq },
+        sourceEventSeqs: plan.shadowedSeqs,
+      })
+    } catch (error) {
+      throw new HttpError(500, 'delete-failed', `The session refused the delete carrier: ${errorText(error)}`)
+    }
+  }
+
+  async function flushDelete(session) {
+    if (typeof runtime.flush !== 'function') {
+      return { flushed: false, warning: 'No session durability service was available.' }
+    }
+    const flushResult = await runtime.flush(session)
+    if (flushResult.flushed === true) return { flushed: true }
+    return { flushed: false, warning: flushResult.warning }
+  }
+
+  async function deleteStayingTarget({ agent, sessionId, table, key, previous, next, prompt, closing, nodes, index }) {
+    const promptText = contentForRole(prompt).text
+    const assistantText = contentForRole(closing).text
+    await commitExchange({
+      session: agent.session,
+      table,
+      key,
+      previous,
+      next,
+      prompt,
+      closing,
+      promptText,
+      assistantText,
+      nodes,
+      index,
+    })
+    const branchSync = await syncDescendantsLocked({
+      sessionId,
+      agent,
+      table,
+      target: next,
+    })
+    return branchSync.warnings
+  }
+
+  async function deleteTurn(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    if (!Number.isInteger(body.turn) || body.turn < 1) {
+      throw new HttpError(400, 'invalid', 'turn must be a positive integer')
+    }
+    const mode = body.mode === undefined ? 'only' : body.mode
+    if (mode !== 'only' && mode !== 'subtree') {
+      throw new HttpError(400, 'invalid', 'mode must be "only" or "subtree"')
+    }
+    const turn = body.turn
+    await ensureReady()
+    const result = await withSessionLock(sessionId, async () => {
+      assertNoGeneration(sessionId)
+      await recoverNativeOperationsLocked(sessionId, { requireSettled: true })
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      assertWritableSession(agent, events)
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = messagesOf(nodes, index)
+      const table = await getExchangeTable()
+      await ensureTreeLocked({ sessionId, table, index, messages })
+      const prompt = messages.find(message => message.role === 'user' && message.turn === turn)
+      if (prompt === undefined) {
+        throw new HttpError(409, 'not-available', 'This turn has no prompt on the current model surface.')
+      }
+      const closed = bracketFor(index, prompt.seq, turn)?.endSeq !== undefined
+      const answer = closed ? answerAnchorOfTurn(messages, turn, index) : undefined
+      const entries = exchangeEntriesForSession(table, sessionId)
+      let previous
+      let targetKey
+      if (answer !== undefined) {
+        const pair = await exchangeForPair({ table, sessionId, prompt, closing: answer })
+        previous = pair.previous
+        targetKey = pair.key
+      }
+
+      // A turn without a stored exchange has no versions to address. Keep the
+      // original raw-surface deletion behavior for incomplete legacy turns.
+      if (previous === undefined) {
+        let plan
+        try {
+          plan = mode === 'subtree'
+            ? planSubtreeDelete(nodes, turn, index)
+            : planSingleTurnDelete(nodes, turn, index)
+        } catch (error) {
+          throw serviceError(error)
+        }
+        const appended = appendDeleteCarrier(agent, plan)
+        if (mode === 'subtree') {
+          const suffix = new Set(plan.shadowedSeqs)
+          const roots = entries.filter(entry => suffix.has(entry.record.userSeq))
+          const subtree = exchangeSubtreeEntries(entries, roots)
+          try {
+            for (const entry of subtree) await table.delete(entry.key)
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not remove all deleted branch history: ${errorText(error)}`)
+          }
+        }
+        const flush = await flushDelete(agent.session)
+        return {
+          ok: true,
+          turn,
+          mode,
+          promptOnly: answer === undefined,
+          ...(answer === undefined ? {} : { questionRemoved: true }),
+          merged: false,
+          reparented: false,
+          replacementSeq: appended.seq,
+          ...flush,
+        }
+      }
+
+      const branch1 = activeBranch1Of(previous)
+      const branch2 = activeBranch2Of(branch1)
+      if (branch1 === undefined || branch2 === undefined) {
+        throw new HttpError(409, 'not-available', 'This turn has no selected question+answer version.')
+      }
+      const child = childExchangeOf(entries, branch2.id)
+      const childSubtree = child === undefined ? [] : exchangeSubtreeEntries(entries, [child])
+      const now = Date.now()
+      let removed
+      try {
+        removed = removeActivePair(previous, now)
+      } catch (error) {
+        throw serviceError(error)
+      }
+      const surviving = removed.record
+      const questionRemoved = removed.removedBranch1Id === branch1.id
+      let replacementSeq
+      let merged = false
+      let reparented = false
+
+      if (mode === 'only') {
+        if (child !== undefined) {
+          let plan
+          try {
+            plan = planSingleTurnDelete(nodes, turn, index)
+          } catch (error) {
+            throw serviceError(error)
+          }
+          // Remove the selected turn from the surface but keep the following
+          // turn's raw events. It is reparented below.
+          replacementSeq = appendDeleteCarrier(agent, plan).seq
+          let movedChild = child.record
+          if (surviving !== null) {
+            try {
+              movedChild = mergeExchangeVersions(child.record, surviving, now)
+            } catch (error) {
+              throw new HttpError(500, 'delete-failed', `Cannot merge remaining versions into the reattached turn: ${errorText(error)}`)
+            }
+            merged = true
+          }
+          let nextChild
+          try {
+            nextChild = parseExchangeRecord({
+              ...movedChild,
+              parentBranch2Id: previous.parentBranch2Id,
+              updatedAt: now,
+            })
+          } catch (error) {
+            throw new HttpError(500, 'delete-failed', `Cannot rebuild the reattached branch tree: ${errorText(error)}`)
+          }
+          try {
+            await table.put(child.key, nextChild)
+          } catch (error) {
+            throw new HttpError(503, 'delete-failed', `Cannot save the reattached branch tree: ${errorText(error)}`)
+          }
+          try {
+            await table.delete(targetKey)
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not remove the deleted exchange after reattaching its child: ${errorText(error)}`)
+          }
+          reparented = true
+        } else if (surviving === null) {
+          let plan
+          try {
+            plan = planSingleTurnDelete(nodes, turn, index)
+          } catch (error) {
+            throw serviceError(error)
+          }
+          replacementSeq = appendDeleteCarrier(agent, plan).seq
+          try {
+            await table.delete(targetKey)
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not remove the deleted exchange: ${errorText(error)}`)
+          }
+        } else {
+          await deleteStayingTarget({
+            agent,
+            sessionId,
+            table,
+            key: targetKey,
+            previous,
+            next: surviving,
+            prompt,
+            closing: answer,
+            nodes,
+            index,
+          })
+        }
+      } else if (surviving === null) {
+        let plan
+        try {
+          plan = planSubtreeDelete(nodes, turn, index)
+        } catch (error) {
+          throw serviceError(error)
+        }
+        replacementSeq = appendDeleteCarrier(agent, plan).seq
+        try {
+          await table.delete(targetKey)
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not remove the deleted exchange: ${errorText(error)}`)
+        }
+        try {
+          for (const entry of childSubtree) await table.delete(entry.key)
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not remove all deleted descendant history: ${errorText(error)}`)
+        }
+      } else {
+        await deleteStayingTarget({
+          agent,
+          sessionId,
+          table,
+          key: targetKey,
+          previous,
+            next: surviving,
+            prompt,
+            closing: answer,
+          nodes,
+          index,
+        })
+        try {
+          for (const entry of childSubtree) await table.delete(entry.key)
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not remove all deleted descendant history: ${errorText(error)}`)
+        }
+      }
+
+      const flush = await flushDelete(agent.session)
+      return {
+        ok: true,
+        turn,
+        mode,
+        promptOnly: false,
+        questionRemoved,
+        merged,
+        reparented,
+        ...(replacementSeq === undefined ? {} : { replacementSeq }),
+        ...flush,
+      }
+    })
+    const finalState = await state(sessionId)
+    return { ...result, hiddenTurns: finalState.hiddenTurns, state: finalState }
+  }
+
+  function dispose() {
+    for (const entry of generations.values()) {
+      try {
+        entry.controller?.abort()
+      } catch {
+        // Ignore cancellation failures while the plugin is disposing.
+      }
+    }
+    generations.clear()
+    sessionQueues.clear()
+    const domain = exchangeDomain
+    exchangeDomain = undefined
+    exchangeTablePromise = undefined
+    if (domain !== undefined) void domain.close().catch(() => {})
+  }
+
+  return { state, edit, selectBranch, regenerate, setVisibility, deleteTurn, dispose }
+}
+
+function messagesOf(nodes, index) {
+  return surfaceMessages(nodes, index)
+}
+
+function messagesHavePrompt(messages, turn) {
+  return messages.some(message => message.role === 'user' && message.turn === turn)
+}
+
+function requireBodyString(value, name) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new HttpError(400, 'invalid', `${name} must be a non-empty string`)
+  }
+  return value.trim()
+}
+
+function requireSessionId(value) {
+  if (typeof value !== 'string' || !SESSION_ID_RE.test(value)) {
+    throw new HttpError(400, 'invalid', 'sessionId is invalid')
+  }
+  return value
+}
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+    'cache-control': 'no-store',
+  })
+  res.end(payload)
+}
+
+function hostNameOf(host) {
+  if (typeof host !== 'string' || host.length === 0) return undefined
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']')
+    return end <= 0 ? undefined : host.slice(1, end).toLowerCase()
+  }
+  return host.split(':')[0].toLowerCase()
+}
+
+function isLoopbackAddress(address) {
+  if (typeof address !== 'string' || address.length === 0) return false
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1' || address.startsWith('127.')
+}
+
+function guard(req, res) {
+  if (!isLoopbackAddress(req.socket?.remoteAddress)) {
+    sendJson(res, 403, { ok: false, code: 'forbidden', error: 'This route only accepts loopback connections.' })
+    return false
+  }
+  const host = req.headers.host
+  const name = hostNameOf(host)
+  if (name !== 'localhost' && name !== '127.0.0.1' && name !== '::1') {
+    sendJson(res, 403, { ok: false, code: 'forbidden', error: 'Unexpected Host header.' })
+    return false
+  }
+  const origin = req.headers.origin
+  if (typeof origin === 'string' && origin.length > 0) {
+    let originHost
+    try {
+      originHost = new URL(origin).host
+    } catch {
+      originHost = undefined
+    }
+    if (originHost !== host) {
+      sendJson(res, 403, { ok: false, code: 'forbidden', error: 'Cross-origin requests are refused.' })
+      return false
+    }
+  }
+  return true
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > MAX_BODY_BYTES) {
+        reject(new HttpError(413, 'too-large', 'The request body is too large.'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('error', () => reject(new HttpError(400, 'invalid', 'The request body could not be read.')))
+    req.on('aborted', () => reject(new HttpError(400, 'invalid', 'The request was aborted.')))
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve({})
+        return
+      }
+      let parsed
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      } catch {
+        reject(new HttpError(400, 'invalid', 'Malformed JSON body.'))
+        return
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        reject(new HttpError(400, 'invalid', 'The JSON body must be an object.'))
+        return
+      }
+      resolve(parsed)
+    })
+  })
+}
+
+function sendError(ctx, res, error) {
+  const http = serviceError(error)
+  if (http.status >= 500) logWarn(ctx, `[${PLUGIN_ID}] ${http.code}: ${http.message}`)
+  sendJson(res, http.status, {
+    ok: false,
+    code: http.code,
+    error: http.message,
+    ...(http.details === undefined ? {} : { details: http.details }),
+  })
+}
+
+function route(ctx, service, kind) {
+  return async (req, res) => {
+    if (!guard(req, res)) return
+    try {
+      if (kind === 'state') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const sessionId = requireSessionId(url.searchParams.get('sessionId') ?? '')
+        sendJson(res, 200, await service.state(sessionId))
+        return
+      }
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { ok: false, code: 'method', error: 'POST only' })
+        return
+      }
+      const body = await readJsonBody(req)
+      let result
+      if (kind === 'edit') result = await service.edit(body)
+      else if (kind === 'branch1') result = await service.selectBranch(body, 'branch1')
+      else if (kind === 'branch2') result = await service.selectBranch(body, 'branch2')
+      else if (kind === 'regenerate') result = await service.regenerate(body)
+      else if (kind === 'visibility') result = await service.setVisibility(body)
+      else if (kind === 'delete') result = await service.deleteTurn(body)
+      else throw new HttpError(404, 'not-found', 'Unknown route.')
+      sendJson(res, 200, result)
+    } catch (error) {
+      sendError(ctx, res, error)
+    }
+  }
+}
+
+export function apply(ctx) {
+  const runtime = ctx.get('chatlikeRuntime') ?? createHostRuntime(ctx)
+  try {
+    runtime.installProjection?.()
+  } catch (error) {
+    logWarn(ctx, `${PLUGIN_ID}: branch projection is not ready: ${errorText(error)}`)
+  }
+  if (typeof runtime.ensureReady === 'function') {
+    void Promise.resolve(runtime.ensureReady()).catch((error) => {
+      logWarn(ctx, `${PLUGIN_ID}: branch support is not ready: ${errorText(error)}`)
+    })
+  }
+  const service = createService(ctx, runtime)
+  ctx.effect(() => () => service.dispose(), `${PLUGIN_ID}: branch state`)
+  const webServer = ctx.get('webServer')
+  if (webServer === undefined || webServer === null) {
+    logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
+    return
+  }
+  for (const kind of ['state', 'edit', 'branch1', 'branch2', 'regenerate', 'visibility', 'delete']) {
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: `${ROUTE_BASE}/${kind}`,
+      handler: route(ctx, service, kind),
+    }), `${PLUGIN_ID}: route ${kind}`)
+  }
+}

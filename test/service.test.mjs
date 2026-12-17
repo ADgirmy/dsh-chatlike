@@ -1,0 +1,3734 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { apply } from '../index.js'
+import {
+  OPERATION_RECORD_TYPE,
+  OPERATION_VERSION,
+  SOURCE_KIND,
+  VIRTUAL_ANSWER_PREFIX,
+  VARIANT_RECORD_TYPE,
+  activeBranch1Of,
+  activeBranch2Of,
+  addBranch2,
+  foldSurfaceNodes,
+  hiddenPairsOf,
+  indexEvents,
+  isActivePairHidden,
+  maxTurnOf,
+  parseExchangeRecord,
+  projectVariantData,
+  shadowCarrier,
+} from '../logic.js'
+
+function event(seq, type, data, extra = {}) {
+  return { seq, time: seq, type, data, ...extra }
+}
+
+function fixtureEvents() {
+  return [
+    event(0, 'turn/start', { turn: 1 }),
+    event(1, 'step/start', { turn: 1, step: 1 }),
+    event(2, 'system/message', {
+      turn: 1,
+      step: 1,
+      message: { id: 's', role: 'system', content: [], source: { kind: 'system-prompt' } },
+    }, { surfaceOp: 'append' }),
+    event(3, 'user/message', {
+      id: 'u1',
+      role: 'user',
+      content: [{ type: 'text', text: 'first prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(4, 'assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'a1',
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'think' },
+          { type: 'text', text: 'first answer' },
+        ],
+        source: { kind: 'model', provider: 'p', model: 'm', replayState: { blocks: [{ type: 'reasoning' }, { type: 'text' }] } },
+      },
+      stream: [{ type: 'text-chunks', time0: 0, index: 0, dt: [], texts: ['first answer'] }],
+    }, { surfaceOp: 'append' }),
+    event(5, 'step/end', { turn: 1, step: 1 }),
+    event(6, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    event(7, 'turn/start', { turn: 2 }),
+    event(8, 'step/start', { turn: 2, step: 1 }),
+    event(9, 'user/message', {
+      id: 'u2',
+      role: 'user',
+      content: [{ type: 'text', text: 'second prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(10, 'assistant/message', {
+      turn: 2,
+      step: 1,
+      message: {
+        id: 'a2',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'second answer' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(11, 'step/end', { turn: 2, step: 1 }),
+    event(12, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
+  ]
+}
+
+function fixtureEventsWithTail() {
+  return [
+    ...fixtureEvents(),
+    event(13, 'turn/start', { turn: 3 }),
+    event(14, 'step/start', { turn: 3, step: 1 }),
+    event(15, 'user/message', {
+      id: 'u3',
+      role: 'user',
+      content: [{ type: 'text', text: 'third prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(16, 'assistant/message', {
+      turn: 3,
+      step: 1,
+      message: {
+        id: 'a3',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'third answer' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(17, 'step/end', { turn: 3, step: 1 }),
+    event(18, 'turn/end', { turn: 3, reason: { kind: 'completed' } }),
+  ]
+}
+
+function fixtureEventsWithStoppedReply() {
+  return [
+    ...fixtureEvents(),
+    event(13, 'turn/start', { turn: 3 }),
+    event(14, 'step/start', { turn: 3, step: 1 }),
+    event(15, 'user/message', {
+      id: 'u3',
+      role: 'user',
+      content: [{ type: 'text', text: 'stopped prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(16, 'assistant/message', {
+      turn: 3,
+      step: 1,
+      message: {
+        id: 'a3',
+        role: 'assistant',
+        content: [{ type: 'reasoning', text: 'partial reasoning' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      interrupted: true,
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(17, 'step/end', { turn: 3, step: 1 }),
+    event(18, 'turn/end', { turn: 3, reason: { kind: 'aborted', reason: { kind: 'user' } } }),
+  ]
+}
+
+function fixtureEventsWithStoppedTextReply() {
+  const events = fixtureEventsWithStoppedReply()
+  const assistant = events.find(item => item.seq === 16)
+  assistant.data.message.content = [
+    { type: 'reasoning', text: 'partial reasoning' },
+    { type: 'text', text: 'partial answer' },
+  ]
+  return events
+}
+
+function fixtureEventsWithErrorAttempt() {
+  return [
+    ...fixtureEvents(),
+    event(13, 'turn/start', { turn: 3 }),
+    event(14, 'step/start', { turn: 3, step: 1 }),
+    event(15, 'user/message', {
+      id: 'u3',
+      role: 'user',
+      content: [{ type: 'text', text: 'error prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(16, 'assistant/attempt', {
+      turn: 3,
+      step: 1,
+      stream: [{
+        type: 'chunk',
+        time: 16,
+        chunk: {
+          type: 'finish',
+          reason: { kind: 'error', failure: { message: 'boom', code: 'E_TEST' } },
+        },
+      }],
+    }),
+    event(17, 'step/end', { turn: 3, step: 1 }),
+    event(18, 'turn/end', {
+      turn: 3,
+      reason: { kind: 'error', error: { message: 'boom', code: 'E_TEST' } },
+    }),
+  ]
+}
+
+function fixtureEventsWithErrorAttemptAndTail() {
+  return [
+    ...fixtureEventsWithErrorAttempt(),
+    event(19, 'turn/start', { turn: 4 }),
+    event(20, 'step/start', { turn: 4, step: 1 }),
+    event(21, 'user/message', {
+      id: 'u4',
+      role: 'user',
+      content: [{ type: 'text', text: 'fourth prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(22, 'assistant/message', {
+      turn: 4,
+      step: 1,
+      message: {
+        id: 'a4',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'fourth answer' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(23, 'step/end', { turn: 4, step: 1 }),
+    event(24, 'turn/end', { turn: 4, reason: { kind: 'completed' } }),
+  ]
+}
+
+function fixtureEventsWithToolTurn() {
+  return [
+    event(0, 'turn/start', { turn: 1 }),
+    event(1, 'step/start', { turn: 1, step: 1 }),
+    event(2, 'system/message', {
+      turn: 1,
+      step: 1,
+      message: { id: 's', role: 'system', content: [], source: { kind: 'system-prompt' } },
+    }, { surfaceOp: 'append' }),
+    event(3, 'user/message', {
+      id: 'u1',
+      role: 'user',
+      content: [{ type: 'text', text: 'use a tool' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(4, 'assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'call-answer',
+        role: 'assistant',
+        content: [{ type: 'tool-call', callId: 'call-1', name: 'read', input: {} }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(5, 'tool/result', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'result-1',
+        role: 'tool',
+        content: [{ type: 'text', text: 'tool secret' }],
+        source: { kind: 'tool', callId: 'call-1', name: 'read' },
+        toolCallId: 'call-1',
+      },
+    }, { surfaceOp: 'append' }),
+    event(6, 'assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'a1',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'tool final' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(7, 'step/end', { turn: 1, step: 1 }),
+    event(8, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+  ]
+}
+
+function appendConversationTurn(session, input) {
+  session.append('turn/start', { turn: input.turn })
+  session.append('step/start', { turn: input.turn, step: 1 })
+  session.append('user/message', {
+    id: input.userId,
+    role: 'user',
+    content: [{ type: 'text', text: input.prompt }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  session.append('assistant/message', {
+    turn: input.turn,
+    step: 1,
+    message: {
+      id: input.assistantId,
+      role: 'assistant',
+      content: [{ type: 'text', text: input.answer }],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+  }, { surfaceOp: 'append' })
+  session.append('step/end', { turn: input.turn, step: 1 })
+  session.append('turn/end', { turn: input.turn, reason: { kind: 'completed' } })
+}
+
+function makeHeader(id, overrides = {}) {
+  return {
+    version: 4,
+    id,
+    createdAt: 1,
+    cwd: 'C:/work',
+    isSeeded: false,
+    agentPreset: 'standard',
+    ...overrides,
+  }
+}
+
+function deriveMessages(session) {
+  const nodes = session.surface.nodes
+  const projected = new Map()
+  for (const item of session.events) {
+    if (item.type !== VARIANT_RECORD_TYPE) continue
+    const updates = projectVariantData(item.data, {
+      nodes,
+      events: session.events,
+      baseSeq: 0,
+      messages: projected,
+    })
+    for (const [seq, message] of updates) projected.set(seq, message)
+  }
+  const bySeq = new Map(session.events.map(item => [item.seq, item]))
+  const out = []
+  for (const seq of nodes) {
+    if (projected.has(seq)) {
+      out.push(projected.get(seq))
+      continue
+    }
+    const item = bySeq.get(seq)
+    if (item === undefined) continue
+    if (item.type === 'user/message') out.push(item.data)
+    else if (item.type === 'assistant/message') out.push(item.data.message)
+    else if (item.type === 'tool/result') out.push(item.data.message)
+    else if (item.type === 'system/message' || item.type === 'developer/message') out.push(item.data.message)
+  }
+  return out
+}
+
+function functionStream(text) {
+  return () => (async function* chunks() {
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })()
+}
+
+function createHarness(options = {}) {
+  const sessions = new Map()
+  const agents = new Map()
+  const routes = new Map()
+  const records = new Map()
+  const llmCalls = []
+  const nativeRequests = []
+  const cleanups = []
+  let nativeTurns = 0
+  const sourceSelection = { provider: 'p', model: 'm', reasoningEffort: 'high' }
+  const llmFactory = options.llm ?? functionStream('regenerated answer')
+
+  function makeSession(header, events) {
+    const session = {
+      header,
+      inheritedEventCount: 0,
+      events,
+      surface: { nodes: foldSurfaceNodes(events).nodes },
+      async readEvents() { return [...session.events] },
+      append(type, data, intent) {
+        const nodes = session.surface.nodes
+        const seq = session.events.length
+        const eventItem = { seq, time: Date.now(), type, data, ...(intent ?? {}) }
+        if (intent?.surfaceOp === 'append') {
+          nodes.push(seq)
+        } else if (intent?.surfaceOp?.op === 'replace') {
+          const startIdx = nodes.indexOf(intent.surfaceOp.startSeq)
+          const endIdx = nodes.indexOf(intent.surfaceOp.endSeq)
+          assert.notEqual(startIdx, -1, 'replace start anchor is on the current surface')
+          assert.notEqual(endIdx, -1, 'replace end anchor is on the current surface')
+          assert.ok(startIdx <= endIdx, 'replace range is ordered')
+          const shadowed = nodes.slice(startIdx, endIdx + 1)
+          for (const shadowedSeq of shadowed) {
+            assert.ok(intent.sourceEventSeqs.includes(shadowedSeq), `sourceEventSeqs includes ${shadowedSeq}`)
+          }
+          nodes.splice(startIdx, endIdx - startIdx + 1, seq)
+        }
+        session.events.push(eventItem)
+        return eventItem
+      },
+      deriveMessages() { return deriveMessages(session) },
+    }
+    sessions.set(header.id, session)
+    return session
+  }
+
+  function makeAgent(session, selection = sourceSelection) {
+    const agent = {
+      id: session.header.id,
+      session,
+      status: 'idle',
+      phase: { kind: 'idle', lastTurn: maxTurnOf(indexEvents(session.events)) },
+      inbox: { nextTurn: [], nextStep: [] },
+      model: {
+        current: () => selection,
+        select() {},
+      },
+    }
+    agents.set(agent.id, agent)
+    return agent
+  }
+
+  const sourceSession = makeSession(makeHeader('s1'), options.events ?? fixtureEvents())
+  const sourceAgent = makeAgent(sourceSession)
+
+  const table = {
+    get: key => records.get(key),
+    put: async (key, value) => {
+      const parsed = parseExchangeRecord(value)
+      if (parsed.id !== key) throw new Error('exchange storage key mismatch')
+      records.set(key, parsed)
+    },
+    delete: async key => records.delete(key),
+    entries: () => records.entries(),
+  }
+  const storageDomain = {
+    async open(spec) {
+      assert.equal(spec.name, 'dsh_chatlike')
+      assert.ok(spec.tables.groups !== undefined)
+      assert.ok(spec.tables.exchanges !== undefined)
+      return {
+        table(name) {
+          assert.equal(name, 'exchanges')
+          return table
+        },
+        async close() {},
+      }
+    },
+  }
+
+  const runtime = {
+    installProjection() {},
+    async ensureReady() {},
+    async appendVariant(session, data) {
+      const seq = session.events.length
+      session.events.push({
+        seq,
+        time: Date.now(),
+        type: VARIANT_RECORD_TYPE,
+        data: structuredClone(data),
+        ignorable: true,
+      })
+      return seq
+    },
+    async appendOperation(session, data) {
+      const seq = session.events.length
+      session.events.push({
+        seq,
+        time: Date.now(),
+        type: OPERATION_RECORD_TYPE,
+        data: structuredClone(data),
+        ignorable: true,
+      })
+      return seq
+    },
+    async flush() {
+      if (options.failFlush === true) return { flushed: false, warning: 'flush denied' }
+      return { flushed: true }
+    },
+  }
+
+  async function nativePrompt(request, signal) {
+    nativeRequests.push(structuredClone(request))
+    if (options.nativePromptFailure === true) throw new Error('native prompt was refused')
+    if (signal?.aborted) throw new Error('native prompt was aborted')
+    const session = sessions.get(request.sessionId)
+    const agent = agents.get(request.sessionId)
+    if (session === undefined || agent === undefined) throw new Error('the session is not live')
+    agent.status = 'running'
+    const text = request.content
+      .filter(part => part?.type === 'text' && typeof part.text === 'string')
+      .map(part => part.text)
+      .join('\n')
+    const userContent = request.content.map((part, index) => {
+      if (part?.type === 'image') {
+        return {
+          type: 'image',
+          attachment: {
+            attachmentId: `fake-image-${index}-${nativeTurns + 1}`,
+            mediaType: part.mediaType,
+            bytes: 3,
+            width: 1,
+            height: 1,
+            ...(part.name === undefined ? {} : { name: part.name }),
+          },
+        }
+      }
+      return { type: 'text', text: typeof part?.text === 'string' ? part.text : '' }
+    })
+    const answer = typeof options.nativeAnswer === 'function'
+      ? options.nativeAnswer({ request, turn: nativeTurns + 1 })
+      : (options.nativeAnswer ?? 'native regenerated answer')
+    const schedule = () => {
+      nativeTurns += 1
+      const events = session.events
+      const nextTurn = maxTurnOf(indexEvents(events)) + 1
+      const count = nativeTurns
+      session.append('turn/start', { turn: nextTurn })
+      session.append('step/start', { turn: nextTurn, step: 1 })
+      session.append('user/message', {
+        id: `u-native-${count}`,
+        role: 'user',
+        content: userContent,
+        source: { kind: 'user', rpcId: request.requestId },
+      }, { surfaceOp: 'append' })
+      if (options.nativeTurnFailure !== true) {
+        const aborted = options.nativeTurnAborted === true
+        session.append('assistant/message', {
+          turn: nextTurn,
+          step: 1,
+          message: {
+            id: `a-native-${count}`,
+            role: 'assistant',
+            content: aborted
+              ? [{ type: 'reasoning', text: 'native reasoning' }]
+              : [
+                { type: 'reasoning', text: 'native reasoning' },
+                { type: 'text', text: answer },
+              ],
+            source: { kind: 'model', provider: 'p', model: 'm' },
+          },
+          ...(aborted ? { interrupted: true } : {}),
+          stream: [],
+        }, { surfaceOp: 'append' })
+      }
+      session.append('step/end', { turn: nextTurn, step: 1 })
+      session.append('turn/end', {
+        turn: nextTurn,
+        reason: options.nativeTurnFailure === true
+          ? { kind: 'error', error: { code: 'SERVER', message: 'native generation failed' } }
+          : options.nativeTurnAborted === true
+            ? { kind: 'aborted', reason: { kind: 'user' } }
+            : { kind: 'completed' },
+      })
+      agent.phase.lastTurn = nextTurn
+      agent.status = 'idle'
+    }
+    const delay = options.nativeDelayMs ?? 0
+    if (options.nativeGate !== undefined) {
+      void Promise.resolve(options.nativeGate).then(schedule)
+    } else if (delay > 0) setTimeout(schedule, delay)
+    else schedule()
+  }
+
+  const services = {
+    webServer: {
+      register(definition) {
+        routes.set(definition.path, definition.handler)
+        return () => routes.delete(definition.path)
+      },
+    },
+    chatlikeRuntime: runtime,
+    storageDomain,
+    sessions: {
+      get: id => sessions.get(id),
+      list: () => [...sessions.values()],
+      async flush() {},
+    },
+    agents: { get: id => agents.get(id) },
+    sessionController: {
+      async resolveAgent(id) {
+        const agent = agents.get(id)
+        if (agent !== undefined) return { agent }
+        return { error: { code: 'session-not-found', message: `session not found: ${id}` } }
+      },
+      ...(options.native === true ? { prompt: nativePrompt } : {}),
+    },
+    attachments: {
+      async readImage(ref) {
+        return { ref, data: new Uint8Array([1, 2, 3]) }
+      },
+    },
+    llm: {
+      stream(request) {
+        llmCalls.push(request)
+        return llmFactory(request)
+      },
+    },
+    agentDefaultModel: { currentSelection: () => sourceSelection },
+  }
+
+  const ctx = {
+    get: name => services[name],
+    effect(fn) {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return () => {}
+    },
+    logger: { warn() {}, error() {} },
+  }
+  apply(ctx)
+
+  return {
+    ctx,
+    routes,
+    sessions,
+    agents,
+    records,
+    llmCalls,
+    nativeRequests,
+    table,
+    sourceSession,
+    sourceAgent,
+    sourceSelection,
+    makeSession,
+    makeAgent,
+    runtime,
+    cleanups,
+    fixtureEvents,
+  }
+}
+
+function makeResponse() {
+  let resolve
+  const done = new Promise((settle) => { resolve = settle })
+  const res = {
+    statusCode: 0,
+    headers: {},
+    body: '',
+    writeHead(status, headers) {
+      this.statusCode = status
+      this.headers = headers
+    },
+    end(payload) {
+      this.body = payload
+      resolve(this)
+    },
+  }
+  return { res, done }
+}
+
+async function callRoute(harness, kind, options = {}) {
+  const { method, url, body, remoteAddress = '127.0.0.1', host = '127.0.0.1:8883', origin } = options
+  const handler = harness.routes.get(`/dsh-chatlike/${kind}`)
+  assert.ok(handler !== undefined, `route ${kind} is registered`)
+  const listeners = new Map()
+  const req = {
+    method,
+    url,
+    headers: { host, ...(origin === undefined ? {} : { origin }) },
+    socket: { remoteAddress },
+    destroy() {},
+    on(eventName, listener) {
+      if (!listeners.has(eventName)) listeners.set(eventName, [])
+      listeners.get(eventName).push(listener)
+      return this
+    },
+  }
+  const { res, done } = makeResponse()
+  const handlerPromise = handler(req, res)
+  if (body !== undefined) {
+    setImmediate(() => {
+      const payload = Buffer.from(JSON.stringify(body))
+      for (const listener of listeners.get('data') ?? []) listener(payload)
+      for (const listener of listeners.get('end') ?? []) listener()
+    })
+  }
+  const response = await done
+  await handlerPromise
+  let json
+  try { json = JSON.parse(response.body) } catch { json = undefined }
+  return { status: response.statusCode, json, body: response.body }
+}
+
+function getState(harness, sessionId) {
+  return callRoute(harness, 'state', {
+    method: 'GET',
+    url: `/dsh-chatlike/state?sessionId=${sessionId}`,
+  })
+}
+
+function post(harness, kind, body) {
+  return callRoute(harness, kind, { method: 'POST', url: `/dsh-chatlike/${kind}`, body })
+}
+
+async function waitForGeneration(harness, sessionId) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    const result = await getState(harness, sessionId)
+    if (result.json?.generation?.pending !== true) return result
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  throw new Error('generation did not finish')
+}
+
+function variantRecords(session) {
+  return session.events.filter(item => item.type === VARIANT_RECORD_TYPE)
+}
+
+function operationRecords(harness) {
+  return harness.sourceSession.events.filter(item => item.type === OPERATION_RECORD_TYPE)
+}
+
+function messageTextOfEvent(event) {
+  const content = event?.type === 'user/message'
+    ? event.data?.content
+    : event?.type === 'assistant/message'
+      ? event.data?.message?.content
+      : []
+  return (Array.isArray(content) ? content : [])
+    .filter(block => block?.type === 'text' && typeof block.text === 'string')
+    .map(block => block.text)
+    .join('')
+}
+
+function nativeCrashPlan(harness, {
+  targetPromptMessageId,
+  targetAssistantMessageId,
+  operationId,
+  promptRequestId,
+  replaceBranch2 = null,
+  branch1Text,
+}) {
+  const events = harness.sourceSession.events
+  const index = indexEvents(events)
+  const promptEvent = events.find(item => (
+    item.type === 'user/message' && item.data?.id === targetPromptMessageId
+  ))
+  const assistantEvent = events.find(item => (
+    item.type === 'assistant/message' && item.data?.message?.id === targetAssistantMessageId
+  ))
+  assert.ok(promptEvent, 'native crash fixture prompt exists')
+  assert.ok(assistantEvent, 'native crash fixture assistant exists')
+  const previous = [...harness.records.values()]
+    .find(record => record.userMessageId === targetPromptMessageId)
+  const nodes = harness.sourceSession.surface.nodes
+  const startIndex = nodes.indexOf(promptEvent.seq)
+  assert.notEqual(startIndex, -1, 'native crash fixture prompt is on the surface')
+  const shadowed = nodes.slice(startIndex)
+  const maskedTurns = [...new Set(shadowed
+    .map(seq => index.turnOf.get(seq))
+    .filter(turn => typeof turn === 'number' && turn > 0))]
+  const branch1 = previous === undefined ? undefined : activeBranch1Of(previous)
+  return {
+    sessionId: 's1',
+    operationId,
+    promptRequestId,
+    targetPromptSeq: promptEvent.seq,
+    targetPromptMessageId: promptEvent.data.id,
+    targetAssistantSeq: assistantEvent.seq,
+    targetAssistantMessageId: assistantEvent.data.message.id,
+    targetTurn: index.turnOf.get(promptEvent.seq),
+    prefixLastSeq: startIndex > 0 ? nodes[startIndex - 1] : null,
+    previousKey: previous?.id ?? `s1:${promptEvent.seq}`,
+    previousExchange: previous === undefined ? null : structuredClone(previous),
+    replaceBranch2: replaceBranch2 === null ? null : structuredClone(replaceBranch2),
+    branch1Text: branch1Text ?? branch1?.text ?? messageTextOfEvent(promptEvent),
+    previousAssistantText: messageTextOfEvent(assistantEvent),
+    shadowed,
+    maskedTurns,
+  }
+}
+
+async function appendPendingNativeCrash(harness, plan) {
+  await harness.runtime.appendOperation(harness.sourceSession, {
+    version: OPERATION_VERSION,
+    sessionId: plan.sessionId,
+    operationId: plan.operationId,
+    phase: 'pending',
+    startedAt: Date.now(),
+    plan: structuredClone(plan),
+  })
+  await harness.runtime.flush(harness.sourceSession)
+}
+
+function appendNativeCrashMask(harness, plan) {
+  const carrier = shadowCarrier({
+    id: `mask-${plan.operationId}`,
+    operationId: plan.operationId,
+    requestId: plan.promptRequestId,
+    targetPromptSeq: plan.targetPromptSeq,
+    targetAssistantSeq: plan.targetAssistantSeq,
+    targetTurn: plan.targetTurn,
+    maskedTurns: plan.maskedTurns,
+  })
+  harness.sourceSession.append('user/message', carrier, {
+    surfaceOp: {
+      op: 'replace',
+      startSeq: plan.shadowed[0],
+      endSeq: plan.shadowed[plan.shadowed.length - 1],
+    },
+    sourceEventSeqs: plan.shadowed,
+  })
+}
+
+function appendNativeCrashTurn(harness, plan, options = {}) {
+  const outcome = options.outcome ?? 'unfinished'
+  const answer = options.answer ?? 'native recovered answer'
+  const promptId = options.promptId ?? 'u-native-recovery'
+  const assistantId = options.assistantId ?? 'a-native-recovery'
+  const session = harness.sourceSession
+  const nextTurn = maxTurnOf(indexEvents(session.events)) + 1
+  session.append('turn/start', { turn: nextTurn })
+  session.append('step/start', { turn: nextTurn, step: 1 })
+  session.append('user/message', {
+    id: promptId,
+    role: 'user',
+    content: [{ type: 'text', text: plan.branch1Text }],
+    source: { kind: 'user', rpcId: plan.promptRequestId },
+  }, { surfaceOp: 'append' })
+  let assistantMessageId
+  if (outcome === 'success') {
+    session.append('assistant/message', {
+      turn: nextTurn,
+      step: 1,
+      message: {
+        id: assistantId,
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'native crash reasoning' },
+          { type: 'text', text: answer },
+        ],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' })
+    assistantMessageId = assistantId
+  } else if (outcome === 'interrupted-text') {
+    session.append('assistant/message', {
+      turn: nextTurn,
+      step: 1,
+      message: {
+        id: assistantId,
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'native crash reasoning' },
+          { type: 'text', text: answer },
+        ],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      interrupted: true,
+      stream: [],
+    }, { surfaceOp: 'append' })
+    assistantMessageId = assistantId
+  } else if (outcome === 'invalid') {
+    session.append('assistant/message', {
+      turn: nextTurn,
+      step: 1,
+      message: {
+        id: assistantId,
+        role: 'assistant',
+        content: [{ type: 'reasoning', text: 'only native reasoning' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' })
+    assistantMessageId = assistantId
+  }
+  session.append('step/end', { turn: nextTurn, step: 1 })
+  session.append('turn/end', {
+    turn: nextTurn,
+    reason: outcome === 'success' || outcome === 'invalid'
+      ? { kind: 'completed' }
+      : { kind: 'interrupted' },
+  })
+  return { turn: nextTurn, promptId, assistantId: assistantMessageId }
+}
+
+function restartFromHarness(harness) {
+  const restarted = createHarness({ events: structuredClone(harness.sourceSession.events) })
+  for (const [key, record] of harness.records) {
+    restarted.records.set(key, structuredClone(record))
+  }
+  return restarted
+}
+
+function capturePartialRollback(harness) {
+  return new Promise((resolve) => {
+    const originalAppend = harness.sourceSession.append
+    let replayMessages = 0
+    let captured = false
+    harness.sourceSession.append = function (...args) {
+      const [type, data, intent] = args
+      const source = type === 'user/message'
+        ? data?.source
+        : type === 'assistant/message'
+          ? data?.message?.source
+          : undefined
+      if (!captured && typeof source?.branchReplayOriginalSeq === 'number') {
+        replayMessages += 1
+        if (replayMessages === 2) {
+          captured = true
+          resolve({
+            events: structuredClone(harness.sourceSession.events),
+            records: new Map([...harness.records].map(([key, record]) => [
+              key,
+              structuredClone(record),
+            ])),
+          })
+          throw new Error('simulated crash during rollback replay')
+        }
+      }
+      return originalAppend(type, data, intent)
+    }
+  })
+}
+
+function withInterruptedClosers(events) {
+  const result = structuredClone(events)
+  let openTurn
+  let openStep
+  let maxSeq = -1
+  for (const item of result) {
+    if (typeof item.seq === 'number') maxSeq = Math.max(maxSeq, item.seq)
+    if (item.type === 'turn/start') {
+      openTurn = item.data?.turn
+      openStep = undefined
+    } else if (item.type === 'step/start') {
+      openStep = item.data?.step
+    } else if (item.type === 'step/end') {
+      openStep = undefined
+    } else if (item.type === 'turn/end') {
+      openTurn = undefined
+      openStep = undefined
+    }
+  }
+  if (openTurn === undefined) return result
+  let seq = maxSeq + 1
+  if (openStep !== undefined) {
+    result.push(event(seq, 'step/end', { turn: openTurn, step: openStep }))
+    seq += 1
+  }
+  result.push(event(seq, 'turn/end', { turn: openTurn, reason: { kind: 'interrupted' } }))
+  return result
+}
+
+function recordForPromptMessage(harness, messageId) {
+  return [...harness.records.values()].find(record => record.userMessageId === messageId)
+}
+
+async function setupNativeCrashHarnessWithPriorVersion() {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  return harness
+}
+
+function assertUniqueBranchParents(harness) {
+  const parents = [...harness.records.values()]
+    .filter(record => record.sessionId === 's1' && typeof record.parentBranch2Id === 'string')
+    .map(record => record.parentBranch2Id)
+  assert.equal(new Set(parents).size, parents.length)
+}
+
+async function selectVisibleBranch1Noop(harness, expectedText) {
+  const view = await getState(harness, 's1')
+  const found = Object.entries(view.json.messages).find(([, info]) => (
+    info.role === 'user' && info.text === expectedText
+  ))
+  assert.ok(found, `visible user message "${expectedText}" exists`)
+  const [messageId, info] = found
+  const result = await post(harness, 'branch1', {
+    sessionId: 's1',
+    messageId,
+    index: info.branch1?.index ?? 1,
+  })
+  assert.equal(result.status, 200)
+  return { view, messageId, info, result }
+}
+
+test('state lists branchable prompts and their closing replies', async () => {
+  const harness = createHarness()
+  const result = await getState(harness, 's1')
+  assert.equal(result.status, 200)
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.writable, true)
+  assert.equal(result.json.busy, false)
+  assert.deepEqual(Object.keys(result.json.messages).sort(), ['a1', 'a2', 'u1', 'u2'])
+  assert.equal(result.json.messages.u1.role, 'user')
+  assert.equal(result.json.messages.u1.turn, 1)
+  assert.equal(result.json.messages.u1.text, 'first prompt')
+  assert.equal(result.json.messages.u1.canEdit, true)
+  assert.equal(result.json.messages.u1.canDelete, true)
+  assert.equal(result.json.messages.u1.hasAnswer, true)
+  assert.equal(result.json.messages.u1.answerVersionCount, 1)
+  assert.deepEqual(result.json.messages.u1.branch1, { index: 1, total: 1 })
+  assert.equal(result.json.messages.a1.role, 'assistant')
+  assert.equal(result.json.messages.a1.text, 'first answer')
+  assert.equal(result.json.messages.a1.canEdit, true)
+  assert.equal(result.json.messages.a1.canRegenerate, true)
+  assert.equal(result.json.messages.a1.canHide, true)
+  assert.equal(result.json.messages.a1.canDelete, true)
+  assert.equal(result.json.messages.a1.hasAnswer, true)
+  assert.equal(result.json.messages.a1.answerVersionCount, 1)
+  assert.deepEqual(result.json.messages.a1.branch2, { index: 1, total: 1 })
+  assert.deepEqual(result.json.hiddenTurns, [])
+  assert.equal(result.json.generation, null)
+})
+
+test('an interrupted reply without final text is preserved as an unfinished version', async () => {
+  const harness = createHarness({ events: fixtureEventsWithStoppedReply() })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.u3.hostActions, false)
+  assert.equal(before.json.messages.u3.unfinished, true)
+  assert.equal(before.json.messages.u3.hasAnswer, true)
+  assert.equal(before.json.messages.u3.answerVersionCount, 1)
+  assert.equal(before.json.messages.u3.canEdit, true)
+  assert.equal(before.json.messages.u3.canHide, true)
+  assert.equal(harness.records.get('s1:15').branch1s[0].branch2s[0].kind, 'unfinished')
+  const hidden = await post(harness, 'visibility', { sessionId: 's1', turn: 3, hidden: true })
+  assert.equal(hidden.status, 200)
+  assert.equal(hidden.json.state.messages.u3.hidden, true)
+  const record = harness.records.get('s1:15')
+  assert.equal(record.assistantMessageId, 'a3')
+  assert.equal(record.version, 4)
+  assert.equal(record.branch1s[0].branch2s.length, 1)
+  assert.equal(record.branch1s[0].branch2s[0].text, '')
+})
+
+test('an interrupted reply with text is preserved and keeps its reply action row', async () => {
+  const harness = createHarness({ events: fixtureEventsWithStoppedTextReply() })
+  const result = await getState(harness, 's1')
+  assert.equal(result.json.messages.u3.hostActions, true)
+  assert.equal(result.json.messages.u3.unfinished, true)
+  assert.equal(result.json.messages.u3.canEdit, true)
+  assert.equal(result.json.messages.a3.unfinished, true)
+  assert.equal(result.json.messages.a3.canEdit, true)
+  const record = harness.records.get('s1:15')
+  assert.ok(record)
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[0].text, 'partial answer')
+})
+
+test('a closed error turn with only an assistant attempt gets a virtual unfinished version', async () => {
+  const harness = createHarness({ events: fixtureEventsWithErrorAttempt() })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.u3.hostActions, false)
+  assert.equal(before.json.messages.u3.unfinished, true)
+  assert.equal(before.json.messages.u3.hasAnswer, true)
+  assert.equal(before.json.messages.u3.canEdit, true)
+  assert.equal(before.json.messages.u3.canHide, true)
+  assert.ok(harness.records.get('s1:15').assistantMessageId.startsWith(VIRTUAL_ANSWER_PREFIX))
+  const hidden = await post(harness, 'visibility', { sessionId: 's1', turn: 3, hidden: true })
+  assert.equal(hidden.status, 200)
+  assert.equal(hidden.json.state.messages.u3.hidden, true)
+  const record = harness.records.get('s1:15')
+  assert.ok(record.assistantMessageId.startsWith(VIRTUAL_ANSWER_PREFIX))
+  assert.equal(record.assistantSeq, 18)
+  assert.equal(record.branch1s[0].branch2s[0].text, '')
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('error prompt'), false)
+})
+
+test('a later turn is reparented when an error turn is inserted into existing branch history', async () => {
+  const harness = createHarness({ events: fixtureEventsWithErrorAttemptAndTail() })
+  await getState(harness, 's1')
+  const turn3 = harness.records.get('s1:15')
+  const turn4 = harness.records.get('s1:21')
+  assert.ok(turn3)
+  assert.ok(turn4)
+  assert.equal(turn4.parentBranch2Id, activeBranch2Of(activeBranch1Of(turn3)).id)
+
+  // Simulate branch history written before error turns received a virtual anchor.
+  const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
+  assert.ok(turn2)
+  harness.records.delete('s1:15')
+  harness.records.set('s1:21', {
+    ...turn4,
+    parentBranch2Id: activeBranch2Of(activeBranch1Of(turn2)).id,
+  })
+
+  const after = await getState(harness, 's1')
+  assert.equal(after.status, 200)
+  assert.equal(harness.records.size, 4)
+  const rebuilt3 = harness.records.get('s1:15')
+  const rebuilt4 = harness.records.get('s1:21')
+  assert.ok(rebuilt3)
+  assert.equal(rebuilt4.parentBranch2Id, activeBranch2Of(activeBranch1Of(rebuilt3)).id)
+})
+
+test('switching an answer version replays a virtual unfinished descendant', async () => {
+  const harness = createHarness({ events: fixtureEventsWithErrorAttempt() })
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: 'edited first answer',
+  })
+  assert.equal(edited.status, 200)
+  const switched = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 1 })
+  assert.equal(switched.status, 200)
+  const replayed = Object.values(switched.json.state.messages)
+    .filter(message => message.role === 'user' && message.turn > 1)
+  assert.equal(replayed.length, 2)
+  const secondPrompt = replayed.find(message => message.text === 'second prompt')
+  const errorPrompt = replayed.find(message => message.text === 'error prompt')
+  assert.ok(secondPrompt)
+  assert.ok(errorPrompt)
+  assert.equal(errorPrompt.unfinished, true)
+  assert.equal(errorPrompt.hostActions, false)
+  assert.equal(errorPrompt.canEdit, true)
+  const errorRecord = [...harness.records.values()]
+    .find(record => record.branch1s[0].text === 'error prompt')
+  assert.ok(errorRecord)
+  assert.ok(errorRecord.assistantMessageId.startsWith(VIRTUAL_ANSWER_PREFIX))
+})
+
+test('editing a stopped prompt keeps that turn in the branch tree', async () => {
+  const harness = createHarness({ events: fixtureEventsWithStoppedReply() })
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u3', text: 'revised stopped prompt',
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(edited.json.kind, 'branch1')
+  assert.equal(edited.json.total, 2)
+  assert.equal(edited.json.autoRegenerate, undefined)
+  const record = harness.records.get('s1:15')
+  assert.equal(record.branch1s.length, 2)
+  assert.equal(edited.json.state.messages.u3.text, 'revised stopped prompt')
+  assert.equal(edited.json.state.messages.u3.branch1.total, 2)
+  assert.equal(edited.json.state.messages.u3.unfinished, true)
+})
+
+test('a retry from a stopped prompt adds a finished answer and keeps the unfinished version', async () => {
+  const harness = createHarness({ native: true, events: fixtureEventsWithStoppedReply() })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'u3' })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  const retried = finished.json.messages['u-native-1']
+  assert.ok(retried)
+  assert.equal(retried.role, 'user')
+  assert.equal(retried.text, 'stopped prompt')
+  assert.deepEqual(retried.branch2, { index: 2, total: 2 })
+  const record = [...harness.records.values()]
+    .find(candidate => candidate.userMessageId === 'u-native-1')
+  assert.ok(record)
+  assert.equal(record.assistantMessageId, 'a-native-1')
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'regenerate')
+})
+
+test('a retry from a virtual error turn adds a finished answer', async () => {
+  const harness = createHarness({ native: true, events: fixtureEventsWithErrorAttempt() })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'u3' })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  const retried = finished.json.messages['u-native-1']
+  assert.ok(retried)
+  assert.deepEqual(retried.branch2, { index: 2, total: 2 })
+  const record = [...harness.records.values()]
+    .find(candidate => candidate.userMessageId === 'u-native-1')
+  assert.ok(record)
+  assert.equal(record.assistantMessageId, 'a-native-1')
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'regenerate')
+})
+
+test('retrying an unfinished prompt with a file block requires the native path', async () => {
+  const events = fixtureEventsWithErrorAttempt()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u3')
+  prompt.data.content = [
+    { type: 'text', text: 'error prompt' },
+    { type: 'file', attachment: { id: 'file-1', name: 'notes.txt', mediaType: 'text/plain' } },
+  ]
+  const harness = createHarness({ native: true, events })
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'u3' })
+  assert.equal(result.status, 409)
+  assert.equal(result.json.code, 'native-required')
+  const view = await getState(harness, 's1')
+  assert.equal(view.json.generation, null)
+})
+
+test('editing a stopped prompt with regeneration immediately retries the new version', async () => {
+  const harness = createHarness({ native: true, events: fixtureEventsWithStoppedReply() })
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u3', text: 'revised stopped prompt', regenerate: true,
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(edited.json.kind, 'branch1')
+  assert.equal(edited.json.autoRegenerate.started, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  const retried = finished.json.messages['u-native-1']
+  assert.ok(retried)
+  assert.equal(retried.text, 'revised stopped prompt')
+  assert.deepEqual(retried.branch1, { index: 2, total: 2 })
+  assert.deepEqual(retried.branch2, { index: 1, total: 1 })
+  const record = [...harness.records.values()]
+    .find(candidate => candidate.userMessageId === 'u-native-1')
+  assert.ok(record)
+  assert.equal(record.branch1s.length, 2)
+  assert.equal(record.branch1s[0].branch2s.length, 1)
+  assert.equal(record.branch1s[1].branch2s.length, 1)
+})
+
+test('editing a user prompt creates branch1 and keeps the reply as branch2', async () => {
+  const harness = createHarness()
+  const before = JSON.stringify(harness.sourceSession.events)
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'edited first prompt',
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.unchanged, undefined)
+  assert.equal(result.json.kind, 'branch1')
+  assert.equal(result.json.index, 2)
+  assert.equal(result.json.total, 2)
+  assert.equal(result.json.state.messages.u1.text, 'edited first prompt')
+  assert.deepEqual(result.json.state.messages.u1.branch1, { index: 2, total: 2 })
+  assert.equal(result.json.state.messages.a1.text, 'first answer')
+  assert.deepEqual(result.json.state.messages.a1.branch2, { index: 1, total: 1 })
+  assert.equal(result.json.state.messages.u2, undefined)
+  assert.equal(result.json.state.messages.a2, undefined)
+  assert.deepEqual(result.json.state.hiddenTurns, [2])
+  assert.equal(harness.sessions.size, 1)
+  assert.equal(harness.records.size, 2)
+
+  const records = variantRecords(harness.sourceSession)
+  assert.equal(records.length, 1)
+  const targets = records[0].data.targets
+  assert.deepEqual(targets, [
+    { seq: 3, messageId: 'u1', text: 'edited first prompt' },
+    { seq: 4, messageId: 'a1', text: 'first answer' },
+  ])
+  // The raw event is untouched; only the derived message changes.
+  assert.equal(harness.sourceSession.events.find(item => item.seq === 3).data.content[0].text, 'first prompt')
+  assert.equal(JSON.stringify(harness.sourceSession.events.slice(0, 13)), before)
+  const derived = harness.sourceSession.deriveMessages()
+  assert.equal(derived.find(message => message.id === 'u1').content[0].text, 'edited first prompt')
+  assert.equal(derived.find(message => message.id === 'a1').content[1].text, 'first answer')
+  const record = [...harness.records.values()].find(entry => entry.userMessageId === 'u1')
+  assert.ok(record)
+  assert.equal(record.branch1s.length, 2)
+  assert.equal(record.branch1s[1].branch2s.length, 1)
+  assert.equal(record.branch1s[1].branch2s[0].kind, 'copy')
+  const turn2 = [...harness.records.values()].find(entry => entry.userMessageId === 'u2')
+  assert.equal(turn2.parentBranch2Id, record.branch1s[0].activeBranch2Id)
+})
+
+test('editing an assistant reply creates branch2 under the active branch1', async () => {
+  const harness = createHarness()
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a1',
+    text: 'rewritten first answer',
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.kind, 'branch2')
+  assert.equal(result.json.index, 2)
+  assert.equal(result.json.total, 2)
+  assert.equal(result.json.state.messages.a1.text, 'rewritten first answer')
+  assert.deepEqual(result.json.state.messages.a1.branch2, { index: 2, total: 2 })
+  assert.deepEqual(result.json.state.messages.u1.branch1, { index: 1, total: 1 })
+  const derived = harness.sourceSession.deriveMessages()
+  const assistant = derived.find(message => message.id === 'a1')
+  assert.equal(assistant.content[0].type, 'reasoning')
+  assert.equal(assistant.content[1].text, 'rewritten first answer')
+  assert.equal(Object.prototype.hasOwnProperty.call(assistant.source, 'replayState'), true)
+  assert.equal(harness.sessions.size, 1)
+  const record = [...harness.records.values()].find(entry => entry.userMessageId === 'u1')
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'edit')
+})
+
+test('editing a user prompt can immediately regenerate through the native agent loop', async () => {
+  const harness = createHarness({ native: true })
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'edited first prompt',
+    regenerate: true,
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.kind, 'branch1')
+  assert.equal(result.json.index, 2)
+  assert.equal(result.json.total, 2)
+  assert.deepEqual(result.json.autoRegenerate, {
+    requested: true,
+    started: true,
+    pending: true,
+    native: true,
+  })
+  assert.equal(result.json.state.generation.pending, true)
+  assert.equal(result.json.state.generation.mode, 'native')
+
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.deepEqual(finished.json.generation.result.branch1, { index: 2, total: 2 })
+  assert.deepEqual(finished.json.generation.result.branch2, { index: 1, total: 1 })
+  assert.equal(finished.json.messages.u1, undefined)
+  assert.equal(finished.json.messages.a1, undefined)
+  assert.equal(finished.json.messages['u-native-1'].text, 'edited first prompt')
+  assert.deepEqual(finished.json.messages['u-native-1'].branch1, { index: 2, total: 2 })
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.deepEqual(finished.json.messages['a-native-1'].branch2, { index: 1, total: 1 })
+  assert.deepEqual(finished.json.hiddenTurns, [1, 2])
+  assert.equal(finished.json.messages.u2, undefined)
+  assert.equal(finished.json.messages.a2, undefined)
+
+  assert.equal(harness.nativeRequests.length, 1)
+  assert.deepEqual(harness.nativeRequests[0].content, [
+    { type: 'text', text: 'edited first prompt' },
+  ])
+  assert.equal(harness.llmCalls.length, 0)
+  const record = [...harness.records.values()].find(entry => entry.userMessageId === 'u-native-1')
+  assert.ok(record)
+  assert.equal(record.branch1s.length, 2)
+  assert.equal(record.branch1s[1].text, 'edited first prompt')
+  assert.deepEqual(record.branch1s[1].branch2s.map(entry => entry.text), ['native regenerated answer'])
+  assert.deepEqual(record.branch1s[1].branch2s.map(entry => entry.kind), ['regenerate'])
+  assert.deepEqual(record.branch1s[0].branch2s.map(entry => entry.text), ['first answer'])
+
+  const previousBranch1 = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u-native-1', index: 1,
+  })
+  assert.equal(previousBranch1.status, 200)
+  assert.equal(previousBranch1.json.state.messages['u-native-1'].text, 'first prompt')
+  assert.equal(previousBranch1.json.state.messages['a-native-1'].text, 'first answer')
+  assert.deepEqual(previousBranch1.json.state.messages['a-native-1'].branch2, { index: 1, total: 1 })
+  assert.equal(Object.values(previousBranch1.json.state.messages).some(message => message.text === 'second prompt'), true)
+  const currentBranch1 = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u-native-1', index: 2,
+  })
+  assert.equal(currentBranch1.status, 200)
+  assert.equal(currentBranch1.json.state.messages['u-native-1'].text, 'edited first prompt')
+  assert.equal(currentBranch1.json.state.messages['a-native-1'].text, 'native regenerated answer')
+  assert.deepEqual(currentBranch1.json.state.messages['a-native-1'].branch2, { index: 1, total: 1 })
+  assert.equal(Object.values(currentBranch1.json.state.messages).some(message => message.text === 'second prompt'), false)
+})
+
+test('a failed automatic regeneration still keeps the new question version', async () => {
+  const events = fixtureEvents()
+  events.find(item => item.seq === 4).data.message.content = [
+    { type: 'text', text: 'first answer part 1' },
+    { type: 'text', text: 'first answer part 2' },
+  ]
+  const harness = createHarness({ native: true, events })
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'edited first prompt',
+    regenerate: true,
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.kind, 'branch1')
+  assert.equal(result.json.index, 2)
+  assert.equal(result.json.total, 2)
+  assert.equal(result.json.autoRegenerate.requested, true)
+  assert.equal(result.json.autoRegenerate.started, false)
+  assert.equal(result.json.autoRegenerate.error.code, 'not-available')
+  assert.equal(result.json.state.messages.u1.text, 'edited first prompt')
+  assert.deepEqual(result.json.state.messages.u1.branch1, { index: 2, total: 2 })
+  assert.equal(result.json.state.generation, null)
+  assert.equal(harness.nativeRequests.length, 0)
+  assert.equal(harness.llmCalls.length, 0)
+})
+
+test('automatic regeneration after an edit replaces the first reply on the direct path', async () => {
+  const harness = createHarness()
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'edited first prompt',
+    regenerate: true,
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.kind, 'branch1')
+  assert.equal(result.json.autoRegenerate.started, true)
+  assert.equal(result.json.autoRegenerate.native, undefined)
+
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.generation.mode, 'direct')
+  assert.equal(finished.json.messages.u1.text, 'edited first prompt')
+  assert.equal(finished.json.messages.a1.text, 'regenerated answer')
+  assert.deepEqual(finished.json.messages.a1.branch2, { index: 1, total: 1 })
+  assert.equal(finished.json.messages.u2, undefined)
+  assert.equal(finished.json.messages.a2, undefined)
+  assert.equal(harness.nativeRequests.length, 0)
+  assert.equal(harness.llmCalls.length, 1)
+
+  const record = [...harness.records.values()].find(entry => entry.userMessageId === 'u1')
+  assert.ok(record)
+  assert.deepEqual(record.branch1s[1].branch2s.map(entry => entry.text), ['regenerated answer'])
+  assert.deepEqual(record.branch1s[1].branch2s.map(entry => entry.kind), ['regenerate'])
+  assert.deepEqual(record.branch1s[0].branch2s.map(entry => entry.text), ['first answer'])
+  const original = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u1', index: 1,
+  })
+  assert.equal(original.status, 200)
+  assert.equal(Object.values(original.json.state.messages).some(message => message.text === 'second prompt'), true)
+  const selected = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u1', index: 2,
+  })
+  assert.equal(selected.status, 200)
+  assert.equal(Object.values(selected.json.state.messages).some(message => message.text === 'second prompt'), false)
+})
+
+test('branch1 switches update the user prompt and the active branch2 list', async () => {
+  const harness = createHarness()
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'u1', text: 'edited first prompt' })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'answer under edited prompt' })
+
+  let state = await getState(harness, 's1')
+  assert.equal(state.json.messages.u1.text, 'edited first prompt')
+  assert.equal(state.json.messages.a1.text, 'answer under edited prompt')
+  assert.deepEqual(state.json.messages.a1.branch2, { index: 2, total: 2 })
+
+  const back = await post(harness, 'branch1', { sessionId: 's1', messageId: 'u1', index: 1 })
+  assert.equal(back.status, 200)
+  assert.equal(back.json.level, 'branch1')
+  assert.equal(back.json.index, 1)
+  assert.equal(back.json.total, 2)
+  assert.equal(back.json.state.messages.u1.text, 'first prompt')
+  assert.equal(back.json.state.messages.a1.text, 'first answer')
+  assert.deepEqual(back.json.state.messages.a1.branch2, { index: 1, total: 1 })
+
+  const forward = await post(harness, 'branch1', { sessionId: 's1', messageId: 'u1', index: 2 })
+  assert.equal(forward.status, 200)
+  assert.equal(forward.json.state.messages.u1.text, 'edited first prompt')
+  assert.equal(forward.json.state.messages.a1.text, 'answer under edited prompt')
+  assert.deepEqual(forward.json.state.messages.a1.branch2, { index: 2, total: 2 })
+
+  const secondBack = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 1 })
+  assert.equal(secondBack.status, 200)
+  assert.equal(secondBack.json.level, 'branch2')
+  assert.equal(secondBack.json.index, 1)
+  assert.equal(secondBack.json.total, 2)
+  assert.equal(secondBack.json.state.messages.a1.text, 'first answer')
+  assert.equal(harness.sourceSession.deriveMessages().find(message => message.id === 'a1').content[1].text, 'first answer')
+})
+
+test('branch1 switching swaps the whole descendant path of a turn', async () => {
+  const harness = createHarness()
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(edited.json.kind, 'branch1')
+  assert.equal(edited.json.state.messages.u2, undefined)
+  assert.equal(edited.json.state.messages.a2, undefined)
+  assert.deepEqual(edited.json.state.hiddenTurns, [2])
+  assert.equal(harness.records.size, 2)
+
+  const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
+  assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
+
+  const back = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u1', index: 1,
+  })
+  assert.equal(back.status, 200)
+  const restored = Object.values(back.json.state.messages)
+  assert.equal(restored.some(message => message.role === 'user' && message.text === 'second prompt'), true)
+  assert.equal(restored.some(message => message.role === 'assistant' && message.text === 'second answer'), true)
+  assert.equal(back.json.state.messages.u2, undefined)
+  assert.equal(back.json.state.messages.a2, undefined)
+  assert.deepEqual(back.json.state.hiddenTurns, [2])
+  assert.equal(harness.records.size, 2)
+  assert.equal([...harness.records.values()].some(record => record.userMessageId === 'u2'), false)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.role === 'user' && message.content[0]?.text === 'second prompt'
+  )), true)
+
+  const forward = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u1', index: 2,
+  })
+  assert.equal(forward.status, 200)
+  assert.equal(Object.values(forward.json.state.messages).some(message => message.text === 'second prompt'), false)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.role === 'user' && message.content[0]?.text === 'second prompt'
+  )), false)
+})
+
+test('branch1 edit and branch2 edit are no-ops for unchanged text', async () => {
+  const harness = createHarness()
+  const sameUser = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'first prompt',
+    regenerate: true,
+  })
+  assert.equal(sameUser.status, 200)
+  assert.equal(sameUser.json.unchanged, true)
+  assert.equal(sameUser.json.autoRegenerate, undefined)
+  assert.equal(harness.llmCalls.length, 0)
+  assert.equal(harness.nativeRequests.length, 0)
+  assert.equal(harness.records.size, 2)
+  assert.equal(variantRecords(harness.sourceSession).length, 0)
+  const sameTurn = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  assert.equal(sameTurn.branch1s[0].branch2s.length, 1)
+
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'temporary answer' })
+  const sameAssistant = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a1',
+    text: 'temporary answer',
+  })
+  assert.equal(sameAssistant.status, 200)
+  assert.equal(sameAssistant.json.unchanged, true)
+  assert.equal([...harness.records.values()][0].branch1s[0].branch2s.length, 2)
+})
+
+test('regenerate uses the active prefix and adds a branch2 without a new session', async () => {
+  const harness = createHarness()
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.targetMessageId, 'a2')
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a2.text, 'regenerated answer')
+  assert.deepEqual(finished.json.messages.a2.branch2, { index: 2, total: 2 })
+  assert.deepEqual(finished.json.messages.u2.branch1, { index: 1, total: 1 })
+  assert.equal(harness.sessions.size, 1)
+  assert.equal(harness.agents.size, 1)
+  assert.equal(harness.llmCalls.length, 1)
+
+  const call = harness.llmCalls[0]
+  assert.equal(call.provider, 'p')
+  assert.equal(call.model, 'm')
+  assert.equal(call.reasoningEffort, 'high')
+  assert.equal(call.tools, undefined)
+  assert.deepEqual(call.messages.map(message => String(message.id)), ['s', 'u1', 'a1', 'u2'])
+  const record = harness.sourceSession.events.find(item => item.seq === 13)
+  assert.equal(record.type, VARIANT_RECORD_TYPE)
+  assert.equal(harness.sourceSession.events.filter(item => item.type === 'turn/start').length, 2)
+  assert.equal(harness.sourceSession.deriveMessages().find(message => message.id === 'a2').content[0].text, 'regenerated answer')
+})
+
+test('direct regeneration of an earlier turn hides its descendant path', async () => {
+  const harness = createHarness()
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a1.text, 'regenerated answer')
+  assert.deepEqual(finished.json.messages.a1.branch2, { index: 2, total: 2 })
+  assert.equal(finished.json.messages.u2, undefined)
+  assert.equal(finished.json.messages.a2, undefined)
+  assert.deepEqual(finished.json.hiddenTurns, [2])
+
+  const oldAnswer = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a1', index: 1,
+  })
+  assert.equal(oldAnswer.status, 200)
+  assert.equal(oldAnswer.json.state.messages.a1.text, 'first answer')
+  assert.equal(Object.values(oldAnswer.json.state.messages).some(message => message.text === 'second prompt'), true)
+
+  const newAnswer = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a1', index: 2,
+  })
+  assert.equal(newAnswer.status, 200)
+  assert.equal(newAnswer.json.state.messages.a1.text, 'regenerated answer')
+  assert.equal(Object.values(newAnswer.json.state.messages).some(message => message.text === 'second prompt'), false)
+})
+
+test("nested branch switches hide and restore each level's descendants", async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(started.status, 200)
+  await waitForGeneration(harness, 's1')
+
+  const firstOld = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 1 })
+  assert.equal(firstOld.status, 200)
+  const turn2Messages = Object.entries(firstOld.json.state.messages)
+    .filter(([, message]) => message.text === 'second prompt' || message.text === 'second answer')
+  assert.equal(turn2Messages.length, 2)
+  const turn2Assistant = turn2Messages.find(([, message]) => message.role === 'assistant')
+  assert.ok(turn2Assistant)
+  assert.equal(Object.values(firstOld.json.state.messages).some(message => message.text === 'third prompt'), true)
+
+  const turn2Edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: turn2Assistant[0],
+    text: 'second answer edited',
+  })
+  assert.equal(turn2Edited.status, 200)
+  assert.equal(turn2Edited.json.state.messages[turn2Assistant[0]].text, 'second answer edited')
+  assert.equal(Object.values(turn2Edited.json.state.messages).some(message => message.text === 'third prompt'), false)
+
+  const turn2Old = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: turn2Assistant[0], index: 1,
+  })
+  assert.equal(turn2Old.status, 200)
+  assert.equal(Object.values(turn2Old.json.state.messages).some(message => message.text === 'third prompt'), true)
+
+  const turn2New = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: turn2Assistant[0], index: 2,
+  })
+  assert.equal(turn2New.status, 200)
+  assert.equal(Object.values(turn2New.json.state.messages).some(message => message.text === 'third prompt'), false)
+
+  const firstNew = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 2 })
+  assert.equal(firstNew.status, 200)
+  assert.equal(Object.values(firstNew.json.state.messages).some(message => message.text === 'second prompt'), false)
+
+  const firstRestored = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 1 })
+  assert.equal(firstRestored.status, 200)
+  assert.equal(Object.values(firstRestored.json.state.messages).some(message => (
+    message.role === 'assistant' && message.text === 'second answer edited'
+  )), true)
+  assert.equal(Object.values(firstRestored.json.state.messages).some(message => message.text === 'third prompt'), false)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.role === 'assistant' && message.content.some(block => block.type === 'text' && block.text === 'second answer edited')
+  )), true)
+})
+
+test('a later message attaches to the branch selected when it was sent', async () => {
+  const harness = createHarness()
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
+  })
+  assert.equal(edited.status, 200)
+  const root = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  const originalRoot = root.branch1s[0]
+  const selectedBranch1 = root.branch1s.find(branch1 => branch1.id === root.activeBranch1Id)
+  const selectedReply = selectedBranch1.branch2s.find(branch2 => branch2.id === selectedBranch1.activeBranch2Id)
+  const oldTurn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
+  assert.equal(oldTurn2.parentBranch2Id, originalRoot.activeBranch2Id)
+
+  appendConversationTurn(harness.sourceSession, {
+    turn: 3,
+    userId: 'u-follow',
+    prompt: 'follow under branch',
+    assistantId: 'a-follow',
+    answer: 'answer under branch',
+  })
+  const followEdit = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u-follow', text: 'follow under branch edited',
+  })
+  assert.equal(followEdit.status, 200)
+  assert.equal(followEdit.json.state.messages.u2, undefined)
+  assert.equal(followEdit.json.state.messages['u-follow'].text, 'follow under branch edited')
+  assert.equal(harness.records.size, 3)
+  const follow = [...harness.records.values()].find(record => record.userMessageId === 'u-follow')
+  assert.equal(follow.parentBranch2Id, selectedReply.id)
+  assert.equal(follow.branch1s.length, 2)
+
+  const original = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u1', index: 1,
+  })
+  assert.equal(original.status, 200)
+  assert.equal(Object.values(original.json.state.messages).some(message => message.text === 'second prompt'), true)
+  assert.equal(Object.values(original.json.state.messages).some(message => message.text === 'follow under branch edited'), false)
+
+  const selected = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u1', index: 2,
+  })
+  assert.equal(selected.status, 200)
+  assert.equal(Object.values(selected.json.state.messages).some(message => message.text === 'follow under branch edited'), true)
+  assert.equal(Object.values(selected.json.state.messages).some(message => message.text === 'second prompt'), false)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.role === 'user' && message.content.some(block => block.type === 'text' && block.text === 'follow under branch edited')
+  )), true)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.content?.some?.(block => block.type === 'text' && block.text === 'second prompt')
+  )), false)
+})
+
+test('legacy branchless turns are linked in their visible order', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(harness.records.size, 3)
+  const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
+  const turn3 = [...harness.records.values()].find(record => record.userMessageId === 'u3')
+  assert.equal(turn1.parentBranch2Id, null)
+  assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
+  assert.equal(turn3.parentBranch2Id, turn2.branch1s[0].activeBranch2Id)
+  assert.equal(turn1.version, 4)
+  assert.deepEqual(turn1.hiddenPairs, [])
+  assert.equal(edited.json.state.messages.u2, undefined)
+  assert.equal(edited.json.state.messages.u3, undefined)
+})
+
+test('a legacy v1 exchange is upgraded and attached to its current parent', async () => {
+  const harness = createHarness()
+  const legacy = {
+    version: 1,
+    id: 's1:9',
+    sessionId: 's1',
+    turn: 2,
+    createdAt: 10,
+    updatedAt: 10,
+    userSeq: 9,
+    userMessageId: 'u2',
+    assistantSeq: 10,
+    assistantMessageId: 'a2',
+    activeBranch1Id: 'legacy-b1',
+    branch1s: [{
+      id: 'legacy-b1',
+      text: 'second prompt',
+      createdAt: 10,
+      activeBranch2Id: 'legacy-b2',
+      branch2s: [{ id: 'legacy-b2', kind: 'original', text: 'second answer', createdAt: 10 }],
+    }],
+  }
+  harness.records.set(legacy.id, legacy)
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(harness.records.size, 2)
+  const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  const turn2 = harness.records.get('s1:9')
+  assert.equal(turn2.version, 4)
+  assert.deepEqual(turn2.hiddenPairs, [])
+  assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
+  assert.equal(turn2.branch1s[0].id, 'legacy-b1')
+  assert.equal(turn2.branch1s[0].branch2s[0].id, 'legacy-b2')
+  assert.equal(turn2.branch1s[0].branch2s.length, 2)
+})
+
+test('a legacy hidden exchange upgrades its hidden flag to the selected version pair', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a2', text: 'edited second answer' })
+  const target = harness.records.get('s1:9')
+  const activeQuestion = activeBranch1Of(target)
+  const activeAnswer = activeBranch2Of(activeQuestion)
+  const legacy = { ...target, version: 3, hidden: true }
+  delete legacy.hiddenPairs
+  harness.records.set('s1:9', legacy)
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.u2.hidden, true)
+  assert.equal(before.json.messages.a2.hidden, true)
+  const noop = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a2', index: 2 })
+  assert.equal(noop.status, 200)
+  const migrated = harness.records.get('s1:9')
+  assert.equal(migrated.version, 4)
+  assert.deepEqual(hiddenPairsOf(migrated), [{
+    branch1Id: activeQuestion.id,
+    branch2Id: activeAnswer.id,
+  }])
+})
+
+test('regeneration sees only the selected descendant path', async () => {
+  const harness = createHarness()
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'earlier edited answer' })
+  appendConversationTurn(harness.sourceSession, {
+    turn: 3,
+    userId: 'u-follow',
+    prompt: 'follow under edited answer',
+    assistantId: 'a-follow',
+    answer: 'follow answer',
+  })
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a-follow' })
+  assert.equal(result.status, 200)
+  await waitForGeneration(harness, 's1')
+  const call = harness.llmCalls[0]
+  const earlier = call.messages.find(message => String(message.id) === 'a1')
+  assert.equal(earlier.content[1].text, 'earlier edited answer')
+  assert.equal(call.messages.some(message => JSON.stringify(message).includes('second prompt')), false)
+  assert.equal(call.messages.some(message => String(message.id) === 'u-follow'), true)
+})
+
+test('regenerate blocks other branch changes until it finishes', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const harness = createHarness({
+    llm: () => (async function* delayed() {
+      await gate
+      yield { type: 'text-delta', index: 0, text: 'delayed answer' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  const pendingState = await getState(harness, 's1')
+  assert.equal(pendingState.json.generation.pending, true)
+  assert.equal(pendingState.json.busy, true)
+
+  const editDuring = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited during generation',
+  })
+  assert.equal(editDuring.status, 409)
+  assert.equal(editDuring.json.code, 'pending')
+  const secondRegenerate = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(secondRegenerate.status, 409)
+  assert.equal(secondRegenerate.json.code, 'pending')
+  const deleteDuring = await post(harness, 'delete', { sessionId: 's1', turn: 2 })
+  assert.equal(deleteDuring.status, 409)
+  assert.equal(deleteDuring.json.code, 'pending')
+
+  release()
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.busy, false)
+  assert.equal(finished.json.messages.a2.text, 'delayed answer')
+  assert.deepEqual(finished.json.messages.a2.branch2, { index: 2, total: 2 })
+  assert.equal(harness.sessions.size, 1)
+})
+
+test('a failed direct regenerate is preserved as an unfinished version', async () => {
+  const harness = createHarness({
+    llm: () => (async function* failed() {
+      yield {
+        type: 'finish',
+        reason: { kind: 'error', failure: { message: 'provider failed' } },
+      }
+    })(),
+  })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+  assert.equal(finished.json.generation.result.branch2.total, 2)
+  assert.equal(finished.json.messages.a2.text, '')
+  assert.deepEqual(finished.json.messages.a2.branch2, { index: 2, total: 2 })
+  assert.equal(harness.records.size, 2)
+  const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
+  assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
+  assert.equal(turn2.branch1s[0].branch2s.length, 2)
+  assert.equal(turn2.branch1s[0].branch2s[1].kind, 'unfinished')
+  assert.equal(turn2.branch1s[0].branch2s[1].text, '')
+})
+
+test('a failed direct regenerate keeps the partial text it produced', async () => {
+  const harness = createHarness({
+    llm: () => (async function* partial() {
+      yield { type: 'text-delta', text: 'partial direct answer' }
+      yield {
+        type: 'finish',
+        reason: { kind: 'error', failure: { message: 'provider failed mid-stream' } },
+      }
+    })(),
+  })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+  assert.equal(finished.json.generation.result.branch2.total, 2)
+  assert.equal(finished.json.messages.a2.text, 'partial direct answer')
+  assert.deepEqual(finished.json.messages.a2.branch2, { index: 2, total: 2 })
+  const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
+  assert.equal(turn2.branch1s[0].branch2s[1].kind, 'unfinished')
+  assert.equal(turn2.branch1s[0].branch2s[1].text, 'partial direct answer')
+})
+
+test('a direct unfinished generation reports when its attempt could not be saved', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const harness = createHarness({
+    llm: () => (async function* gated() {
+      await gate
+      yield { type: 'finish', reason: { kind: 'error', failure: { message: 'provider failed' } } }
+    })(),
+  })
+  try {
+    const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    const originalPut = harness.table.put
+    harness.table.put = async () => { throw new Error('simulated exchange storage failure') }
+    try {
+      release()
+      const finished = await waitForGeneration(harness, 's1')
+      assert.equal(finished.json.generation.pending, false)
+      assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+      assert.equal(finished.json.generation.result, undefined)
+      assert.equal(finished.json.generation.preserveWarning, 'unfinished-not-preserved')
+    } finally {
+      harness.table.put = originalPut
+    }
+  } finally {
+    release()
+  }
+})
+
+test('native regenerate uses the official agent loop and saves the answer as a branch2', async () => {
+  const harness = createHarness({ native: true })
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.generation.mode, 'native')
+  assert.equal(finished.json.generation.result.messageId, 'a-native-1')
+  assert.deepEqual(finished.json.generation.result.branch2, { index: 2, total: 2 })
+  assert.deepEqual(finished.json.hiddenTurns, [2])
+  assert.equal(finished.json.messages.u2, undefined)
+  assert.equal(finished.json.messages.a2, undefined)
+  assert.equal(finished.json.messages['u-native-1'].role, 'user')
+  assert.equal(finished.json.messages['u-native-1'].text, 'second prompt')
+  assert.equal(finished.json.messages['a-native-1'].role, 'assistant')
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.deepEqual(finished.json.messages['a-native-1'].branch2, { index: 2, total: 2 })
+
+  assert.equal(harness.nativeRequests.length, 1)
+  assert.equal(harness.nativeRequests[0].sessionId, 's1')
+  assert.equal(harness.nativeRequests[0].mode, 'queue')
+  assert.deepEqual(harness.nativeRequests[0].content, [{ type: 'text', text: 'second prompt' }])
+  assert.equal(harness.llmCalls.length, 0)
+  assert.equal(harness.sessions.size, 1)
+  assert.equal(harness.agents.size, 1)
+  assert.equal(harness.sourceAgent.phase.lastTurn, 3)
+
+  const session = harness.sourceSession
+  const carrier = session.events.find(item => item.type === 'user/message' && item.surfaceOp?.op === 'replace')
+  assert.ok(carrier)
+  assert.deepEqual(carrier.data.source.maskedTurns, [2])
+  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: 9, endSeq: 10 })
+  assert.equal(session.events.filter(item => item.type === 'user/message').some(item => item.data?.id === 'u-native-1'), true)
+  const promptEvent = session.events.find(item => item.type === 'user/message' && item.data?.id === 'u-native-1')
+  const assistantEvent = session.events.find(item => (
+    item.type === 'assistant/message' && item.data?.message?.id === 'a-native-1'
+  ))
+  assert.ok(promptEvent)
+  assert.ok(assistantEvent)
+  assert.equal(harness.records.size, 2)
+  const record = harness.records.get(`s1:${promptEvent.seq}`)
+  assert.ok(record)
+  assert.equal(record.id, `s1:${promptEvent.seq}`)
+  assert.equal(record.userSeq, promptEvent.seq)
+  assert.equal(record.userMessageId, 'u-native-1')
+  assert.equal(record.assistantSeq, assistantEvent.seq)
+  assert.equal(record.assistantMessageId, 'a-native-1')
+  assert.deepEqual(record.branch1s[0].branch2s.map(entry => entry.text), [
+    'second answer',
+    'native regenerated answer',
+  ])
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'regenerate')
+  const derived = session.deriveMessages()
+  assert.equal(derived.some(message => message.id === 'a2' || message.id === 'u2'), false)
+  assert.equal(derived.find(message => message.id === 'a-native-1').content[1].text, 'native regenerated answer')
+
+  const previous = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a-native-1', index: 1,
+  })
+  assert.equal(previous.status, 200)
+  assert.equal(previous.json.state.messages['a-native-1'].text, 'second answer')
+  assert.deepEqual(previous.json.state.messages['a-native-1'].branch2, { index: 1, total: 2 })
+  const back = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a-native-1', index: 2,
+  })
+  assert.equal(back.json.state.messages['a-native-1'].text, 'native regenerated answer')
+})
+
+test("native regeneration keeps an old answer's descendant path under that answer", async () => {
+  const harness = createHarness({ native: true })
+  const regen = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(regen.status, 200)
+  assert.equal(regen.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.deepEqual(finished.json.generation.result.branch2, { index: 2, total: 2 })
+  assert.equal(finished.json.messages.u1, undefined)
+  assert.equal(finished.json.messages.a1, undefined)
+  assert.equal(finished.json.messages.u2, undefined)
+  assert.equal(finished.json.messages.a2, undefined)
+  assert.equal(finished.json.messages['u-native-1'].text, 'first prompt')
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.deepEqual(finished.json.hiddenTurns, [1, 2])
+  assert.equal(harness.sourceSession.events.filter(item => item.type === 'turn/start').length, 3)
+  assert.equal(harness.sourceSession.events.some(item => (
+    item.type === 'user/message' && item.data?.source?.branchReplayBy === 'dsh-chatlike'
+  )), false)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.content?.some?.(block => block.type === 'text' && block.text === 'second prompt')
+  )), false)
+
+  const oldAnswer = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a-native-1', index: 1,
+  })
+  assert.equal(oldAnswer.status, 200)
+  const restored = Object.values(oldAnswer.json.state.messages)
+  assert.equal(restored.some(message => message.role === 'assistant' && message.text === 'first answer'), true)
+  assert.equal(restored.some(message => message.role === 'user' && message.text === 'second prompt'), true)
+  assert.equal(restored.some(message => message.role === 'assistant' && message.text === 'second answer'), true)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.content?.some?.(block => block.type === 'text' && block.text === 'second prompt')
+  )), true)
+
+  const newAnswer = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a-native-1', index: 2,
+  })
+  assert.equal(newAnswer.status, 200)
+  assert.equal(newAnswer.json.state.messages['a-native-1'].text, 'native regenerated answer')
+  assert.equal(Object.values(newAnswer.json.state.messages).some(message => message.text === 'second prompt'), false)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.content?.some?.(block => block.type === 'text' && block.text === 'second prompt')
+  )), false)
+})
+
+test('native regenerate re-admits prompt images through the official prompt path', async () => {
+  const events = fixtureEvents()
+  events.find(item => item.seq === 9).data.content = [
+    { type: 'text', text: 'second prompt' },
+    {
+      type: 'image',
+      attachment: {
+        attachmentId: 'att-1',
+        mediaType: 'image/png',
+        bytes: 3,
+        width: 1,
+        height: 1,
+        name: 'pixel.png',
+      },
+    },
+  ]
+  const harness = createHarness({ native: true, events })
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(harness.nativeRequests.length, 1)
+  assert.deepEqual(harness.nativeRequests[0].content, [
+    { type: 'text', text: 'second prompt' },
+    { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'pixel.png' },
+  ])
+  assert.equal(finished.json.messages['u-native-1'].nonTextBlocks, 1)
+  assert.equal(finished.json.messages['u-native-1'].text, 'second prompt')
+  assert.equal(finished.json.messages['u-native-1'].canEdit, true)
+  assert.deepEqual(finished.json.messages['a-native-1'].branch2, { index: 2, total: 2 })
+})
+
+test('a file-attached prompt keeps the direct regenerator without native streaming', async () => {
+  const events = fixtureEvents()
+  events.find(item => item.seq === 9).data.content = [
+    { type: 'text', text: 'second prompt' },
+    {
+      type: 'file',
+      attachment: { attachmentId: 'file-1', name: 'notes.txt', bytes: 1 },
+    },
+  ]
+  const harness = createHarness({ native: true, events })
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.native, undefined)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.mode, 'direct')
+  assert.equal(harness.nativeRequests.length, 0)
+  assert.equal(harness.llmCalls.length, 1)
+  assert.equal(finished.json.messages.a2.text, 'regenerated answer')
+  assert.equal(harness.sourceSession.events.some(item => item.surfaceOp?.op === 'replace'), false)
+})
+
+test('native regeneration does not re-materialize old descendants under the new answer', async () => {
+  const harness = createHarness({ native: true, events: fixtureEventsWithTail() })
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(Object.values(edited.json.state.messages).some(message => message.text === 'third prompt'), false)
+  const old = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 1,
+  })
+  assert.equal(old.status, 200)
+  assert.equal(Object.values(old.json.state.messages).some(message => message.text === 'third prompt'), true)
+
+  const regen = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(regen.status, 200)
+  assert.equal(regen.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages['u-native-1'].text, 'second prompt')
+  assert.deepEqual(finished.json.generation.result.branch1, { index: 1, total: 1 })
+  assert.deepEqual(finished.json.generation.result.branch2, { index: 3, total: 3 })
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.equal(Object.values(finished.json.messages).some(message => message.text === 'third prompt'), false)
+  assert.equal(harness.nativeRequests.length, 1)
+  assert.deepEqual(harness.nativeRequests[0].content, [{ type: 'text', text: 'second prompt' }])
+
+  const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u-native-1')
+  assert.ok(turn2)
+  assert.equal(turn2.branch1s.length, 1)
+  assert.deepEqual(turn2.branch1s[0].branch2s.map(entry => entry.text), [
+    'second answer', 'edited second answer', 'native regenerated answer',
+  ])
+  const turn3 = [...harness.records.values()].find(record => (
+    record.branch1s.some(branch1 => branch1.text === 'third prompt')
+  ))
+  assert.ok(turn3)
+  assert.equal(turn3.parentBranch2Id, turn2.branch1s[0].branch2s[0].id)
+
+  const oldAgain = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a-native-1', index: 1,
+  })
+  assert.equal(oldAgain.status, 200)
+  assert.equal(Object.values(oldAgain.json.state.messages).some(message => message.text === 'third prompt'), true)
+  assert.equal(Object.values(oldAgain.json.state.messages).some(message => message.text === 'second answer'), true)
+  const editedAgain = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a-native-1', index: 2,
+  })
+  assert.equal(editedAgain.status, 200)
+  assert.equal(Object.values(editedAgain.json.state.messages).some(message => message.text === 'third prompt'), false)
+  assert.equal(Object.values(editedAgain.json.state.messages).some(message => message.text === 'edited second answer'), true)
+})
+
+test('a refused native prompt rolls back the target and its descendants', async () => {
+  const harness = createHarness({
+    native: true,
+    nativePromptFailure: true,
+    events: fixtureEventsWithTail(),
+  })
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  const old = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 1,
+  })
+  assert.equal(old.status, 200)
+  assert.equal(Object.values(old.json.state.messages).some(message => message.text === 'third prompt'), true)
+
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+  assert.equal(finished.json.generation.result, undefined)
+  assert.equal(harness.nativeRequests.length, 1)
+  assert.equal(finished.json.messages['u-native-1'], undefined)
+  assert.equal(finished.json.messages['a-native-1'], undefined)
+  assert.equal(harness.records.size, 3)
+  const targetEntry = Object.entries(finished.json.messages).find(([, message]) => (
+    message.role === 'assistant' && message.text === 'second answer'
+  ))
+  assert.ok(targetEntry)
+  const targetId = targetEntry[0]
+  assert.equal(Object.values(finished.json.messages).some(message => message.text === 'third prompt'), true)
+  const targetRecord = [...harness.records.values()].find(record => record.assistantMessageId === targetId)
+  assert.ok(targetRecord)
+  assert.equal(targetRecord.branch1s[0].branch2s.length, 2)
+  assert.equal(targetRecord.branch1s[0].activeBranch2Id, targetRecord.branch1s[0].branch2s[0].id)
+
+  const toEdited = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: targetId, index: 2,
+  })
+  assert.equal(toEdited.status, 200)
+  assert.equal(toEdited.json.state.messages[targetId].text, 'edited second answer')
+  assert.equal(Object.values(toEdited.json.state.messages).some(message => message.text === 'third prompt'), false)
+  const toOriginal = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: targetId, index: 1,
+  })
+  assert.equal(toOriginal.status, 200)
+  assert.equal(toOriginal.json.state.messages[targetId].text, 'second answer')
+  assert.equal(Object.values(toOriginal.json.state.messages).some(message => message.text === 'third prompt'), true)
+})
+
+test('a failed native turn is preserved as an unfinished version instead of rolling back', async () => {
+  const harness = createHarness({
+    native: true,
+    nativeTurnFailure: true,
+    events: fixtureEventsWithTail(),
+  })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a2', text: 'edited second answer' })
+  await post(harness, 'branch2', { sessionId: 's1', messageId: 'a2', index: 1 })
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(result.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+  assert.equal(finished.json.generation.result.branch2.total, 3)
+  const attempt = finished.json.messages['u-native-1']
+  assert.ok(attempt)
+  assert.equal(attempt.role, 'user')
+  assert.equal(attempt.text, 'second prompt')
+  assert.equal(attempt.hostActions, false)
+  assert.equal(attempt.unfinished, true)
+  assert.equal(attempt.canEdit, true)
+  assert.equal(finished.json.messages['a-native-1'], undefined)
+  assert.equal(harness.records.size, 3)
+})
+
+test('a stopped native turn is preserved as an unfinished version', async () => {
+  const harness = createHarness({ native: true, nativeTurnAborted: true })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'aborted')
+  assert.equal(finished.json.generation.result.branch2.total, 2)
+  const attempt = finished.json.messages['u-native-1']
+  assert.ok(attempt)
+  assert.equal(attempt.role, 'user')
+  assert.equal(attempt.hostActions, false)
+  assert.equal(attempt.unfinished, true)
+  assert.equal(attempt.canEdit, true)
+  const record = [...harness.records.values()]
+    .find(candidate => candidate.userMessageId === 'u-native-1')
+  assert.ok(record)
+  assert.equal(record.assistantMessageId, 'a-native-1')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[1].text, '')
+  assert.equal(finished.json.messages['a-native-1'], undefined)
+})
+
+test('a stopped native turn stays on the surface when final preservation fails', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const harness = createHarness({ native: true, nativeTurnFailure: true, nativeGate: gate })
+  try {
+    await getState(harness, 's1')
+    const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    const originalPut = harness.table.put
+    harness.table.put = async () => { throw new Error('simulated exchange storage failure') }
+    try {
+      release()
+      const finished = await waitForGeneration(harness, 's1')
+      assert.equal(finished.json.generation.pending, false)
+      assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+      assert.equal(finished.json.generation.result, undefined)
+      assert.equal(finished.json.generation.preserveWarning, 'unfinished-not-preserved')
+      assert.ok(finished.json.messages['u-native-1'])
+    } finally {
+      harness.table.put = originalPut
+    }
+  } finally {
+    release()
+  }
+})
+
+test('a successful native turn stays on the surface when branch recording fails', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const harness = createHarness({ native: true, nativeGate: gate })
+  try {
+    await getState(harness, 's1')
+    const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    const originalPut = harness.table.put
+    harness.table.put = async () => { throw new Error('simulated exchange storage failure') }
+    try {
+      release()
+      const finished = await waitForGeneration(harness, 's1')
+      assert.equal(finished.json.generation.pending, false)
+      assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+      assert.equal(finished.json.generation.result, undefined)
+      assert.equal(finished.json.generation.preserveWarning, 'branch-update-failed')
+      assert.ok(finished.json.messages['u-native-1'])
+    } finally {
+      harness.table.put = originalPut
+    }
+  } finally {
+    release()
+  }
+})
+
+test('native regeneration keeps the session locked while the official turn is still running', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const harness = createHarness({ native: true, nativeGate: gate })
+  try {
+    const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    assert.equal(started.json.native, true)
+    const pending = await getState(harness, 's1')
+    assert.equal(pending.json.generation.pending, true)
+    assert.equal(pending.json.generation.mode, 'native')
+    assert.equal(pending.json.busy, true)
+    assert.deepEqual(pending.json.hiddenTurns, [2])
+    assert.equal(pending.json.messages.a2, undefined)
+    assert.equal(pending.json.messages.u2, undefined)
+
+    const editDuring = await post(harness, 'edit', {
+      sessionId: 's1', messageId: 'u1', text: 'edited during native generation',
+    })
+    assert.equal(editDuring.status, 409)
+    assert.equal(editDuring.json.code, 'pending')
+    const deleteDuring = await post(harness, 'delete', { sessionId: 's1', turn: 1 })
+    assert.equal(deleteDuring.status, 409)
+    assert.equal(deleteDuring.json.code, 'pending')
+    const regenerateDuring = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+    assert.equal(regenerateDuring.status, 409)
+    assert.equal(regenerateDuring.json.code, 'pending')
+    assert.equal(harness.nativeRequests.length, 1)
+  } finally {
+    release()
+  }
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.deepEqual(finished.json.hiddenTurns, [2])
+})
+
+test('multi-text messages expose no branch edit and are refused', async () => {
+  const events = fixtureEvents()
+  events.find(item => item.seq === 4).data.message.content = [
+    { type: 'text', text: 'one' },
+    { type: 'reasoning', text: 'middle' },
+    { type: 'text', text: 'two' },
+  ]
+  events.find(item => item.seq === 3).data.content = [
+    { type: 'text', text: 'one' },
+    { type: 'text', text: 'two' },
+  ]
+  const harness = createHarness({ events })
+  const state = await getState(harness, 's1')
+  assert.equal(state.json.messages.u1.canEdit, false)
+  assert.equal(state.json.messages.a1.canEdit, false)
+  assert.equal(state.json.messages.a1.canRegenerate, false)
+  const assistant = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: 'changed',
+  })
+  assert.equal(assistant.status, 409)
+  assert.equal(assistant.json.code, 'not-available')
+  const user = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'changed',
+  })
+  assert.equal(user.status, 409)
+  assert.equal(user.json.code, 'not-available')
+  const regenerate = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(regenerate.status, 409)
+  assert.equal(regenerate.json.code, 'not-available')
+})
+
+test('hiding a turn removes it from the model context while keeping its transcript and descendants', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  const hidden = await post(harness, 'visibility', { sessionId: 's1', turn: 1, hidden: true })
+  assert.equal(hidden.status, 200)
+  assert.equal(hidden.json.hidden, true)
+  assert.equal(hidden.json.state.messages.u1.hidden, true)
+  assert.equal(hidden.json.state.messages.a1.hidden, true)
+  assert.equal(hidden.json.state.messages.u1.text, 'first prompt')
+  assert.equal(hidden.json.state.messages.a1.text, 'first answer')
+  assert.equal(hidden.json.state.messages.u2.hidden, false)
+  assert.deepEqual(hidden.json.state.hiddenTurns, [])
+  assert.equal(harness.records.size, 3)
+  assert.equal(isActivePairHidden(harness.records.get('s1:3')), true)
+  assert.equal(hiddenPairsOf(harness.records.get('s1:3')).length, 1)
+
+  let derived = harness.sourceSession.deriveMessages()
+  assert.equal(derived.find(message => message.id === 'u1').content[0].text, '\u200b')
+  assert.equal(derived.find(message => message.id === 'a1').content[0].text, '\u200b')
+  assert.equal(JSON.stringify(derived).includes('first prompt'), false)
+  assert.equal(JSON.stringify(derived).includes('first answer'), false)
+  assert.equal(JSON.stringify(derived).includes('second prompt'), true)
+  assert.equal(JSON.stringify(derived).includes('third prompt'), true)
+
+  const beforeRepeat = harness.sourceSession.events.filter(item => (
+    item.type === VARIANT_RECORD_TYPE && item.data?.version === 2
+  )).length
+  const repeated = await post(harness, 'visibility', { sessionId: 's1', turn: 1, hidden: true })
+  assert.equal(repeated.status, 200)
+  assert.equal(harness.sourceSession.events.filter(item => (
+    item.type === VARIANT_RECORD_TYPE && item.data?.version === 2
+  )).length, beforeRepeat)
+
+  const shown = await post(harness, 'visibility', { sessionId: 's1', turn: 1, hidden: false })
+  assert.equal(shown.status, 200)
+  assert.equal(shown.json.state.messages.u1.hidden, false)
+  assert.equal(shown.json.state.messages.a1.hidden, false)
+  assert.equal(isActivePairHidden(harness.records.get('s1:3')), false)
+  assert.deepEqual(hiddenPairsOf(harness.records.get('s1:3')), [])
+  derived = harness.sourceSession.deriveMessages()
+  assert.equal(derived.find(message => message.id === 'u1').content[0].text, 'first prompt')
+  assert.equal(derived.find(message => message.id === 'a1').content[1].text, 'first answer')
+})
+
+test('hidden turns survive branch path switches that copy them', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'edited first answer' })
+  const original = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a1', index: 1,
+  })
+  assert.equal(original.status, 200)
+  const targetBefore = Object.values(original.json.state.messages)
+    .find(message => message.role === 'user' && message.text === 'second prompt')
+  assert.ok(targetBefore)
+  assert.ok(Number.isInteger(targetBefore.turn))
+
+  const hidden = await post(harness, 'visibility', {
+    sessionId: 's1', turn: targetBefore.turn, hidden: true,
+  })
+  assert.equal(hidden.status, 200)
+  const hiddenUser = Object.values(hidden.json.state.messages)
+    .find(message => message.role === 'user' && message.text === 'second prompt')
+  assert.equal(hiddenUser.hidden, true)
+
+  const away = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 2 })
+  assert.equal(away.status, 200)
+  assert.equal(Object.values(away.json.state.messages).some(message => message.text === 'second prompt'), false)
+
+  const back = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 1 })
+  assert.equal(back.status, 200)
+  const restoredUser = Object.values(back.json.state.messages)
+    .find(message => message.role === 'user' && message.text === 'second prompt')
+  assert.equal(restoredUser.hidden, true)
+  assert.notEqual(restoredUser.turn, targetBefore.turn)
+  const thirdUser = Object.values(back.json.state.messages)
+    .find(message => message.role === 'user' && message.text === 'third prompt')
+  assert.equal(thirdUser.hidden, false)
+  const hiddenRecord = [...harness.records.values()]
+    .find(record => isActivePairHidden(record) && record.branch1s[0].text === 'second prompt')
+  assert.ok(hiddenRecord)
+
+  let derived = harness.sourceSession.deriveMessages()
+  assert.equal(JSON.stringify(derived).includes('second prompt'), false)
+  assert.equal(JSON.stringify(derived).includes('second answer'), false)
+  assert.equal(JSON.stringify(derived).includes('third prompt'), true)
+
+  const shown = await post(harness, 'visibility', {
+    sessionId: 's1', turn: restoredUser.turn, hidden: false,
+  })
+  assert.equal(shown.status, 200)
+  const visibleUser = Object.values(shown.json.state.messages)
+    .find(message => message.role === 'user' && message.text === 'second prompt')
+  assert.equal(visibleUser.hidden, false)
+  derived = harness.sourceSession.deriveMessages()
+  assert.equal(derived.some(message => message.role === 'user' && message.content[0]?.text === 'second prompt'), true)
+})
+
+test('hiding a whole turn also blanks intermediate tool calls and tool results', async () => {
+  const harness = createHarness({ events: fixtureEventsWithToolTurn() })
+  const hidden = await post(harness, 'visibility', { sessionId: 's1', turn: 1, hidden: true })
+  assert.equal(hidden.status, 200)
+  assert.equal(hidden.json.state.messages.u1.hidden, true)
+  assert.equal(hidden.json.state.messages.a1.hidden, true)
+  let derived = harness.sourceSession.deriveMessages()
+  assert.equal(derived.find(message => message.id === 'call-answer').role, 'assistant')
+  const blankResult = derived.find(message => message.id === 'result-1')
+  assert.equal(blankResult.role, 'user')
+  assert.deepEqual(blankResult.content, [{ type: 'text', text: '\u200b' }])
+  assert.equal('toolCallId' in blankResult, false)
+  assert.equal(JSON.stringify(derived).includes('tool secret'), false)
+  assert.equal(JSON.stringify(derived).includes('use a tool'), false)
+  assert.equal(JSON.stringify(derived).includes('tool final'), false)
+
+  const shown = await post(harness, 'visibility', { sessionId: 's1', turn: 1, hidden: false })
+  assert.equal(shown.status, 200)
+  derived = harness.sourceSession.deriveMessages()
+  const toolResult = derived.find(message => message.id === 'result-1')
+  assert.equal(toolResult.role, 'tool')
+  assert.equal(toolResult.content[0].text, 'tool secret')
+  assert.equal(derived.find(message => message.id === 'call-answer').role, 'assistant')
+})
+
+test('direct regeneration of a hidden version shows the new sibling while the old pair stays hidden', async () => {
+  const harness = createHarness()
+  await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })
+  const hiddenBefore = hiddenPairsOf(harness.records.get('s1:9'))
+  assert.equal(hiddenBefore.length, 1)
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(result.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  const request = JSON.stringify(harness.llmCalls[0].messages)
+  assert.equal(request.includes('second prompt'), true)
+  assert.equal(request.includes('second answer'), false)
+  assert.equal(finished.json.messages.a2.text, 'regenerated answer')
+  assert.equal(finished.json.messages.a2.hidden, false)
+  assert.deepEqual(hiddenPairsOf(harness.records.get('s1:9')), hiddenBefore)
+  assert.equal(isActivePairHidden(harness.records.get('s1:9')), false)
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), true)
+  assert.equal(derived.includes('second answer'), false)
+  assert.equal(derived.includes('regenerated answer'), true)
+
+  const back = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a2', index: 1 })
+  assert.equal(back.status, 200)
+  assert.equal(back.json.state.messages.a2.hidden, true)
+  const backDerived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(backDerived.includes('second prompt'), false)
+  assert.equal(backDerived.includes('second answer'), false)
+})
+
+test('hiding applies to the selected answer version and its sibling stays visible', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a2', text: 'edited second answer' })
+  const hidden = await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })
+  assert.equal(hidden.status, 200)
+  const hiddenPair = hiddenPairsOf(harness.records.get('s1:9'))
+  assert.equal(hiddenPair.length, 1)
+  const sibling = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 1,
+  })
+  assert.equal(sibling.status, 200)
+  assert.equal(sibling.json.state.messages.a2.hidden, false)
+  assert.equal(sibling.json.state.messages.a2.text, 'second answer')
+  assert.equal(Object.values(sibling.json.state.messages).some(message => message.text === 'third prompt'), true)
+  assert.deepEqual(hiddenPairsOf(harness.records.get('s1:9')), hiddenPair)
+  let derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), true)
+  assert.equal(derived.includes('second answer'), true)
+
+  const switchedBack = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 2,
+  })
+  assert.equal(switchedBack.status, 200)
+  assert.equal(switchedBack.json.state.messages.a2.hidden, true)
+  derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), false)
+  assert.equal(derived.includes('second answer'), false)
+})
+
+test('native regeneration creates a visible new version while the old hidden pair stays hidden', async () => {
+  const harness = createHarness({ native: true })
+  await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })
+  const regen = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(regen.status, 200)
+  assert.equal(regen.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages['u-native-1'].hidden, false)
+  assert.equal(finished.json.messages['a-native-1'].hidden, false)
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  let derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), true)
+  assert.equal(derived.includes('native regenerated answer'), true)
+
+  const back = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a-native-1', index: 1,
+  })
+  assert.equal(back.status, 200)
+  assert.equal(back.json.state.messages['a-native-1'].hidden, true)
+  derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), false)
+  assert.equal(derived.includes('native regenerated answer'), false)
+})
+
+test('a failed native turn of a hidden version preserves the attempt and the hidden sibling', async () => {
+  const harness = createHarness({ native: true, nativeTurnFailure: true })
+  await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })
+  const regen = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(regen.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+  const attempt = finished.json.messages['u-native-1']
+  assert.ok(attempt)
+  assert.equal(attempt.role, 'user')
+  assert.equal(attempt.hidden, false)
+  assert.equal(attempt.unfinished, true)
+  const migrated = [...harness.records.values()]
+    .find(record => record.userMessageId === 'u-native-1')
+  assert.ok(migrated)
+  assert.equal(hiddenPairsOf(migrated).length, 1)
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), true)
+  assert.equal(derived.includes('second answer'), false)
+})
+
+test('hiding applies to the selected question version and its sibling stays visible', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'u2', text: 'edited second prompt' })
+  const hidden = await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })
+  assert.equal(hidden.status, 200)
+  assert.equal(hidden.json.state.messages.u2.hidden, true)
+  const sibling = await post(harness, 'branch1', { sessionId: 's1', messageId: 'u2', index: 1 })
+  assert.equal(sibling.status, 200)
+  assert.equal(sibling.json.state.messages.u2.hidden, false)
+  assert.equal(sibling.json.state.messages.u2.text, 'second prompt')
+  assert.equal(sibling.json.state.messages.a2.hidden, false)
+  let derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), true)
+  assert.equal(derived.includes('edited second prompt'), false)
+
+  const back = await post(harness, 'branch1', { sessionId: 's1', messageId: 'u2', index: 2 })
+  assert.equal(back.status, 200)
+  assert.equal(back.json.state.messages.u2.hidden, true)
+  derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), false)
+  assert.equal(derived.includes('edited second prompt'), false)
+})
+
+test('a follow-up message attaches under a hidden leaf turn and stays model-readable', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'visibility', { sessionId: 's1', turn: 3, hidden: true })
+  appendConversationTurn(harness.sourceSession, {
+    turn: 4,
+    userId: 'u4',
+    prompt: 'fourth prompt',
+    assistantId: 'a4',
+    answer: 'fourth answer',
+  })
+  const shown = await post(harness, 'visibility', { sessionId: 's1', turn: 3, hidden: false })
+  assert.equal(shown.status, 200)
+  const turn3 = [...harness.records.values()].find(record => record.userMessageId === 'u3')
+  const turn4 = [...harness.records.values()].find(record => record.userMessageId === 'u4')
+  assert.ok(turn3)
+  assert.ok(turn4)
+  assert.equal(turn4.parentBranch2Id, turn3.branch1s[0].activeBranch2Id)
+  const derived = harness.sourceSession.deriveMessages()
+  assert.equal(derived.some(message => message.role === 'user' && message.content[0]?.text === 'fourth prompt'), true)
+})
+
+test('deleting only the current version of a leaf turn removes the turn', async () => {
+  const harness = createHarness()
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 2, mode: 'only' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.mode, 'only')
+  assert.equal(result.json.promptOnly, false)
+  assert.equal(result.json.questionRemoved, true)
+  assert.equal(result.json.merged, false)
+  assert.equal(result.json.reparented, false)
+  assert.equal(result.json.flushed, true)
+  assert.deepEqual(result.json.hiddenTurns, [2])
+  assert.equal(harness.records.size, 1)
+  const session = harness.sourceSession
+  const carrier = session.events.at(-1)
+  assert.equal(carrier.type, 'user/message')
+  assert.equal(carrier.data.source.kind, SOURCE_KIND)
+  assert.equal(carrier.data.source.op, 'delete-turn')
+  assert.deepEqual(carrier.data.source.deletedTurns, [2])
+  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: 9, endSeq: 10 })
+  assert.deepEqual(carrier.sourceEventSeqs, [9, 10])
+  assert.deepEqual(session.surface.nodes, [2, 3, 4, carrier.seq])
+  const state = await getState(harness, 's1')
+  assert.deepEqual(state.json.hiddenTurns, [2])
+  assert.deepEqual(Object.keys(state.json.messages).sort(), ['a1', 'u1'])
+  const again = await post(harness, 'delete', { sessionId: 's1', turn: 2, mode: 'only' })
+  assert.equal(again.status, 409)
+  assert.equal(again.json.code, 'not-available')
+})
+
+test('deleting a fresh turn before any branch operation uses its implicit versions', async () => {
+  const harness = createHarness()
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.u1.hasAnswer, true)
+  assert.equal(before.json.messages.u1.answerVersionCount, 1)
+  const result = await post(harness, 'delete', {
+    sessionId: 's1', turn: 1, mode: 'only',
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.promptOnly, false)
+  assert.equal(result.json.questionRemoved, true)
+  assert.equal(result.json.reparented, true)
+  const state = await getState(harness, 's1')
+  assert.deepEqual(Object.keys(state.json.messages).sort(), ['a2', 'u2'])
+  assert.deepEqual(result.json.hiddenTurns, [1])
+})
+
+test('deleting only the current answer version keeps its question and selects a sibling', async () => {
+  const harness = createHarness()
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a2', text: 'second branch answer' })
+  await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 2, mode: 'only' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.mode, 'only')
+  assert.equal(result.json.questionRemoved, false)
+  assert.equal(result.json.reparented, false)
+  assert.equal(harness.records.size, 2)
+  const target = harness.records.get('s1:9')
+  assert.equal(activeBranch1Of(target).branch2s.length, 1)
+  assert.equal(activeBranch1Of(target).branch2s[0].text, 'second answer')
+  assert.equal(isActivePairHidden(target), false)
+  assert.deepEqual(hiddenPairsOf(target), [])
+  const state = await getState(harness, 's1')
+  assert.equal(state.json.hiddenTurns.length, 0)
+  assert.equal(state.json.messages.a2.text, 'second answer')
+  assert.equal(state.json.messages.a2.hidden, false)
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), true)
+  assert.equal(derived.includes('second answer'), true)
+  assert.equal(derived.includes('second branch answer'), false)
+})
+
+test('deleting only a root version reattaches its child as the new root', async () => {
+  const harness = createHarness()
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 1, mode: 'only' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.questionRemoved, true)
+  assert.equal(result.json.reparented, true)
+  assert.equal(result.json.merged, false)
+  assert.deepEqual(result.json.hiddenTurns, [1])
+  assert.equal(harness.records.size, 1)
+  const second = harness.records.get('s1:9')
+  assert.equal(second.parentBranch2Id, null)
+  const state = await getState(harness, 's1')
+  assert.deepEqual(Object.keys(state.json.messages).sort(), ['a2', 'u2'])
+  const carrier = harness.sourceSession.events.at(-1)
+  assert.equal(carrier.data.source.kind, SOURCE_KIND)
+  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: 3, endSeq: 4 })
+  assert.deepEqual(carrier.sourceEventSeqs, [3, 4])
+  assert.deepEqual(carrier.data.source.deletedTurns, [1])
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('first prompt'), false)
+  assert.equal(derived.includes('second prompt'), true)
+  const followUp = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a2', index: 1 })
+  assert.equal(followUp.status, 200)
+})
+
+test('deleting only a version with later messages promotes the child and merges remaining versions', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a2', text: 'edited second answer' })
+  appendConversationTurn(harness.sourceSession, {
+    turn: 4,
+    userId: 'u4',
+    prompt: 'fourth prompt',
+    assistantId: 'a4',
+    answer: 'fourth answer',
+  })
+  const linked = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 2,
+  })
+  assert.equal(linked.status, 200)
+  assert.equal(harness.records.size, 4)
+  const targetBefore = harness.records.get('s1:9')
+  assert.equal(targetBefore.branch1s[0].branch2s.length, 2)
+  const originalAnswer = targetBefore.branch1s[0].branch2s[0].id
+  const editedAnswer = targetBefore.branch1s[0].branch2s[1].id
+  assert.equal([...harness.records.values()].some(record => (
+    record.userMessageId === 'u4' && record.parentBranch2Id === editedAnswer
+  )), true)
+  assert.equal([...harness.records.values()].some(record => (
+    record.parentBranch2Id === originalAnswer
+  )), true)
+
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 2, mode: 'only' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.reparented, true)
+  assert.equal(result.json.merged, true)
+  assert.equal(result.json.questionRemoved, false)
+  assert.equal(harness.records.size, 3)
+  assert.equal([...harness.records.values()].some(record => record.userMessageId === 'u2'), false)
+  const first = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  const moved = [...harness.records.values()].find(record => record.userMessageId === 'u4')
+  assert.ok(moved)
+  assert.equal(moved.parentBranch2Id, activeBranch1Of(first).activeBranch2Id)
+  assert.deepEqual(moved.branch1s.map(branch1 => branch1.text).sort(), [
+    'fourth prompt',
+    'second prompt',
+  ])
+  const mergedQuestion = moved.branch1s.find(branch1 => branch1.text === 'second prompt')
+  assert.deepEqual(mergedQuestion.branch2s.map(branch2 => branch2.text), ['second answer'])
+  const originalChild = [...harness.records.values()].find(record => record.userMessageId === 'u3')
+  assert.ok(originalChild)
+  assert.equal(originalChild.parentBranch2Id, originalAnswer)
+  const state = await getState(harness, 's1')
+  assert.deepEqual(Object.keys(state.json.messages).sort(), ['a1', 'a4', 'u1', 'u4'])
+  assert.equal(state.json.hiddenTurns.includes(2), true)
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('fourth prompt'), true)
+  assert.equal(derived.includes('second prompt'), false)
+  const carrier = harness.sourceSession.events.at(-1)
+  assert.equal(carrier.data.source.kind, SOURCE_KIND)
+  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: 9, endSeq: 10 })
+  assert.deepEqual(carrier.data.source.deletedTurns, [2])
+  const followUp = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a4', index: 1 })
+  assert.equal(followUp.status, 200)
+})
+
+test('deleting the current version and its descendants keeps sibling versions and switches', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a2', text: 'edited second answer' })
+  const original = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 1,
+  })
+  assert.equal(original.status, 200)
+  assert.equal(harness.records.size, 3)
+  const targetBefore = harness.records.get('s1:9')
+  const originalAnswer = targetBefore.branch1s[0].branch2s[0].id
+  const editedAnswer = targetBefore.branch1s[0].branch2s[1].id
+  assert.equal(activeBranch1Of(targetBefore).activeBranch2Id, originalAnswer)
+  const copiedThird = [...harness.records.values()].find(record => (
+    record.parentBranch2Id === originalAnswer
+  ))
+  assert.ok(copiedThird)
+
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 2, mode: 'subtree' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.mode, 'subtree')
+  assert.equal(result.json.merged, false)
+  assert.equal(result.json.reparented, false)
+  assert.equal(result.json.questionRemoved, false)
+  const targetAfter = harness.records.get('s1:9')
+  assert.ok(targetAfter)
+  assert.equal(activeBranch1Of(targetAfter).branch2s.length, 1)
+  assert.equal(activeBranch1Of(targetAfter).activeBranch2Id, editedAnswer)
+  assert.equal(activeBranch1Of(targetAfter).branch2s[0].text, 'edited second answer')
+  assert.equal([...harness.records.values()].some(record => record.id === copiedThird.id), false)
+  assert.equal(harness.records.size, 2)
+  const state = await getState(harness, 's1')
+  assert.equal(state.json.messages.a2.text, 'edited second answer')
+  assert.equal(Object.values(state.json.messages).some(message => message.text === 'third prompt'), false)
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('edited second answer'), true)
+  assert.equal(derived.includes('third prompt'), false)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.content?.[0]?.text === 'second answer'
+  )), false)
+})
+
+test('deleting the root with the subtree mode clears the whole branch tree', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 1, mode: 'subtree' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.questionRemoved, true)
+  assert.deepEqual(result.json.hiddenTurns, [1, 2, 3])
+  assert.equal(harness.records.size, 0)
+  const state = await getState(harness, 's1')
+  assert.deepEqual(state.json.messages, {})
+})
+
+test('deleting the active question version removes it only when it has no other answer version', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'u2', text: 'edited second prompt' })
+  const targetBefore = harness.records.get('s1:9')
+  assert.equal(targetBefore.branch1s.length, 2)
+  const originalQuestion = targetBefore.branch1s[0].id
+  const editedQuestion = activeBranch1Of(targetBefore).id
+  assert.notEqual(originalQuestion, editedQuestion)
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 2, mode: 'only' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.reparented, false)
+  assert.equal(result.json.questionRemoved, true)
+  const targetAfter = harness.records.get('s1:9')
+  assert.equal(targetAfter.branch1s.length, 1)
+  assert.equal(activeBranch1Of(targetAfter).id, originalQuestion)
+  const state = await getState(harness, 's1')
+  assert.equal(state.json.messages.u2.text, 'second prompt')
+  assert.equal(state.json.messages.a2.text, 'second answer')
+  assert.equal(Object.values(state.json.messages).some(message => message.text === 'third prompt'), true)
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('second prompt'), true)
+  assert.equal(derived.includes('edited second prompt'), false)
+})
+
+test('delete rejects unsupported modes', async () => {
+  const harness = createHarness()
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 2, mode: 'bogus' })
+  assert.equal(result.status, 400)
+  assert.equal(result.json.code, 'invalid')
+})
+
+test('a closed error turn without a reply becomes an unfinished version and can be deleted', async () => {
+  const harness = createHarness({
+    events: [
+      ...fixtureEvents().slice(0, 7),
+      event(7, 'turn/start', { turn: 2 }),
+      event(8, 'step/start', { turn: 2, step: 1 }),
+      event(9, 'user/message', {
+        id: 'u2',
+        role: 'user',
+        content: [{ type: 'text', text: 'unanswered prompt' }],
+        source: { kind: 'user' },
+      }, { surfaceOp: 'append' }),
+      event(10, 'step/end', { turn: 2, step: 1 }),
+      event(11, 'turn/end', { turn: 2, reason: { kind: 'error' } }),
+    ],
+  })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.u2.hasAnswer, true)
+  assert.equal(before.json.messages.u2.answerVersionCount, 1)
+  assert.equal(before.json.messages.u2.hostActions, false)
+  assert.equal(before.json.messages.u2.unfinished, true)
+  assert.equal(before.json.messages.u2.canEdit, true)
+  assert.equal(before.json.messages.u2.canHide, true)
+  assert.equal(before.json.messages.u2.canDelete, true)
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: 2, mode: 'only' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.promptOnly, false)
+  assert.equal(result.json.questionRemoved, true)
+  assert.equal(result.json.reparented, false)
+  assert.equal(result.json.merged, false)
+  assert.deepEqual(result.json.hiddenTurns, [2])
+  assert.equal(harness.records.size, 1)
+  const state = await getState(harness, 's1')
+  assert.deepEqual(Object.keys(state.json.messages).sort(), ['a1', 'u1'])
+  const carrier = harness.sourceSession.events.at(-1)
+  assert.equal(carrier.data.source.kind, SOURCE_KIND)
+  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: 9, endSeq: 9 })
+  assert.deepEqual(carrier.sourceEventSeqs, [9])
+})
+
+test('flush failures are reported on branch and delete responses', async () => {
+  const harness = createHarness({ failFlush: true })
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'changed answer',
+  })
+  assert.equal(edited.status, 200)
+  assert.deepEqual(edited.json.warnings, ['branch-flush-failed'])
+  const deleteHarness = createHarness({ failFlush: true })
+  const deleted = await post(deleteHarness, 'delete', { sessionId: 's1', turn: 2, mode: 'only' })
+  assert.equal(deleted.status, 200)
+  assert.equal(deleted.json.flushed, false)
+  assert.match(deleted.json.warning, /flush denied/)
+  assert.deepEqual(deleted.json.hiddenTurns, [2])
+})
+
+test('busy, empty, side-session, and cross-origin requests are refused', async () => {
+  const harness = createHarness()
+  const agent = harness.agents.get('s1')
+  agent.status = 'running'
+  const busyEdit = await post(harness, 'edit', { sessionId: 's1', messageId: 'u1', text: 'x' })
+  assert.equal(busyEdit.status, 409)
+  assert.equal(busyEdit.json.code, 'busy')
+  const busyState = await getState(harness, 's1')
+  assert.equal(busyState.json.busy, true)
+  agent.status = 'idle'
+
+  const empty = await post(harness, 'edit', { sessionId: 's1', messageId: 'u1', text: '   ' })
+  assert.equal(empty.status, 400)
+  assert.equal(empty.json.code, 'empty')
+
+  const badIndex = await post(harness, 'branch1', { sessionId: 's1', messageId: 'u1', index: 2 })
+  assert.equal(badIndex.status, 400)
+  assert.equal(badIndex.json.code, 'invalid-branch')
+
+  const forbidden = await callRoute(harness, 'state', {
+    method: 'GET',
+    url: '/dsh-chatlike/state?sessionId=s1',
+    host: 'example.test:8883',
+  })
+  assert.equal(forbidden.status, 403)
+  assert.equal(forbidden.json.code, 'forbidden')
+
+  const crossOrigin = await callRoute(harness, 'edit', {
+    method: 'POST',
+    url: '/dsh-chatlike/edit',
+    body: { sessionId: 's1', messageId: 'u1', text: 'x' },
+    origin: 'http://example.test:8883',
+  })
+  assert.equal(crossOrigin.status, 403)
+
+  const sideSession = harness.makeSession(
+    makeHeader('side-1', { origin: 'side', parentSession: 's1' }),
+    harness.fixtureEvents(),
+  )
+  harness.makeAgent(sideSession)
+  const sideEdit = await post(harness, 'edit', { sessionId: 'side-1', messageId: 'u1', text: 'x' })
+  assert.equal(sideEdit.status, 403)
+  assert.equal(sideEdit.json.code, 'unsupported')
+  const sideState = await getState(harness, 'side-1')
+  assert.equal(sideState.json.writable, false)
+})
+
+test('the plugin exposes its loopback route family and validates queries', async () => {
+  const harness = createHarness()
+  assert.deepEqual([...harness.routes.keys()].sort(), [
+    '/dsh-chatlike/branch1',
+    '/dsh-chatlike/branch2',
+    '/dsh-chatlike/delete',
+    '/dsh-chatlike/edit',
+    '/dsh-chatlike/regenerate',
+    '/dsh-chatlike/state',
+    '/dsh-chatlike/visibility',
+  ])
+  const noSession = await callRoute(harness, 'state', { method: 'GET', url: '/dsh-chatlike/state' })
+  assert.equal(noSession.status, 400)
+  assert.equal(noSession.json.code, 'invalid')
+})
+
+test('native regeneration journals its intent before masking and settles after completion', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const harness = createHarness({ native: true, nativeGate: gate })
+  try {
+    await getState(harness, 's1')
+    const started = await post(harness, 'regenerate', {
+      sessionId: 's1',
+      messageId: 'a2',
+    })
+    assert.equal(started.status, 200)
+    const pending = operationRecords(harness)
+      .find(event => event.data?.phase === 'pending')
+    assert.ok(pending)
+    assert.equal(pending.data.version, OPERATION_VERSION)
+    assert.equal(pending.data.sessionId, 's1')
+    assert.equal(pending.data.operationId, pending.data.plan.operationId)
+    assert.equal(pending.data.plan.sessionId, 's1')
+    assert.equal(pending.data.plan.targetPromptSeq, 9)
+    assert.equal(pending.data.plan.previousKey, 's1:9')
+    const mask = harness.sourceSession.events.find(event => (
+      event.type === 'user/message'
+      && event.data?.source?.branchOperationId === pending.data.operationId
+    ))
+    assert.ok(mask)
+    assert.ok(pending.seq < mask.seq)
+    assert.equal(harness.sourceSession.events.some(event => (
+      event.type === 'user/message'
+      && event.data?.source?.rpcId === pending.data.plan.promptRequestId
+    )), false)
+    release()
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.pending, false)
+    assert.equal(finished.json.generation.error, undefined)
+    const settled = operationRecords(harness).find(event => (
+      event.data?.phase === 'settled'
+      && event.data.operationId === pending.data.operationId
+    ))
+    assert.ok(settled)
+    assert.equal(settled.data.sessionId, 's1')
+    assert.equal(settled.data.outcome, 'committed')
+  } finally {
+    release()
+  }
+})
+
+test('native regeneration does not mask the turn before its journal is durable', async () => {
+  const harness = createHarness({ native: true, failFlush: true })
+  const started = await post(harness, 'regenerate', {
+    sessionId: 's1',
+    messageId: 'a2',
+  })
+  assert.equal(started.status, 503)
+  assert.equal(started.json.code, 'branch-record-failed')
+  assert.equal(harness.nativeRequests.length, 0)
+  assert.equal(harness.sourceSession.events.some(event => (
+    event.type === 'user/message' && event.data?.source?.branchOperationId !== undefined
+  )), false)
+  assert.equal(harness.sourceSession.events.some(event => (
+    event.type === 'user/message'
+    && typeof event.data?.source?.rpcId === 'string'
+    && event.data.source.rpcId !== undefined
+  )), false)
+})
+
+test('a pending native operation without a mask only retires its journal', async () => {
+  const setup = await setupNativeCrashHarnessWithPriorVersion()
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-no-mask',
+    promptRequestId: 'req-no-mask',
+  })
+  await appendPendingNativeCrash(setup, plan)
+  const restarted = restartFromHarness(setup)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  assert.equal(state.json.busy, false)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.phase === 'settled' && event.data.operationId === 'op-no-mask'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'aborted')
+  assert.equal(restarted.sourceSession.events.some(event => (
+    event.type === 'user/message' && event.data?.source?.branchOperationId === 'op-no-mask'
+  )), false)
+  const target = recordForPromptMessage(restarted, 'u2')
+  assert.ok(target)
+  assert.equal(target.id, 's1:9')
+  assert.equal(activeBranch1Of(target).branch2s.length, 2)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('a recorded mask without a native prompt restores the old branch path', async () => {
+  const setup = await setupNativeCrashHarnessWithPriorVersion()
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-mask-only',
+    promptRequestId: 'req-mask-only',
+  })
+  await appendPendingNativeCrash(setup, plan)
+  appendNativeCrashMask(setup, plan)
+  const restarted = restartFromHarness(setup)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.phase === 'settled' && event.data.operationId === 'op-mask-only'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'rolled-back')
+  assert.equal(restarted.records.has('s1:9'), false)
+  const target = [...restarted.records.values()]
+    .find(record => record.branch1s[0]?.text === 'second prompt')
+  assert.ok(target)
+  assert.notEqual(target.id, 's1:9')
+  assert.equal(activeBranch1Of(target).branch2s.length, 2)
+  assert.equal(activeBranch2Of(activeBranch1Of(target)).text, 'edited second answer')
+  assert.equal(Object.hasOwn(state.json.messages, 'u2'), false)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('an interrupted native attempt is recovered as an unfinished answer version', async () => {
+  const setup = await setupNativeCrashHarnessWithPriorVersion()
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-interrupted',
+    promptRequestId: 'req-interrupted',
+  })
+  await appendPendingNativeCrash(setup, plan)
+  appendNativeCrashMask(setup, plan)
+  const turn = appendNativeCrashTurn(setup, plan, { outcome: 'unfinished' })
+  assert.equal(turn.promptId, 'u-native-recovery')
+  const restarted = restartFromHarness(setup)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.phase === 'settled' && event.data.operationId === 'op-interrupted'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'unfinished')
+  assert.equal(restarted.records.has('s1:9'), false)
+  const recovered = recordForPromptMessage(restarted, 'u-native-recovery')
+  assert.ok(recovered)
+  assert.equal(recovered.id, `s1:${setup.sourceSession.events.find(event => (
+    event.type === 'user/message' && event.data?.source?.rpcId === 'req-interrupted'
+  )).seq}`)
+  assert.equal(activeBranch1Of(recovered).text, 'second prompt')
+  assert.equal(activeBranch1Of(recovered).branch2s.length, 3)
+  assert.equal(activeBranch1Of(recovered).branch2s[2].kind, 'unfinished')
+  assert.ok(recovered.assistantMessageId.startsWith(VIRTUAL_ANSWER_PREFIX))
+  const tempInfo = state.json.messages['u-native-recovery']
+  assert.ok(tempInfo)
+  assert.equal(tempInfo.role, 'user')
+  assert.equal(tempInfo.unfinished, true)
+  assert.equal(tempInfo.hostActions, false)
+  assert.equal(tempInfo.branch2.total, 3)
+  assert.equal(tempInfo.canEdit, true)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('a completed native attempt is recovered under its original branch question', async () => {
+  const setup = await setupNativeCrashHarnessWithPriorVersion()
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-completed',
+    promptRequestId: 'req-completed',
+  })
+  await appendPendingNativeCrash(setup, plan)
+  appendNativeCrashMask(setup, plan)
+  appendNativeCrashTurn(setup, plan, { outcome: 'success', answer: 'native recovered answer' })
+  const restarted = restartFromHarness(setup)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.phase === 'settled' && event.data.operationId === 'op-completed'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'committed')
+  assert.equal(restarted.records.has('s1:9'), false)
+  const recovered = recordForPromptMessage(restarted, 'u-native-recovery')
+  assert.ok(recovered)
+  assert.equal(activeBranch1Of(recovered).branch2s.length, 3)
+  assert.equal(activeBranch2Of(activeBranch1Of(recovered)).kind, 'regenerate')
+  assert.equal(activeBranch2Of(activeBranch1Of(recovered)).text, 'native recovered answer')
+  assert.equal(state.json.messages['u-native-recovery']?.branch2.total, 3)
+  assert.equal(state.json.messages['a-native-recovery']?.role, 'assistant')
+  assert.equal(state.json.messages['a-native-recovery']?.hostActions, true)
+  assert.equal(state.json.messages['a-native-recovery']?.branch2.total, 3)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('a completed native attempt with no usable body is rolled back', async () => {
+  const setup = await setupNativeCrashHarnessWithPriorVersion()
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-invalid',
+    promptRequestId: 'req-invalid',
+  })
+  await appendPendingNativeCrash(setup, plan)
+  appendNativeCrashMask(setup, plan)
+  appendNativeCrashTurn(setup, plan, { outcome: 'invalid' })
+  const restarted = restartFromHarness(setup)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.phase === 'settled' && event.data.operationId === 'op-invalid'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'rolled-back')
+  assert.equal(restarted.records.has('s1:9'), false)
+  const target = [...restarted.records.values()]
+    .find(record => record.branch1s[0]?.text === 'second prompt')
+  assert.ok(target)
+  assert.equal(activeBranch1Of(target).branch2s.length, 2)
+  assert.equal(Object.hasOwn(state.json.messages, 'u-native-recovery'), false)
+  assert.equal(Object.hasOwn(state.json.messages, 'a-native-recovery'), false)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('edit-triggered native recovery replaces the new question version’s fallback reply', async () => {
+  const setup = createHarness()
+  await getState(setup, 's1')
+  const edited = await post(setup, 'edit', {
+    sessionId: 's1',
+    messageId: 'u2',
+    text: 'edited second prompt',
+  })
+  assert.equal(edited.status, 200)
+  const previous = recordForPromptMessage(setup, 'u2')
+  assert.ok(previous)
+  const branch1 = activeBranch1Of(previous)
+  assert.equal(branch1.text, 'edited second prompt')
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-edit-native',
+    promptRequestId: 'req-edit-native',
+    replaceBranch2: { branch1Id: branch1.id, branch2Id: branch1.branch2s[0].id },
+  })
+  assert.equal(plan.branch1Text, 'edited second prompt')
+  await appendPendingNativeCrash(setup, plan)
+  appendNativeCrashMask(setup, plan)
+  appendNativeCrashTurn(setup, plan, {
+    outcome: 'success',
+    answer: 'native replacement',
+  })
+  const restarted = restartFromHarness(setup)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.phase === 'settled' && event.data.operationId === 'op-edit-native'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'committed')
+  assert.equal(restarted.records.has('s1:9'), false)
+  const recovered = recordForPromptMessage(restarted, 'u-native-recovery')
+  assert.ok(recovered)
+  assert.equal(recovered.branch1s.length, 2)
+  const active = activeBranch1Of(recovered)
+  assert.equal(active.text, 'edited second prompt')
+  assert.equal(active.branch2s.length, 1)
+  assert.equal(activeBranch2Of(active).kind, 'regenerate')
+  assert.equal(activeBranch2Of(active).text, 'native replacement')
+  const original = recovered.branch1s.find(entry => entry.text === 'second prompt')
+  assert.ok(original)
+  assert.equal(original.branch2s[0].text, 'second answer')
+  const tempInfo = state.json.messages['u-native-recovery']
+  assert.ok(tempInfo)
+  assert.equal(tempInfo.text, 'edited second prompt')
+  assert.equal(tempInfo.branch1.total, 2)
+  assert.equal(tempInfo.branch2.total, 1)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'edited second prompt')
+})
+
+test('an operation whose answer record was already committed settles without a duplicate branch2', async () => {
+  const setup = await setupNativeCrashHarnessWithPriorVersion()
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-already-committed',
+    promptRequestId: 'req-already-committed',
+  })
+  await appendPendingNativeCrash(setup, plan)
+  appendNativeCrashMask(setup, plan)
+  const turn = appendNativeCrashTurn(setup, plan, {
+    outcome: 'success',
+    answer: 'native recovered answer',
+  })
+  const events = setup.sourceSession.events
+  const tempPrompt = events.find(event => (
+    event.type === 'user/message' && event.data?.source?.rpcId === plan.promptRequestId
+  ))
+  const tempAssistant = events.find(event => (
+    event.type === 'assistant/message' && event.data?.message?.id === turn.assistantId
+  ))
+  const index = indexEvents(events)
+  const added = addBranch2(plan.previousExchange, {
+    id: 'committed-native-branch2',
+    text: 'native recovered answer',
+    kind: 'regenerate',
+    now: 1,
+  })
+  const committed = parseExchangeRecord({
+    ...added,
+    id: `s1:${tempPrompt.seq}`,
+    turn: index.turnOf.get(tempPrompt.seq),
+    userSeq: tempPrompt.seq,
+    userMessageId: tempPrompt.data.id,
+    assistantSeq: tempAssistant.seq,
+    assistantMessageId: tempAssistant.data.message.id,
+    updatedAt: 1,
+  })
+  setup.records.set(committed.id, committed)
+  const restarted = restartFromHarness(setup)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.phase === 'settled' && event.data.operationId === 'op-already-committed'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'committed')
+  assert.equal(restarted.records.has('s1:9'), false)
+  const recovered = recordForPromptMessage(restarted, 'u-native-recovery')
+  assert.ok(recovered)
+  assert.equal(activeBranch1Of(recovered).branch2s.length, 3)
+  assert.equal(state.json.messages['u-native-recovery']?.branch2.total, 3)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('native rollback migrates a virtual target without creating a duplicate branch', async () => {
+  const harness = createHarness({
+    native: true,
+    nativePromptFailure: true,
+    events: fixtureEventsWithErrorAttempt(),
+  })
+  await getState(harness, 's1')
+  const before = [...harness.records.values()].find(record => record.userMessageId === 'u3')
+  assert.ok(before)
+  assert.ok(before.assistantMessageId.startsWith(VIRTUAL_ANSWER_PREFIX))
+  const result = await post(harness, 'regenerate', {
+    sessionId: 's1',
+    messageId: 'u3',
+  })
+  assert.equal(result.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+  const targetEntry = Object.entries(finished.json.messages).find(([, message]) => (
+    message.role === 'user' && message.text === 'error prompt'
+  ))
+  assert.ok(targetEntry)
+  const [targetMessageId] = targetEntry
+  const targetRecords = [...harness.records.values()].filter(record => (
+    record.branch1s[0]?.text === 'error prompt'
+  ))
+  assert.equal(targetRecords.length, 1)
+  assert.notEqual(targetRecords[0].userMessageId, 'u3')
+  assert.equal(targetRecords[0].userMessageId, targetMessageId)
+  assert.ok(targetRecords[0].assistantMessageId.startsWith(VIRTUAL_ANSWER_PREFIX))
+  assert.equal(activeBranch1Of(targetRecords[0]).branch2s.length, 1)
+  assert.equal(Object.hasOwn(finished.json.messages, 'u3'), false)
+  assertUniqueBranchParents(harness)
+  const settled = operationRecords(harness).filter(event => event.data?.phase === 'settled').at(-1)
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'rolled-back')
+  await selectVisibleBranch1Noop(harness, 'error prompt')
+})
+
+test('a recovered unfinished attempt keeps its unfinished outcome', async () => {
+  const setup = await setupNativeCrashHarnessWithPriorVersion()
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-lost-unfinished-settlement',
+    promptRequestId: 'req-lost-unfinished-settlement',
+  })
+  await appendPendingNativeCrash(setup, plan)
+  appendNativeCrashMask(setup, plan)
+  appendNativeCrashTurn(setup, plan, { outcome: 'interrupted' })
+  const first = restartFromHarness(setup)
+  const firstState = await getState(first, 's1')
+  assert.equal(firstState.status, 200)
+  const initial = recordForPromptMessage(first, 'u-native-recovery')
+  assert.ok(initial)
+  assert.equal(activeBranch2Of(activeBranch1Of(initial)).kind, 'unfinished')
+  const initialVersions = activeBranch1Of(initial).branch2s.length
+  const events = first.sourceSession.events.filter(event => !(
+    event.type === OPERATION_RECORD_TYPE
+    && event.data?.operationId === plan.operationId
+    && event.data?.phase === 'settled'
+  ))
+  const second = createHarness({ events: structuredClone(events) })
+  for (const [key, record] of first.records) {
+    second.records.set(key, structuredClone(record))
+  }
+  const secondState = await getState(second, 's1')
+  assert.equal(secondState.status, 200)
+  const settled = operationRecords(second).find(event => (
+    event.data?.operationId === plan.operationId && event.data?.phase === 'settled'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'unfinished')
+  const recovered = recordForPromptMessage(second, 'u-native-recovery')
+  assert.ok(recovered)
+  assert.equal(activeBranch1Of(recovered).branch2s.length, initialVersions)
+  assert.equal(activeBranch2Of(activeBranch1Of(recovered)).kind, 'unfinished')
+  assert.equal(second.records.has('s1:9'), false)
+  assertUniqueBranchParents(second)
+})
+
+test('a branch mutation recovers a pending native operation before mutating', async () => {
+  const setup = await setupNativeCrashHarnessWithPriorVersion()
+  const plan = nativeCrashPlan(setup, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-mutation-recovery',
+    promptRequestId: 'req-mutation-recovery',
+  })
+  await appendPendingNativeCrash(setup, plan)
+  appendNativeCrashMask(setup, plan)
+  appendNativeCrashTurn(setup, plan, {
+    outcome: 'success',
+    answer: 'native recovered answer',
+  })
+  const restarted = restartFromHarness(setup)
+  const selected = await post(restarted, 'branch1', {
+    sessionId: 's1',
+    messageId: 'u-native-recovery',
+    index: 1,
+  })
+  assert.equal(selected.status, 200)
+  assert.equal(selected.json.ok, true)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.phase === 'settled' && event.data.operationId === 'op-mutation-recovery'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'committed')
+  assert.equal(restarted.records.has('s1:9'), false)
+  const recovered = recordForPromptMessage(restarted, 'u-native-recovery')
+  assert.ok(recovered)
+  assert.equal(activeBranch1Of(recovered).branch2s.length, 3)
+  assertUniqueBranchParents(restarted)
+})
+
+test('a malformed operation record without a mask is retired without blocking branches', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  await harness.runtime.appendOperation(harness.sourceSession, {
+    version: OPERATION_VERSION,
+    sessionId: 's1',
+    operationId: 'op-malformed-no-carrier',
+    phase: 'pending',
+    startedAt: Date.now(),
+    plan: null,
+  })
+  const restarted = restartFromHarness(harness)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).find(event => (
+    event.data?.operationId === 'op-malformed-no-carrier' && event.data?.phase === 'settled'
+  ))
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'aborted')
+  const noop = await post(restarted, 'branch1', {
+    sessionId: 's1',
+    messageId: 'u2',
+    index: 1,
+  })
+  assert.equal(noop.status, 200)
+})
+
+test('a pending operation record owned by another session is ignored', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const plan = nativeCrashPlan(harness, {
+    targetPromptMessageId: 'u2',
+    targetAssistantMessageId: 'a2',
+    operationId: 'op-foreign-session',
+    promptRequestId: 'req-foreign-session',
+  })
+  plan.sessionId = 'other-session'
+  await appendPendingNativeCrash(harness, plan)
+  const restarted = restartFromHarness(harness)
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  assert.equal(operationRecords(restarted).some(event => (
+    event.data?.operationId === 'op-foreign-session' && event.data?.phase === 'settled'
+  )), false)
+  const noop = await post(restarted, 'branch1', {
+    sessionId: 's1',
+    messageId: 'u2',
+    index: 1,
+  })
+  assert.equal(noop.status, 200)
+})
+
+test('a settlement flush failure keeps the native operation pending and blocks new branch actions', async () => {
+  const harness = createHarness({ native: true })
+  await getState(harness, 's1')
+  const originalFlush = harness.runtime.flush
+  harness.runtime.flush = async (session) => {
+    if (session.events.some(event => (
+      event.type === OPERATION_RECORD_TYPE && event.data?.phase === 'settled'
+    ))) {
+      return { flushed: false, warning: 'simulated settlement flush failure' }
+    }
+    return originalFlush(session)
+  }
+  try {
+    const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.pending, false)
+    assert.equal(finished.json.generation.error, undefined)
+    const operations = operationRecords(harness)
+    assert.equal(operations.some(event => event.data?.phase === 'settled'), true)
+    assert.equal(operations.at(-1)?.data?.phase, 'pending')
+    assert.ok([...harness.records.values()].some(record => (
+      record.userMessageId === 'u-native-1'
+    )))
+
+    const blocked = await post(harness, 'branch1', {
+      sessionId: 's1',
+      messageId: 'u-native-1',
+      index: 1,
+    })
+    assert.equal(blocked.status, 409)
+    assert.equal(blocked.json.code, 'recovery-pending')
+    assert.equal(operationRecords(harness).at(-1)?.data?.phase, 'pending')
+  } finally {
+    harness.runtime.flush = originalFlush
+  }
+  const recovered = await getState(harness, 's1')
+  assert.equal(recovered.status, 200)
+  assert.equal(operationRecords(harness).at(-1)?.data?.phase, 'settled')
+  const after = await post(harness, 'branch1', {
+    sessionId: 's1',
+    messageId: 'u-native-1',
+    index: 1,
+  })
+  assert.equal(after.status, 200)
+})
+
+test('a failed retirement of the old exchange record is retried by recovery', async () => {
+  const harness = createHarness({ native: true })
+  await getState(harness, 's1')
+  const originalDelete = harness.table.delete
+  let failed = false
+  harness.table.delete = async (key) => {
+    if (!failed && key === 's1:9') {
+      failed = true
+      throw new Error('simulated old-record retirement failure')
+    }
+    return originalDelete(key)
+  }
+  try {
+    const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.pending, false)
+    assert.equal(failed, true)
+    assert.equal(harness.records.has('s1:9'), false)
+    assert.equal(operationRecords(harness).at(-1)?.data?.phase, 'settled')
+    const target = [...harness.records.values()]
+      .find(record => record.userMessageId === 'u-native-1')
+    assert.ok(target)
+    assert.equal(activeBranch1Of(target).branch2s.length, 2)
+    assertUniqueBranchParents(harness)
+    const noop = await post(harness, 'branch1', {
+      sessionId: 's1',
+      messageId: 'u-native-1',
+      index: 1,
+    })
+    assert.equal(noop.status, 200)
+  } finally {
+    harness.table.delete = originalDelete
+  }
+})
+
+test('a completed native rollback without its settlement is recognized and retired', async () => {
+  const harness = createHarness({ native: true, nativePromptFailure: true })
+  await getState(harness, 's1')
+  const started = await post(harness, 'regenerate', {
+    sessionId: 's1',
+    messageId: 'a2',
+  })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+  const originalSettled = operationRecords(harness)
+    .filter(event => event.data?.phase === 'settled')
+    .at(-1)
+  assert.ok(originalSettled)
+  assert.equal(originalSettled.seq, harness.sourceSession.events.at(-1).seq)
+  const restarted = createHarness({
+    events: structuredClone(harness.sourceSession.events.slice(0, -1)),
+  })
+  for (const [key, record] of harness.records) {
+    restarted.records.set(key, structuredClone(record))
+  }
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).filter(event => event.data?.phase === 'settled').at(-1)
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'rolled-back')
+  assert.equal(restarted.records.has('s1:9'), false)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('a crash after rollback replays but before table migration is repaired', async () => {
+  const harness = createHarness({ native: true, nativePromptFailure: true })
+  await getState(harness, 's1')
+  const originalPut = harness.table.put
+  let capturedResolve
+  const captured = new Promise((resolve) => { capturedResolve = resolve })
+  let failed = false
+  harness.table.put = async (key, value) => {
+    const hasReplay = harness.sourceSession.events.some((item) => {
+      const source = item.type === 'user/message'
+        ? item.data?.source
+        : item.type === 'assistant/message'
+          ? item.data?.message?.source
+          : undefined
+      return typeof source?.branchReplayId === 'string'
+    })
+    if (!failed && hasReplay) {
+      failed = true
+      capturedResolve({
+        events: structuredClone(harness.sourceSession.events),
+        records: new Map([...harness.records].map(([recordKey, record]) => [
+          recordKey,
+          structuredClone(record),
+        ])),
+      })
+      throw new Error('simulated branch store failure during rollback migration')
+    }
+    return originalPut(key, value)
+  }
+  const started = await post(harness, 'regenerate', {
+    sessionId: 's1',
+    messageId: 'a2',
+  })
+  assert.equal(started.status, 200)
+  const crash = await captured
+  assert.equal(crash.events.some(event => (
+    event.type === OPERATION_RECORD_TYPE
+    && event.data?.phase === 'pending'
+    && event.data.operationId !== undefined
+  )), true)
+  assert.equal(crash.events.some(event => (
+    event.type === OPERATION_RECORD_TYPE && event.data?.phase === 'settled'
+  )), false)
+  assert.equal(crash.events.some((item) => {
+    const source = item.type === 'user/message'
+      ? item.data?.source
+      : item.type === 'assistant/message'
+        ? item.data?.message?.source
+        : undefined
+    return typeof source?.branchReplayId === 'string'
+  }), true)
+  const restarted = createHarness({ events: crash.events })
+  for (const [key, record] of crash.records) {
+    restarted.records.set(key, structuredClone(record))
+  }
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted)
+    .filter(event => event.data?.phase === 'settled')
+    .at(-1)
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'rolled-back')
+  assert.equal(restarted.records.has('s1:9'), false)
+  const target = [...restarted.records.values()]
+    .find(record => record.branch1s[0]?.text === 'second prompt')
+  assert.ok(target)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('a crash midway through a non-root rollback replay is rebuilt from the operation prefix', async () => {
+  const harness = createHarness({ native: true, nativePromptFailure: true })
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  const captured = capturePartialRollback(harness)
+  const started = await post(harness, 'regenerate', {
+    sessionId: 's1',
+    messageId: 'a2',
+  })
+  assert.equal(started.status, 200)
+  const crash = await captured
+  assert.equal(crash.events.some(event => (
+    event.type === OPERATION_RECORD_TYPE && event.data?.phase === 'rollback-replay-complete'
+  )), false)
+  assert.equal(crash.events.some((item) => {
+    const source = item.type === 'user/message'
+      ? item.data?.source
+      : item.type === 'assistant/message'
+        ? item.data?.message?.source
+        : undefined
+    return typeof source?.branchReplayId === 'string'
+  }), true)
+  const restarted = createHarness({ events: withInterruptedClosers(crash.events) })
+  for (const [key, record] of crash.records) {
+    restarted.records.set(key, structuredClone(record))
+  }
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).filter(event => event.data?.phase === 'settled').at(-1)
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'rolled-back')
+  assert.equal(operationRecords(restarted).some(event => (
+    event.data?.phase === 'rollback-replay-complete'
+  )), true)
+  assert.equal(restarted.records.has('s1:9'), false)
+  const targets = [...restarted.records.values()]
+    .filter(record => record.branch1s[0]?.text === 'second prompt')
+  assert.equal(targets.length, 1)
+  assert.equal(activeBranch1Of(targets[0]).branch2s.length, 2)
+  assert.equal(activeBranch2Of(activeBranch1Of(targets[0])).text, 'edited second answer')
+  const surfaceTargets = Object.values(state.json.messages)
+    .filter(message => message.role === 'user' && message.text === 'second prompt')
+  assert.equal(surfaceTargets.length, 1)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'second prompt')
+})
+
+test('a crash midway through a root rollback replay keeps the old root versions', async () => {
+  const harness = createHarness({ native: true, nativePromptFailure: true })
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: 'edited first answer',
+  })
+  assert.equal(edited.status, 200)
+  const captured = capturePartialRollback(harness)
+  const started = await post(harness, 'regenerate', {
+    sessionId: 's1',
+    messageId: 'a1',
+  })
+  assert.equal(started.status, 200)
+  const crash = await captured
+  assert.equal(crash.events.some(event => (
+    event.type === OPERATION_RECORD_TYPE && event.data?.phase === 'rollback-replay-complete'
+  )), false)
+  const restarted = createHarness({ events: withInterruptedClosers(crash.events) })
+  for (const [key, record] of crash.records) {
+    restarted.records.set(key, structuredClone(record))
+  }
+  const state = await getState(restarted, 's1')
+  assert.equal(state.status, 200)
+  const settled = operationRecords(restarted).filter(event => event.data?.phase === 'settled').at(-1)
+  assert.ok(settled)
+  assert.equal(settled.data.outcome, 'rolled-back')
+  assert.equal(restarted.records.has('s1:3'), false)
+  const root = [...restarted.records.values()]
+    .find(record => record.branch1s[0]?.text === 'first prompt')
+  assert.ok(root)
+  assert.equal(root.parentBranch2Id, null)
+  assert.equal(activeBranch1Of(root).branch2s.length, 2)
+  assert.equal(activeBranch2Of(activeBranch1Of(root)).text, 'edited first answer')
+  const retiredBranch2 = activeBranch1Of(root).branch2s
+    .find(branch2 => branch2.id !== activeBranch2Of(activeBranch1Of(root)).id)
+  assert.ok(retiredBranch2)
+  const follower = [...restarted.records.values()]
+    .find(record => record.branch1s[0]?.text === 'second prompt')
+  assert.ok(follower)
+  assert.equal(follower.parentBranch2Id, retiredBranch2.id)
+  const prompts = Object.values(state.json.messages)
+    .filter(message => message.role === 'user' && message.text === 'first prompt')
+  assert.equal(prompts.length, 1)
+  const laterPrompts = Object.values(state.json.messages)
+    .filter(message => message.role === 'user' && message.text === 'second prompt')
+  assert.equal(laterPrompts.length, 0)
+  assertUniqueBranchParents(restarted)
+  await selectVisibleBranch1Noop(restarted, 'first prompt')
+})

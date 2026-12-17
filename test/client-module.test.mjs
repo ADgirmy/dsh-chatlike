@@ -1,0 +1,429 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const source = fs.readFileSync(path.join(here, '..', 'client.js'), 'utf8')
+
+function reactStub() {
+  return {
+    createElement: () => null,
+    useState: value => [value, () => {}],
+    useEffect: () => {},
+    useRef: value => ({ current: value }),
+  }
+}
+
+test('client module registers its slots and keeps locale dictionaries in sync', () => {
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(entry) { loaded = entry },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  assert.ok(loaded)
+  assert.equal(loaded.id, 'dsh-chatlike')
+
+  const plugin = loaded.factory(() => reactStub())
+  assert.equal(typeof plugin.apply, 'function')
+  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale'])
+
+  const registrations = []
+  const dictionaries = new Map()
+  const cleanups = []
+  const ctx = {
+    effect(fn) {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return () => {}
+    },
+    locale: {
+      register(_namespace, locale, dictionary) {
+        dictionaries.set(locale, dictionary)
+        return () => {}
+      },
+    },
+    slots: {
+      inject(key, callback) {
+        registrations.push({ key, value: callback() })
+      },
+      register(options, component) {
+        return { options, component }
+      },
+    },
+  }
+  plugin.apply(ctx)
+
+  assert.equal(dictionaries.size, 8)
+  const enKeys = Object.keys(dictionaries.get('en')).sort()
+  for (const [locale, dictionary] of dictionaries) {
+    assert.deepEqual(Object.keys(dictionary).sort(), enKeys, `locale ${locale} has the same keys as en`)
+    for (const value of Object.values(dictionary)) assert.equal(typeof value, 'string')
+  }
+  assert.ok(enKeys.includes('action.retry'))
+  assert.ok(enKeys.includes('notice.edited'))
+  assert.ok(enKeys.includes('branch.label'))
+  assert.ok(enKeys.includes('error.branchFlush'))
+  assert.ok(enKeys.includes('error.regenerateFailed'))
+  assert.ok(enKeys.includes('hidden.badge'))
+  assert.ok(enKeys.includes('action.hideTurn'))
+  assert.ok(enKeys.includes('action.showTurn'))
+  assert.ok(enKeys.includes('notice.deletedVersion'))
+  assert.ok(enKeys.includes('notice.deletedSubtree'))
+  assert.ok(enKeys.includes('delete.confirmOnlyWithUnit'))
+  assert.ok(enKeys.includes('delete.option.onlyWithUnit'))
+  assert.ok(enKeys.includes('delete.unit.answer'))
+  assert.ok(enKeys.includes('delete.noAnswerNote'))
+  assert.ok(enKeys.includes('error.visibilityFailed'))
+  assert.ok(enKeys.includes('error.visibilityFlush'))
+  assert.ok(enKeys.includes('error.hiddenEditReply'))
+  assert.ok(enKeys.includes('error.hiddenRegenerate'))
+  assert.ok(enKeys.includes('notice.regenerateAbortedKept'))
+  assert.ok(enKeys.includes('notice.regenerateFailedKept'))
+  assert.ok(enKeys.includes('error.nativeRequired'))
+  assert.ok(enKeys.includes('error.unfinishedNotPreserved'))
+  assert.ok(enKeys.includes('error.branchUpdateFailed'))
+  assert.ok(enKeys.includes('error.nativeTimeoutKept'))
+  assert.ok(enKeys.includes('error.recoveryPending'))
+  assert.equal(dictionaries.get('en')['error.regenerateAborted'].includes('restored'), false)
+  assert.equal(enKeys.includes('notice.editedBranch1'), false)
+  assert.equal(enKeys.includes('branch1.name'), false)
+
+  assert.deepEqual(registrations.map(item => [item.key, item.value.options.id]), [
+    ['conversation.chat.user-actions', 'chatlike'],
+    ['conversation.chat.assistant-actions', 'chatlike'],
+    ['conversation.chat.turnTail', 'chatlike-turn-tail'],
+    ['conversation.input.overlay', 'chatlike-hidden-rows'],
+    ['shell.overlay', 'chatlike-dialog'],
+  ])
+  for (const { value } of registrations) {
+    assert.equal(value.options.locale, 'chatlike')
+    assert.equal(typeof value.options.inject, 'function')
+    assert.equal(typeof value.component, 'function')
+  }
+
+  const sessionInject = registrations[0].value.options.inject('session-test')
+  assert.equal(typeof sessionInject.controller.get, 'function')
+  assert.equal(typeof sessionInject.controller.subscribe, 'function')
+  assert.equal(typeof sessionInject.controller.selectBranch1, 'function')
+  assert.equal(typeof sessionInject.controller.selectBranch2, 'function')
+  assert.equal(typeof sessionInject.controller.setHidden, 'function')
+  assert.equal(sessionInject.controller.get().pending, null)
+  assert.equal(sessionInject.controller.get().hiddenTurns.length, 0)
+  assert.equal(sessionInject.controller.get().messages !== null, true)
+  const rootInject = registrations[4].value.options.inject()
+  assert.equal(typeof rootInject.dialog.get, 'function')
+  assert.equal(typeof rootInject.notice.get, 'function')
+
+  for (const cleanup of cleanups.reverse()) cleanup()
+})
+
+test('client controller starts a regenerate, polls until it finishes, and serializes mutations', async () => {
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(entry) { loaded = entry },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const calls = []
+  const initial = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [],
+    generation: null,
+    messages: {
+      a2: { role: 'assistant', turn: 2, nativeText: 'old answer', text: 'old answer', canEdit: true, canRegenerate: true, canDelete: false },
+    },
+  }
+  const pending = {
+    ok: true,
+    writable: true,
+    busy: true,
+    hiddenTurns: [],
+    generation: { pending: true, targetMessageId: 'a2', startedAt: 1 },
+    messages: {
+      a2: { role: 'assistant', turn: 2, nativeText: 'old answer', text: 'old answer', canEdit: true, canRegenerate: true, canDelete: false },
+    },
+  }
+  const finished = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [],
+    generation: { pending: false, targetMessageId: 'a2', finishedAt: 2 },
+    messages: {
+      a2: {
+        role: 'assistant', turn: 2, nativeText: 'old answer', text: 'new answer',
+        canEdit: true, canRegenerate: true, canDelete: false,
+        branch2: { index: 2, total: 2 },
+      },
+    },
+  }
+  const json = (value) => ({
+    ok: true,
+    status: 200,
+    async json() { return value },
+  })
+  let stateRequests = 0
+  sandbox.fetch = async (url, init) => {
+    calls.push({ url, method: init?.method ?? 'GET' })
+    if (url === '/dsh-chatlike/state?sessionId=session-x') {
+      stateRequests += 1
+      return json(stateRequests === 1 ? initial : finished)
+    }
+    if (url === '/dsh-chatlike/regenerate' && init?.method === 'POST') {
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const ctx = {
+    effect(fn) {
+      const cleanup = fn()
+      return () => { if (typeof cleanup === 'function') cleanup() }
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  assert.equal(controller.get().messages.a2.branch2, undefined)
+
+  const first = controller.regenerate('a2')
+  await assert.rejects(controller.regenerate('a2'), error => error.code === 'pending')
+  assert.equal(controller.get().pending.kind, 'regenerate')
+  assert.equal(controller.get().pending.messageId, 'a2')
+
+  const result = await first
+  assert.equal(result.ok, true)
+  assert.equal(result.error, null)
+  assert.equal(result.state.messages.a2.branch2.total, 2)
+  assert.equal(controller.get().pending, null)
+  assert.equal(controller.get().messages.a2.text, 'new answer')
+  assert.deepEqual(calls, [
+    { url: '/dsh-chatlike/state?sessionId=session-x', method: 'GET' },
+    { url: '/dsh-chatlike/regenerate', method: 'POST' },
+    { url: '/dsh-chatlike/state?sessionId=session-x', method: 'GET' },
+  ])
+})
+
+test('client edits can request automatic regeneration and expose start failures', async () => {
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(entry) { loaded = entry },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const requests = []
+  const state = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [],
+    generation: null,
+    messages: {
+      u1: {
+        role: 'user', turn: 1, nativeText: 'first prompt', text: 'first prompt',
+        canEdit: true, canDelete: true,
+      },
+    },
+  }
+  const json = (value) => ({
+    ok: true,
+    status: 200,
+    async json() { return value },
+  })
+  sandbox.fetch = async (url, init) => {
+    requests.push({
+      url,
+      method: init?.method ?? 'GET',
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+    })
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(state)
+    if (url === '/dsh-chatlike/edit' && init?.method === 'POST') {
+      return json({
+        ok: true,
+        kind: 'branch1',
+        index: 2,
+        total: 2,
+        autoRegenerate: {
+          requested: true,
+          started: false,
+          error: { code: 'not-available', message: 'no regenerable answer' },
+        },
+        state: {
+          ...state,
+          messages: {
+            u1: {
+              ...state.messages.u1,
+              text: 'edited prompt',
+              branch1: { index: 2, total: 2 },
+            },
+          },
+        },
+      })
+    }
+    if (url === '/dsh-chatlike/delete' && init?.method === 'POST') {
+      const payload = JSON.parse(init.body)
+      return json({
+        ok: true,
+        mode: payload.mode,
+        merged: false,
+        reparented: false,
+        flushed: true,
+        state,
+      })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const ctx = {
+    effect(fn) {
+      const cleanup = fn()
+      return () => { if (typeof cleanup === 'function') cleanup() }
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+
+  const auto = await controller.applyEdit('u1', 'edited prompt', { regenerate: true })
+  assert.equal(auto.autoRegenerate.error.code, 'not-available')
+  assert.equal(controller.get().messages.u1.text, 'edited prompt')
+  const autoRequest = requests.at(-1)
+  assert.equal(autoRequest.method, 'POST')
+  assert.equal(autoRequest.body.sessionId, 'session-x')
+  assert.equal(autoRequest.body.messageId, 'u1')
+  assert.equal(autoRequest.body.text, 'edited prompt')
+  assert.equal(autoRequest.body.regenerate, true)
+
+  await controller.applyEdit('u1', 'other prompt')
+  assert.equal(Object.prototype.hasOwnProperty.call(requests.at(-1).body, 'regenerate'), false)
+
+  const deleted = await controller.deleteTurn(1, 'subtree')
+  assert.equal(deleted.mode, 'subtree')
+  assert.deepEqual(requests.at(-1).body, { sessionId: 'session-x', turn: 1, mode: 'subtree' })
+})
+
+test('client controller follows a native result to the rebuilt target message', async () => {
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(entry) { loaded = entry },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [],
+    generation: null,
+    messages: {
+      a2: {
+        role: 'assistant', turn: 2, nativeText: 'old answer', text: 'old answer',
+        canEdit: true, canRegenerate: true, branch2: { index: 1, total: 1 },
+      },
+    },
+  }
+  const pending = {
+    ok: true,
+    writable: true,
+    busy: true,
+    hiddenTurns: [2],
+    generation: { pending: true, mode: 'native', targetMessageId: 'a2' },
+    messages: {},
+  }
+  const finished = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [2],
+    generation: {
+      pending: false,
+      mode: 'native',
+      result: { messageId: 'a-native-1', branch2: { index: 2, total: 2 } },
+    },
+    messages: {
+      'a-native-1': {
+        role: 'assistant', turn: 3, nativeText: 'new answer', text: 'new answer',
+        canEdit: true, canRegenerate: true, branch2: { index: 2, total: 2 },
+      },
+    },
+  }
+  const json = (value) => ({
+    ok: true,
+    status: 200,
+    async json() { return value },
+  })
+  let stateRequests = 0
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') {
+      stateRequests += 1
+      return json(stateRequests === 1 ? initial : finished)
+    }
+    if (url === '/dsh-chatlike/regenerate' && init?.method === 'POST') {
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const ctx = {
+    effect(fn) {
+      fn()
+      return () => {}
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const result = await controller.regenerate('a2')
+  assert.equal(result.ok, true)
+  assert.equal(result.error, null)
+  assert.equal(result.messageId, 'a-native-1')
+  assert.deepEqual(result.branch2, { index: 2, total: 2 })
+  assert.equal(controller.get().hiddenTurns[0], 2)
+  assert.equal(controller.get().messages.a2, undefined)
+  assert.equal(controller.get().messages['a-native-1'].text, 'new answer')
+  assert.equal(controller.get().generation.pending, false)
+})
