@@ -1,8 +1,11 @@
 {
-  "name": "dsh-chatlike",
-  "version": "0.9.9",
+  "name": "@adgirmy/dsh-chatlike",
+  "version": "0.9.7",
   "author": "adgirmy",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "homepage": "https://github.com/ADgirmy/dsh-chatlike#readme",
   "bugs": {
     "url": "https://github.com/ADgirmy/dsh-chatlike/issues"
@@ -11,7 +14,7 @@
     "type": "git",
     "url": "git+https://github.com/ADgirmy/dsh-chatlike.git"
   },
-  "description": "Chatlike brings a DeepSeek Chat-like conversation experience to DeepSeek Harness: edit prompts, regenerate replies, and switch, hide, or delete message versions without leaving the conversation. Versions form a nested conversation tree, with old paths preserved, unfinished reply versions, and crash recovery for interrupted native regeneration.",
+  "description": "A DeepSeek Chat-like conversation experience for DeepSeek Harness: edit or regenerate messages, switch versions, and hide or delete versions inside one conversation.",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -37,6 +40,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "docs",
     "README.md",
     "THIRD-PARTY-NOTICES.md"
   ],

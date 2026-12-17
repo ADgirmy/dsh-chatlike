@@ -13,7 +13,6 @@ import {
   buildVisibilityRecordData,
   closingAssistantOfTurn,
   createExchangeRecord,
-  deletedTurns,
   deleteTurnsCarrier,
   extractText,
   foldSurfaceNodes,
@@ -184,9 +183,6 @@ test('hidden turn extraction covers current and legacy delete carriers', () => {
   assert.deepEqual(hiddenTurns([event(0, 'user/message', current)]), [2, 3])
   assert.deepEqual(hiddenTurns([event(0, 'user/message', legacy)]), [2])
   assert.deepEqual(hiddenTurns([event(0, 'user/message', legacyList)]), [1, 4])
-  assert.deepEqual(deletedTurns([event(0, 'user/message', current)]), [2, 3])
-  assert.deepEqual(deletedTurns([event(0, 'user/message', legacy)]), [2])
-  assert.deepEqual(deletedTurns([event(0, 'user/message', legacyList)]), [1, 4])
 })
 
 test('path-switch carriers hide the descendant turns they replace', () => {
@@ -207,12 +203,6 @@ test('path-switch carriers hide the descendant turns they replace', () => {
       sourceEventSeqs: [9, 10, 15, 16],
     }),
   ]), [2, 3])
-  assert.deepEqual(deletedTurns([
-    event(0, 'user/message', carrier, {
-      surfaceOp: { op: 'replace', startSeq: 9, endSeq: 16 },
-      sourceEventSeqs: [9, 10, 15, 16],
-    }),
-  ]), [])
 })
 
 test('local surface fold mirrors append and replace operations', () => {

@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-chatlike',
+  id: '@adgirmy/dsh-chatlike',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -177,10 +177,9 @@ window.__ModuleLoader__.load({
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-unfinished-tag){opacity:1!important}
 [data-dshcl-reveal="1"] [class*="_actions"]{opacity:1!important}
-[data-dshcl-rail-hidden="1"]{display:none!important}
 /* Host message actions are flex: lift the switcher left of copy/feedback, after the user clock. */
 [data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
-.dshcl-actions{display:inline-flex;align-items:center;gap:2px}
+.dshcl-actions{display:inline-flex;align-items:center;gap:8px}
 .dshcl-branch-group{display:inline-flex;align-items:center;order:-1}
 .dshcl-branch-label{font-size:12px;line-height:1;color:var(--dsw-alias-label-secondary);padding:0 2px;font-variant-numeric:tabular-nums;user-select:none;white-space:nowrap}
 .dshcl-hidden-tag,.dshcl-unfinished-tag{display:inline-flex;align-items:center;height:22px;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;white-space:nowrap;margin-right:2px;user-select:none}
@@ -190,6 +189,8 @@ window.__ModuleLoader__.load({
 .dshcl-icon-btn[aria-disabled="true"]{opacity:.45;cursor:default}
 .dshcl-icon-btn[aria-disabled="true"]:hover{background:transparent;color:var(--dsw-alias-label-secondary)}
 .dshcl-icon{display:inline-flex;pointer-events:none}
+.dshcl-icon svg{width:calc(18px + var(--dsh-content-font-delta,0px));height:calc(18px + var(--dsh-content-font-delta,0px));flex:none}
+[data-clock="start"] .dshcl-icon svg{width:calc(17px + var(--dsh-content-font-delta,0px));height:calc(17px + var(--dsh-content-font-delta,0px))}
 .dshcl-backdrop{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1);backdrop-filter:var(--dsw-mask-blur);pointer-events:auto}
 .dshcl-dialog{box-sizing:border-box;width:min(560px,100%);max-height:min(82vh,720px);overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);padding:20px;box-shadow:var(--dsw-elevation-prominent)}
 .dshcl-dialog h2{margin:0 0 10px;font-size:17px;line-height:1.35;font-weight:600}
@@ -377,14 +378,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function readDeletedCache(sessionId) {
-      return readHiddenCache(`${sessionId}:deleted`)
-    }
-
-    function writeDeletedCache(sessionId, turns) {
-      writeHiddenCache(`${sessionId}:deleted`, turns)
-    }
-
     async function requestJson(path, init) {
       let response
       try {
@@ -437,7 +430,6 @@ window.__ModuleLoader__.load({
         pending: null,
         writable: false,
         hiddenTurns: readHiddenCache(sessionId),
-        deletedTurns: readDeletedCache(sessionId),
         messages: {},
         generation: null,
       }
@@ -474,13 +466,10 @@ window.__ModuleLoader__.load({
             ...(Array.isArray(data?.hiddenTurns) ? data.hiddenTurns : []),
             ...(Array.isArray(data?.supersededTurns) ? data.supersededTurns : []),
           ])].sort((a, b) => a - b),
-          deletedTurns: [...new Set(Array.isArray(data?.deletedTurns) ? data.deletedTurns : [])]
-            .sort((a, b) => a - b),
           messages: data?.messages !== null && typeof data?.messages === 'object' ? data.messages : {},
           generation: data?.generation !== null && typeof data?.generation === 'object' ? data.generation : null,
         }
         writeHiddenCache(sessionId, snapshot.hiddenTurns)
-        writeDeletedCache(sessionId, snapshot.deletedTurns)
         emit()
         if (snapshot.generation?.pending === true) startGenerationPolling()
       }
@@ -1029,8 +1018,8 @@ window.__ModuleLoader__.load({
     function Icon({ children }) {
       return h('svg', {
         viewBox: '0 0 16 16',
-        width: 15,
-        height: 15,
+        width: 18,
+        height: 18,
         fill: 'none',
         stroke: 'currentColor',
         strokeWidth: 1.4,
@@ -1129,11 +1118,8 @@ window.__ModuleLoader__.load({
     function changeModelVisibility(controller, notice, turn, hidden, t) {
       return controller.setHidden(turn, hidden)
         .then((result) => {
-          const success = t(hidden ? 'notice.hidden' : 'notice.shown')
           if (Array.isArray(result?.warnings) && result.warnings.length > 0) {
-            showNotice(notice, `${success} ${t('error.visibilityFlush')}`, { tone: 'error' })
-          } else {
-            showNotice(notice, success)
+            showNotice(notice, t('error.visibilityFlush'), { tone: 'error' })
           }
           return result
         })
@@ -1274,12 +1260,6 @@ window.__ModuleLoader__.load({
               )
               return
             }
-            const branch2 = result.branch2
-              ?? result.state?.messages?.[result.messageId ?? messageId]?.branch2
-            showNotice(notice, t('notice.regenerated', {
-              index: branch2?.index ?? '?',
-              total: branch2?.total ?? '?',
-            }))
           })
           .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
           .finally(() => { setRegenerating(false) })
@@ -1390,12 +1370,6 @@ window.__ModuleLoader__.load({
               )
               return
             }
-            const branch2 = result.branch2
-              ?? result.state?.messages?.[result.messageId ?? userMessageId]?.branch2
-            showNotice(notice, t('notice.regenerated', {
-              index: branch2?.index ?? '?',
-              total: branch2?.total ?? '?',
-            }))
           })
           .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
           .finally(() => { setRegenerating(false) })
@@ -1479,7 +1453,6 @@ window.__ModuleLoader__.load({
           .map(message => message.turn),
       )].sort((left, right) => left - right)
       const visibleTurnKey = visibleTurnNumbers.join(',')
-      const visibleTurnSet = new Set(visibleTurnNumbers)
       const lastError = useRef(null)
       const errorNoticeId = useRef(null)
       const lastGenerationError = useRef(null)
@@ -1604,9 +1577,6 @@ window.__ModuleLoader__.load({
             for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
               marked.removeAttribute('data-dshcl-reveal')
             }
-            for (const marked of root.querySelectorAll('[data-dshcl-rail-hidden]')) {
-              marked.removeAttribute('data-dshcl-rail-hidden')
-            }
             for (const row of root.querySelectorAll('[data-chat-turn]')) {
               if (row.hasAttribute('data-chat-group-key')) continue
               const turn = Number(row.getAttribute('data-chat-turn'))
@@ -1629,16 +1599,6 @@ window.__ModuleLoader__.load({
                 }
               }
               markElement(group, hasLeaf && !visibleLeaf)
-            }
-            // Keep DSH's native turn navigator and its order/capacity, but
-            // filter its rendered marks to the current visible path. This also
-            // covers turns from hidden branch versions and deleted turns.
-            for (const mark of root.querySelectorAll('nav button[data-index]')) {
-              const label = mark.getAttribute('aria-label') ?? ''
-              const match = label.match(/\d+/)
-              if (match === null || !visibleTurnSet.has(Number(match[0]))) {
-                mark.setAttribute('data-dshcl-rail-hidden', '1')
-              }
             }
             // DSH fades an action row when its message has another visible
             // message after it. Its selectors also count DOM rows that this
@@ -1687,9 +1647,6 @@ window.__ModuleLoader__.load({
             for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
               marked.removeAttribute('data-dshcl-reveal')
             }
-            for (const marked of root.querySelectorAll('[data-dshcl-rail-hidden]')) {
-              marked.removeAttribute('data-dshcl-rail-hidden')
-            }
             for (const marker of root.querySelectorAll('[data-dshcl-hidden]')) {
               marker.removeAttribute('data-dshcl-hidden')
               marker.hidden = marker.getAttribute('data-dshcl-was-hidden') === '1'
@@ -1697,7 +1654,7 @@ window.__ModuleLoader__.load({
             }
           }
         }
-      }, [sessionId, hiddenKey, visibleTurnKey])
+      }, [sessionId, hiddenKey])
 
       return null
     }
@@ -1822,11 +1779,7 @@ window.__ModuleLoader__.load({
         setError(null)
         try {
           const result = await active.submit(text)
-          if (showResultWarnings(notice, result, t)) {
-            // The saved branch is still usable; only durability was not confirmed.
-          } else if (result?.kind === 'branch1' || result?.kind === 'branch2') {
-            showNotice(notice, t('notice.edited', { index: result.index, total: result.total }))
-          }
+          showResultWarnings(notice, result, t)
           if (result?.autoRegenerate?.error !== undefined) {
             showNotice(notice, localizedError(result.autoRegenerate.error, t), { tone: 'error' })
           }
@@ -1852,22 +1805,14 @@ window.__ModuleLoader__.load({
             if (typeof active.reload === 'function') void active.reload().catch(() => {})
             return
           }
-          const resultMode = result?.mode ?? mode
-          const noticeKey = result?.promptOnly === true
-            ? (resultMode === 'subtree' ? 'notice.deletedPromptSubtree' : 'notice.deletedPromptOnly')
-            : resultMode === 'subtree'
-              ? 'notice.deletedSubtree'
-              : result?.merged === true
-                ? 'notice.deletedMerged'
-                : result?.reparented === true
-                  ? 'notice.deletedReattached'
-                  : 'notice.deletedVersion'
-          const parts = [t(noticeKey)]
-          if (result?.promptOnly !== true) {
+          if (result?.merged === true) {
+            // Routine success is visible in the transcript; only the
+            // structural merge warning still needs an explicit notice.
+            const parts = [t('notice.deletedMerged')]
             if (result?.questionRemoved === true) parts.push(t('notice.deletedQuestionRemoved'))
             else if (result?.questionRemoved === false) parts.push(t('notice.deletedQuestionKept'))
+            showNotice(notice, parts.join(' '), { persistent: true })
           }
-          showNotice(notice, parts.join(' '), result?.merged === true ? { persistent: true } : {})
           dialog.set(null)
         } catch (submitError) {
           setError(localizedError(submitError, t))

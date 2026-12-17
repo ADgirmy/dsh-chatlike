@@ -30,7 +30,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   }
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
   assert.ok(loaded)
-  assert.equal(loaded.id, 'dsh-chatlike')
+  assert.equal(loaded.id, '@adgirmy/dsh-chatlike')
 
   const plugin = loaded.factory(() => reactStub())
   assert.equal(typeof plugin.apply, 'function')
@@ -157,6 +157,11 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('.dshcl-branch-group{display:inline-flex;align-items:center;order:-1}'))
   assert.ok(source.includes('[data-chat-history]{display:none!important}'))
   assert.equal(source.includes('result?.unchanged'), false)
+  assert.match(source, /width: 18,\s+height: 18,/)
+  assert.match(source, /strokeWidth: 1\.4,/)
+  assert.ok(source.includes('.dshcl-actions{display:inline-flex;align-items:center;gap:8px}'))
+  assert.ok(source.includes('.dshcl-icon svg{width:calc(18px + var(--dsh-content-font-delta,0px))'))
+  assert.ok(source.includes('[data-clock="start"] .dshcl-icon svg{width:calc(17px + var(--dsh-content-font-delta,0px))'))
 
   assert.deepEqual(registrations.map(item => [item.key, item.value.options.id]), [
     ['conversation.chat.user-actions', 'chatlike'],
@@ -265,6 +270,75 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.notEqual(byLabel(assistantButtons, 'action.edit').disabled, true)
   assert.notEqual(byLabel(assistantButtons, 'action.regenerate').disabled, true)
   assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry').disabled, true)
+})
+
+test('routine successful actions do not raise a notice', async () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+  const snapshot = {
+    writable: true, busy: false, pending: null, generation: null, error: null,
+    messages: {
+      a1: {
+        role: 'assistant', turn: 2, text: 'answer', nativeText: 'answer',
+        hidden: false, unfinished: false,
+        canEdit: true, canRegenerate: true, canHide: true, canDelete: true,
+      },
+    },
+  }
+  const notices = []
+  const controller = {
+    get: () => snapshot,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    regenerate: async () => ({ ok: true, branch2: { index: 2, total: 2 } }),
+    setHidden: async () => ({ warnings: [] }),
+  }
+  const notice = { get: () => notices.at(-1) ?? null, set: value => { notices.push(value) } }
+  const assistantActions = registrations
+    .find(item => item.key === 'conversation.chat.assistant-actions').value.component
+  const tree = assistantActions({
+    sessionId: 'session-x', messageId: 'a1', controller,
+    dialog: { set() {} }, notice, t: key => key,
+  })
+  const buttons = []
+  const visit = node => {
+    if (node === null || node === undefined || typeof node !== 'object') return
+    if (Array.isArray(node)) { for (const item of node) visit(item); return }
+    if (typeof node.props?.label === 'string') buttons.push(node.props)
+    if (node.children !== undefined) visit(node.children)
+  }
+  visit(tree)
+  const findButton = label => buttons.find(button => button.label === label)
+  findButton('action.regenerate').onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  findButton('action.hideTurn').onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(notices.length, 0)
+  assert.equal(source.includes("showNotice(notice, t('notice.regenerated'"), false)
+  assert.equal(source.includes("showNotice(notice, t('notice.edited'"), false)
+  assert.equal(source.includes('showNotice(notice, success)'), false)
 })
 
 test('native regeneration does not block the DSH composer while direct or branch work still does', () => {
@@ -386,7 +460,6 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   const root = {
     attrs: { 'data-conversation-session': 'session-x' },
     children: [],
-    railButtons: [],
     hidden: false,
     parent: null,
     getAttribute(name) { return this.attrs[name] ?? null },
@@ -397,8 +470,6 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
       if (selector === '[data-chat-group-key]') return []
       if (selector === '[data-dshcl-reveal]') return this.children.filter(child => child.hasAttribute('data-dshcl-reveal'))
       if (selector === '[data-dshcl-hidden]') return this.children.filter(child => child.hasAttribute('data-dshcl-hidden'))
-      if (selector === 'nav button[data-index]') return this.railButtons
-      if (selector === '[data-dshcl-rail-hidden]') return this.railButtons.filter(child => child.hasAttribute('data-dshcl-rail-hidden'))
       throw new Error(`unexpected selector: ${selector}`)
     },
   }
@@ -422,12 +493,6 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   add(3, 'turn-tail')
   add(4, 'user')
   add(4, 'turn-tail')
-  root.railButtons.push(
-    new FakeElement({ 'data-index': '0', 'aria-label': '跳转到第 1 轮' }),
-    new FakeElement({ 'data-index': '1', 'aria-label': '跳转到第 2 轮' }),
-    new FakeElement({ 'data-index': '2', 'aria-label': '跳转到第 3 轮' }),
-    new FakeElement({ 'data-index': '3', 'aria-label': '跳转到第 4 轮' }),
-  )
   const document = {
     body: { nodeType: 1 },
     querySelectorAll(selector) {
@@ -476,7 +541,7 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   const controller = {
     get: () => ({
       writable: true, busy: false, pending: null, generation: null, error: null,
-      hiddenTurns: [3, 4], deletedTurns: [4], messages: {
+      hiddenTurns: [3, 4], messages: {
         u1: { role: 'user', turn: 1, text: 'first prompt' },
         a1: { role: 'assistant', turn: 1, text: 'first answer' },
         u2: { role: 'user', turn: 2, text: 'second prompt' },
@@ -514,14 +579,9 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
     .map(child => `${child.getAttribute('data-chat-turn')}:${child.getAttribute('data-chat-flow-kind')}`)
   assert.deepEqual(revealed, ['2:user', '2:turn-tail'])
   assert.equal(root.children.find(child => child.getAttribute('data-chat-turn') === '3').hidden, true)
-  assert.deepEqual(
-    root.railButtons.filter(button => button.hasAttribute('data-dshcl-rail-hidden')).map(button => button.getAttribute('aria-label')),
-    ['跳转到第 3 轮', '跳转到第 4 轮'],
-  )
   for (const cleanup of cleanups.splice(0)) cleanup()
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-reveal')), false)
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-hidden')), false)
-  assert.equal(root.railButtons.some(button => button.hasAttribute('data-dshcl-rail-hidden')), false)
 })
 
 test('turn-tail fallback finds the numeric turn and switches unfinished reply versions', async () => {
