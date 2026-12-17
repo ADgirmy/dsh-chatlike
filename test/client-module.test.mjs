@@ -188,7 +188,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   for (const cleanup of cleanups.reverse()) cleanup()
 })
 
-test('turn-tail fallback finds the numeric turn in a DSH TurnLocation owner', () => {
+test('turn-tail fallback finds the numeric turn and switches unfinished reply versions', async () => {
   const react = {
     Fragment: Symbol('Fragment'),
     createElement(type, props, ...children) {
@@ -239,13 +239,19 @@ test('turn-tail fallback finds the numeric turn in a DSH TurnLocation owner', ()
         hidden: false,
         canHide: true,
         canDelete: true,
+        branch2: { index: 2, total: 2 },
       },
     },
   }
+  const branchSwitches = []
   const controller = {
     get: () => snapshot,
     subscribe: () => () => {},
     ensureLoaded: () => {},
+    async selectBranch2(messageId, index) {
+      branchSwitches.push([messageId, index])
+      return { ok: true }
+    },
   }
   const call = turn => tail.component({
     sessionId: 'session-x',
@@ -272,6 +278,25 @@ test('turn-tail fallback finds the numeric turn in a DSH TurnLocation owner', ()
   assert.ok(labels.includes('action.deleteTurn'))
   assert.equal(labels.includes('action.edit'), false)
   assert.ok(call(3))
+
+  let switcher
+  const findSwitcher = node => {
+    if (node === null || node === undefined) return
+    if (Array.isArray(node)) {
+      for (const child of node) findSwitcher(child)
+      return
+    }
+    if (typeof node !== 'object') return
+    if (node.props?.info?.total === 2 && typeof node.props.onSwitch === 'function') {
+      switcher = node
+    }
+    if (node.children !== undefined) findSwitcher(node.children)
+  }
+  findSwitcher(call({ turn: 3, steps: [] }))
+  assert.ok(switcher)
+  switcher.props.onSwitch(1)
+  await Promise.resolve()
+  assert.deepEqual(branchSwitches, [['u3', 1]])
 })
 
 test('client controller starts a regenerate, polls until it finishes, and serializes mutations', async () => {
@@ -515,6 +540,7 @@ test('client controller follows a native result to the rebuilt target message', 
     writable: true,
     busy: true,
     hiddenTurns: [2],
+    supersededTurns: [1],
     generation: { pending: true, mode: 'native', targetMessageId: 'a2' },
     messages: {},
   }
@@ -523,6 +549,7 @@ test('client controller follows a native result to the rebuilt target message', 
     writable: true,
     busy: false,
     hiddenTurns: [2],
+    supersededTurns: [1],
     generation: {
       pending: false,
       mode: 'native',
@@ -570,7 +597,7 @@ test('client controller follows a native result to the rebuilt target message', 
   assert.equal(result.error, null)
   assert.equal(result.messageId, 'a-native-1')
   assert.deepEqual(result.branch2, { index: 2, total: 2 })
-  assert.equal(controller.get().hiddenTurns[0], 2)
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1, 2])
   assert.equal(controller.get().messages.a2, undefined)
   assert.equal(controller.get().messages['a-native-1'].text, 'new answer')
   assert.equal(controller.get().generation.pending, false)

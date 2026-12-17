@@ -256,8 +256,9 @@ function fixtureEventsWithToolTurn() {
 }
 
 function appendConversationTurn(session, input) {
-  session.append('turn/start', { turn: input.turn })
-  session.append('step/start', { turn: input.turn, step: 1 })
+  const turn = Math.max(input.turn, maxTurnOf(indexEvents(session.events)) + 1)
+  session.append('turn/start', { turn })
+  session.append('step/start', { turn, step: 1 })
   session.append('user/message', {
     id: input.userId,
     role: 'user',
@@ -265,7 +266,7 @@ function appendConversationTurn(session, input) {
     source: { kind: 'user' },
   }, { surfaceOp: 'append' })
   session.append('assistant/message', {
-    turn: input.turn,
+    turn,
     step: 1,
     message: {
       id: input.assistantId,
@@ -275,8 +276,9 @@ function appendConversationTurn(session, input) {
     },
     stream: [],
   }, { surfaceOp: 'append' })
-  session.append('step/end', { turn: input.turn, step: 1 })
-  session.append('turn/end', { turn: input.turn, reason: { kind: 'completed' } })
+  session.append('step/end', { turn, step: 1 })
+  session.append('turn/end', { turn, reason: { kind: 'completed' } })
+  return turn
 }
 
 function makeHeader(id, overrides = {}) {
@@ -333,6 +335,12 @@ function createHarness(options = {}) {
   const agents = new Map()
   const routes = new Map()
   const records = new Map()
+  const recordAliases = new Map()
+  const recordKeyHistory = new Map()
+  const directRecordGet = records.get.bind(records)
+  records.get = (key) => directRecordGet(key) ?? (
+    recordAliases.has(key) ? directRecordGet(recordAliases.get(key)) : undefined
+  )
   const llmCalls = []
   const nativeRequests = []
   const cleanups = []
@@ -399,6 +407,14 @@ function createHarness(options = {}) {
       const parsed = parseExchangeRecord(value)
       if (parsed.id !== key) throw new Error('exchange storage key mismatch')
       records.set(key, parsed)
+      for (const branch1 of parsed.branch1s) {
+        let keys = recordKeyHistory.get(branch1.id)
+        if (keys === undefined) {
+          keys = new Set()
+          recordKeyHistory.set(branch1.id, keys)
+        }
+        keys.add(key)
+      }
     },
     delete: async key => records.delete(key),
     entries: () => records.entries(),
@@ -586,6 +602,8 @@ function createHarness(options = {}) {
     sessions,
     agents,
     records,
+    recordAliases,
+    recordKeyHistory,
     llmCalls,
     nativeRequests,
     table,
@@ -619,8 +637,24 @@ function makeResponse() {
   return { res, done }
 }
 
+// Materialized versions use real, version-specific host message ids. Tests
+// written against an exchange-wide logical id keep addressing that current
+// exchange through u<turn>/a<turn> aliases, while dedicated tests assert the
+// actual host ids directly.
+const legacyMessageAliases = new WeakMap()
+const legacyTurnAliases = new WeakMap()
+
 async function callRoute(harness, kind, options = {}) {
   const { method, url, body, remoteAddress = '127.0.0.1', host = '127.0.0.1:8883', origin } = options
+  const aliases = legacyMessageAliases.get(harness)
+  const turns = legacyTurnAliases.get(harness)
+  let requestBody = body
+  if (body !== undefined && requestBody === body && typeof body.messageId === 'string' && aliases?.has(body.messageId)) {
+    requestBody = { ...body, messageId: aliases.get(body.messageId) }
+  }
+  if (requestBody !== undefined && typeof requestBody.turn === 'number' && turns?.has(requestBody.turn)) {
+    requestBody = { ...requestBody, turn: turns.get(requestBody.turn) }
+  }
   const handler = harness.routes.get(`/dsh-chatlike/${kind}`)
   assert.ok(handler !== undefined, `route ${kind} is registered`)
   const listeners = new Map()
@@ -638,9 +672,9 @@ async function callRoute(harness, kind, options = {}) {
   }
   const { res, done } = makeResponse()
   const handlerPromise = handler(req, res)
-  if (body !== undefined) {
+  if (requestBody !== undefined) {
     setImmediate(() => {
-      const payload = Buffer.from(JSON.stringify(body))
+      const payload = Buffer.from(JSON.stringify(requestBody))
       for (const listener of listeners.get('data') ?? []) listener(payload)
       for (const listener of listeners.get('end') ?? []) listener()
     })
@@ -649,6 +683,71 @@ async function callRoute(harness, kind, options = {}) {
   await handlerPromise
   let json
   try { json = JSON.parse(response.body) } catch { json = undefined }
+  const state = json?.state !== null && typeof json?.state === 'object' ? json.state : json
+  if (state !== null && typeof state?.messages === 'object' && Array.isArray(state?.hiddenTurns)) {
+    const nextAliases = new Map()
+    const activeByTurn = new Map()
+    for (const [actual, message] of Object.entries(state.messages)) {
+      if (!Number.isInteger(message?.turn)) continue
+      let pair = activeByTurn.get(message.turn)
+      if (pair === undefined) {
+        pair = {}
+        activeByTurn.set(message.turn, pair)
+      }
+      pair[message.role] = actual
+    }
+    for (const [turn, pair] of activeByTurn) {
+      if (pair.user !== undefined) nextAliases.set(`u${turn}`, pair.user)
+      if (pair.assistant !== undefined) nextAliases.set(`a${turn}`, pair.assistant)
+    }
+    for (const record of harness.records.values()) {
+      const pair = activeByTurn.get(record.turn)
+      if (pair === undefined) continue
+      for (const branch1 of record.branch1s) {
+        if (pair.user !== undefined && typeof branch1.messageId === 'string') {
+          nextAliases.set(branch1.messageId, pair.user)
+        }
+        for (const branch2 of branch1.branch2s) {
+          if (pair.assistant !== undefined && typeof branch2.messageId === 'string') {
+            nextAliases.set(branch2.messageId, pair.assistant)
+          }
+        }
+      }
+    }
+    const actualMessages = state.messages
+    state.messages = new Proxy(actualMessages, {
+      get(target, property, receiver) {
+        if (typeof property === 'string' && !Object.prototype.hasOwnProperty.call(target, property)
+          && nextAliases.has(property)) {
+          return target[nextAliases.get(property)]
+        }
+        return Reflect.get(target, property, receiver)
+      },
+      has(target, property) {
+        return (typeof property === 'string' && nextAliases.has(property)) || Reflect.has(target, property)
+      },
+    })
+    if (harness.recordAliases !== undefined && harness.recordKeyHistory !== undefined) {
+      const nextTurns = legacyTurnAliases.get(harness) ?? new Map()
+      for (const [currentKey, record] of harness.records.entries()) {
+        for (const branch1 of record.branch1s) {
+          let keys = harness.recordKeyHistory.get(branch1.id)
+          if (keys === undefined) {
+            keys = new Set()
+            harness.recordKeyHistory.set(branch1.id, keys)
+          }
+          keys.add(currentKey)
+          for (const key of keys) harness.recordAliases.set(key, currentKey)
+        }
+        for (const branch1 of record.branch1s) {
+          const match = typeof branch1.messageId === 'string' ? /^u(\d+)$/.exec(branch1.messageId) : null
+          if (match !== null) nextTurns.set(Number(match[1]), record.turn)
+        }
+      }
+      legacyTurnAliases.set(harness, nextTurns)
+    }
+    legacyMessageAliases.set(harness, nextAliases)
+  }
   return { status: response.statusCode, json, body: response.body }
 }
 
@@ -701,18 +800,24 @@ function nativeCrashPlan(harness, {
   branch1Text,
 }) {
   const events = harness.sourceSession.events
+  const nodes = harness.sourceSession.surface.nodes
   const index = indexEvents(events)
+  const targetRecord = [...harness.records.values()].find(record => (
+    record.branch1s.some(branch1 => branch1.messageId === targetPromptMessageId)
+    || record.branch1s.some(branch1 => branch1.branch2s.some(branch2 => branch2.messageId === targetAssistantMessageId))
+  ))
+  const promptId = targetRecord?.userMessageId ?? targetPromptMessageId
+  const assistantId = targetRecord?.assistantMessageId ?? targetAssistantMessageId
   const promptEvent = events.find(item => (
-    item.type === 'user/message' && item.data?.id === targetPromptMessageId
+    item.type === 'user/message' && item.data?.id === promptId && nodes.includes(item.seq)
   ))
   const assistantEvent = events.find(item => (
-    item.type === 'assistant/message' && item.data?.message?.id === targetAssistantMessageId
+    item.type === 'assistant/message' && item.data?.message?.id === assistantId && nodes.includes(item.seq)
   ))
   assert.ok(promptEvent, 'native crash fixture prompt exists')
   assert.ok(assistantEvent, 'native crash fixture assistant exists')
-  const previous = [...harness.records.values()]
-    .find(record => record.userMessageId === targetPromptMessageId)
-  const nodes = harness.sourceSession.surface.nodes
+  const previous = targetRecord
+    ?? [...harness.records.values()].find(record => record.userMessageId === targetPromptMessageId)
   const startIndex = nodes.indexOf(promptEvent.seq)
   assert.notEqual(startIndex, -1, 'native crash fixture prompt is on the surface')
   const shadowed = nodes.slice(startIndex)
@@ -914,7 +1019,10 @@ function withInterruptedClosers(events) {
 }
 
 function recordForPromptMessage(harness, messageId) {
-  return [...harness.records.values()].find(record => record.userMessageId === messageId)
+  return [...harness.records.values()].find(record => (
+    record.userMessageId === messageId
+    || record.branch1s.some(branch1 => branch1.messageId === messageId)
+  ))
 }
 
 async function setupNativeCrashHarnessWithPriorVersion() {
@@ -1072,7 +1180,7 @@ test('switching an answer version replays a virtual unfinished descendant', asyn
   const switched = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 1 })
   assert.equal(switched.status, 200)
   const replayed = Object.values(switched.json.state.messages)
-    .filter(message => message.role === 'user' && message.turn > 1)
+    .filter(message => message.role === 'user' && message.turn > 1 && message.text !== 'first prompt')
   assert.equal(replayed.length, 2)
   const secondPrompt = replayed.find(message => message.text === 'second prompt')
   const errorPrompt = replayed.find(message => message.text === 'error prompt')
@@ -1208,24 +1316,28 @@ test('editing a user prompt creates branch1 and keeps the reply as branch2', asy
   assert.equal(harness.records.size, 2)
 
   const records = variantRecords(harness.sourceSession)
-  assert.equal(records.length, 1)
+  assert.equal(records.length, 2)
   const targets = records[0].data.targets
   assert.deepEqual(targets, [
     { seq: 3, messageId: 'u1', text: 'edited first prompt' },
     { seq: 4, messageId: 'a1', text: 'first answer' },
   ])
-  // The raw event is untouched; only the derived message changes.
+  // The original event remains in the log; the active path is a new real turn.
   assert.equal(harness.sourceSession.events.find(item => item.seq === 3).data.content[0].text, 'first prompt')
   assert.equal(JSON.stringify(harness.sourceSession.events.slice(0, 13)), before)
   const derived = harness.sourceSession.deriveMessages()
-  assert.equal(derived.find(message => message.id === 'u1').content[0].text, 'edited first prompt')
-  assert.equal(derived.find(message => message.id === 'a1').content[1].text, 'first answer')
-  const record = [...harness.records.values()].find(entry => entry.userMessageId === 'u1')
+  assert.equal(derived.some(message => message.role === 'user' && message.content[0]?.text === 'edited first prompt'), true)
+  assert.equal(
+    derived.find(message => message.role === 'user' && message.content[0]?.text === 'edited first prompt').content[0].text,
+    'edited first prompt',
+  )
+  assert.equal(derived.find(message => message.role === 'assistant').content[1].text, 'first answer')
+  const record = harness.records.get('s1:3')
   assert.ok(record)
   assert.equal(record.branch1s.length, 2)
   assert.equal(record.branch1s[1].branch2s.length, 1)
   assert.equal(record.branch1s[1].branch2s[0].kind, 'copy')
-  const turn2 = [...harness.records.values()].find(entry => entry.userMessageId === 'u2')
+  const turn2 = harness.records.get('s1:9')
   assert.equal(turn2.parentBranch2Id, record.branch1s[0].activeBranch2Id)
 })
 
@@ -1244,12 +1356,12 @@ test('editing an assistant reply creates branch2 under the active branch1', asyn
   assert.deepEqual(result.json.state.messages.a1.branch2, { index: 2, total: 2 })
   assert.deepEqual(result.json.state.messages.u1.branch1, { index: 1, total: 1 })
   const derived = harness.sourceSession.deriveMessages()
-  const assistant = derived.find(message => message.id === 'a1')
+  const assistant = derived.find(message => message.role === 'assistant')
   assert.equal(assistant.content[0].type, 'reasoning')
   assert.equal(assistant.content[1].text, 'rewritten first answer')
-  assert.equal(Object.prototype.hasOwnProperty.call(assistant.source, 'replayState'), true)
+  assert.equal(Object.prototype.hasOwnProperty.call(assistant.source, 'replayState'), false)
   assert.equal(harness.sessions.size, 1)
-  const record = [...harness.records.values()].find(entry => entry.userMessageId === 'u1')
+  const record = harness.records.get('s1:3')
   assert.equal(record.branch1s[0].branch2s.length, 2)
   assert.equal(record.branch1s[0].branch2s[1].kind, 'edit')
 })
@@ -1281,13 +1393,12 @@ test('editing a user prompt can immediately regenerate through the native agent 
   assert.equal(finished.json.generation.error, undefined)
   assert.deepEqual(finished.json.generation.result.branch1, { index: 2, total: 2 })
   assert.deepEqual(finished.json.generation.result.branch2, { index: 1, total: 1 })
-  assert.equal(finished.json.messages.u1, undefined)
-  assert.equal(finished.json.messages.a1, undefined)
   assert.equal(finished.json.messages['u-native-1'].text, 'edited first prompt')
   assert.deepEqual(finished.json.messages['u-native-1'].branch1, { index: 2, total: 2 })
   assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
   assert.deepEqual(finished.json.messages['a-native-1'].branch2, { index: 1, total: 1 })
-  assert.deepEqual(finished.json.hiddenTurns, [1, 2])
+  assert.deepEqual(finished.json.hiddenTurns, [2, 3])
+  assert.equal(finished.json.supersededTurns.includes(1), true)
   assert.equal(finished.json.messages.u2, undefined)
   assert.equal(finished.json.messages.a2, undefined)
 
@@ -1375,7 +1486,7 @@ test('automatic regeneration after an edit replaces the first reply on the direc
   assert.equal(harness.nativeRequests.length, 0)
   assert.equal(harness.llmCalls.length, 1)
 
-  const record = [...harness.records.values()].find(entry => entry.userMessageId === 'u1')
+  const record = harness.records.get('s1:3')
   assert.ok(record)
   assert.deepEqual(record.branch1s[1].branch2s.map(entry => entry.text), ['regenerated answer'])
   assert.deepEqual(record.branch1s[1].branch2s.map(entry => entry.kind), ['regenerate'])
@@ -1423,7 +1534,8 @@ test('branch1 switches update the user prompt and the active branch2 list', asyn
   assert.equal(secondBack.json.index, 1)
   assert.equal(secondBack.json.total, 2)
   assert.equal(secondBack.json.state.messages.a1.text, 'first answer')
-  assert.equal(harness.sourceSession.deriveMessages().find(message => message.id === 'a1').content[1].text, 'first answer')
+  const activeReply = harness.sourceSession.deriveMessages().find(message => message.role === 'assistant')
+  assert.equal(activeReply.content[1].text, 'first answer')
 })
 
 test('branch1 switching swaps the whole descendant path of a turn', async () => {
@@ -1438,7 +1550,7 @@ test('branch1 switching swaps the whole descendant path of a turn', async () => 
   assert.deepEqual(edited.json.state.hiddenTurns, [2])
   assert.equal(harness.records.size, 2)
 
-  const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  const turn1 = harness.records.get('s1:3')
   const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
   assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
 
@@ -1449,11 +1561,9 @@ test('branch1 switching swaps the whole descendant path of a turn', async () => 
   const restored = Object.values(back.json.state.messages)
   assert.equal(restored.some(message => message.role === 'user' && message.text === 'second prompt'), true)
   assert.equal(restored.some(message => message.role === 'assistant' && message.text === 'second answer'), true)
-  assert.equal(back.json.state.messages.u2, undefined)
-  assert.equal(back.json.state.messages.a2, undefined)
   assert.deepEqual(back.json.state.hiddenTurns, [2])
   assert.equal(harness.records.size, 2)
-  assert.equal([...harness.records.values()].some(record => record.userMessageId === 'u2'), false)
+  assert.equal([...harness.records.values()].some(record => record.userMessageId === 'u2'), true)
   assert.equal(harness.sourceSession.deriveMessages().some(message => (
     message.role === 'user' && message.content[0]?.text === 'second prompt'
   )), true)
@@ -1504,7 +1614,7 @@ test('unchanged text still creates new user and assistant versions', async () =>
   assert.deepEqual(finished.json.messages.a1.branch2, { index: 1, total: 1 })
   assert.equal(finished.json.messages.u2, undefined)
   assert.equal(userHarness.llmCalls.length, 1)
-  const userRecord = [...userHarness.records.values()].find(entry => entry.userMessageId === 'u1')
+  const userRecord = userHarness.records.get('s1:3')
   assert.ok(userRecord)
   assert.equal(userRecord.branch1s.length, 2)
   assert.deepEqual(userRecord.branch1s.map(entry => entry.text), ['first prompt', 'first prompt'])
@@ -1536,8 +1646,9 @@ test('regenerate uses the active prefix and adds a branch2 without a new session
   assert.deepEqual(call.messages.map(message => String(message.id)), ['s', 'u1', 'a1', 'u2'])
   const record = harness.sourceSession.events.find(item => item.seq === 13)
   assert.equal(record.type, VARIANT_RECORD_TYPE)
-  assert.equal(harness.sourceSession.events.filter(item => item.type === 'turn/start').length, 2)
-  assert.equal(harness.sourceSession.deriveMessages().find(message => message.id === 'a2').content[0].text, 'regenerated answer')
+  assert.equal(harness.sourceSession.events.filter(item => item.type === 'turn/start').length, 3)
+  const activeAssistant = harness.sourceSession.deriveMessages().filter(message => message.role === 'assistant').at(-1)
+  assert.equal(activeAssistant.content[0].text, 'regenerated answer')
 })
 
 test('direct regeneration of an earlier turn hides its descendant path', async () => {
@@ -1625,7 +1736,7 @@ test('a later message attaches to the branch selected when it was sent', async (
     sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
   })
   assert.equal(edited.status, 200)
-  const root = [...harness.records.values()].find(record => record.userMessageId === 'u1')
+  const root = harness.records.get('s1:3')
   const originalRoot = root.branch1s[0]
   const selectedBranch1 = root.branch1s.find(branch1 => branch1.id === root.activeBranch1Id)
   const selectedReply = selectedBranch1.branch2s.find(branch2 => branch2.id === selectedBranch1.activeBranch2Id)
@@ -1646,7 +1757,9 @@ test('a later message attaches to the branch selected when it was sent', async (
   assert.equal(followEdit.json.state.messages.u2, undefined)
   assert.equal(followEdit.json.state.messages['u-follow'].text, 'follow under branch edited')
   assert.equal(harness.records.size, 3)
-  const follow = [...harness.records.values()].find(record => record.userMessageId === 'u-follow')
+  const follow = [...harness.records.values()].find(record => (
+    record.branch1s.some(branch1 => branch1.text === 'follow under branch edited')
+  ))
   assert.equal(follow.parentBranch2Id, selectedReply.id)
   assert.equal(follow.branch1s.length, 2)
 
@@ -1678,9 +1791,9 @@ test('legacy branchless turns are linked in their visible order', async () => {
   })
   assert.equal(edited.status, 200)
   assert.equal(harness.records.size, 3)
-  const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
-  const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
-  const turn3 = [...harness.records.values()].find(record => record.userMessageId === 'u3')
+  const turn1 = harness.records.get('s1:3')
+  const turn2 = harness.records.get('s1:9')
+  const turn3 = harness.records.get('s1:15')
   assert.equal(turn1.parentBranch2Id, null)
   assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
   assert.equal(turn3.parentBranch2Id, turn2.branch1s[0].activeBranch2Id)
@@ -1736,13 +1849,13 @@ test('a legacy hidden exchange upgrades its hidden flag to the selected version 
   const activeAnswer = activeBranch2Of(activeQuestion)
   const legacy = { ...target, version: 3, hidden: true }
   delete legacy.hiddenPairs
-  harness.records.set('s1:9', legacy)
+  harness.records.set(target.id, legacy)
   const before = await getState(harness, 's1')
   assert.equal(before.json.messages.u2.hidden, true)
   assert.equal(before.json.messages.a2.hidden, true)
   const noop = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a2', index: 2 })
   assert.equal(noop.status, 200)
-  const migrated = harness.records.get('s1:9')
+  const migrated = harness.records.get(target.id)
   assert.equal(migrated.version, 4)
   assert.deepEqual(hiddenPairsOf(migrated), [{
     branch1Id: activeQuestion.id,
@@ -1764,8 +1877,10 @@ test('regeneration sees only the selected descendant path', async () => {
   assert.equal(result.status, 200)
   await waitForGeneration(harness, 's1')
   const call = harness.llmCalls[0]
-  const earlier = call.messages.find(message => String(message.id) === 'a1')
-  assert.equal(earlier.content[1].text, 'earlier edited answer')
+  const earlier = call.messages.find(message => (
+    message.role === 'assistant' && message.content.some(block => block.text === 'earlier edited answer')
+  ))
+  assert.ok(earlier)
   assert.equal(call.messages.some(message => JSON.stringify(message).includes('second prompt')), false)
   assert.equal(call.messages.some(message => String(message.id) === 'u-follow'), true)
 })
@@ -1821,11 +1936,12 @@ test('a failed direct regenerate is preserved as an unfinished version', async (
   assert.equal(finished.json.generation.pending, false)
   assert.equal(finished.json.generation.error.code, 'regenerate-failed')
   assert.equal(finished.json.generation.result.branch2.total, 2)
-  assert.equal(finished.json.messages.a2.text, '')
-  assert.deepEqual(finished.json.messages.a2.branch2, { index: 2, total: 2 })
+  assert.equal(finished.json.messages.a2, undefined)
+  assert.equal(finished.json.messages.u2.unfinished, true)
+  assert.deepEqual(finished.json.messages.u2.branch2, { index: 2, total: 2 })
   assert.equal(harness.records.size, 2)
-  const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
-  const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u2')
+  const turn1 = harness.records.get('s1:3')
+  const turn2 = harness.records.get('s1:9')
   assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
   assert.equal(turn2.branch1s[0].branch2s.length, 2)
   assert.equal(turn2.branch1s[0].branch2s[1].kind, 'unfinished')
@@ -1897,7 +2013,6 @@ test('native regenerate uses the official agent loop and saves the answer as a b
   assert.deepEqual(finished.json.generation.result.branch2, { index: 2, total: 2 })
   assert.deepEqual(finished.json.hiddenTurns, [2])
   assert.equal(finished.json.messages.u2, undefined)
-  assert.equal(finished.json.messages.a2, undefined)
   assert.equal(finished.json.messages['u-native-1'].role, 'user')
   assert.equal(finished.json.messages['u-native-1'].text, 'second prompt')
   assert.equal(finished.json.messages['a-native-1'].role, 'assistant')
@@ -1964,7 +2079,6 @@ test("native regeneration keeps an old answer's descendant path under that answe
   assert.equal(finished.json.generation.error, undefined)
   assert.deepEqual(finished.json.generation.result.branch2, { index: 2, total: 2 })
   assert.equal(finished.json.messages.u1, undefined)
-  assert.equal(finished.json.messages.a1, undefined)
   assert.equal(finished.json.messages.u2, undefined)
   assert.equal(finished.json.messages.a2, undefined)
   assert.equal(finished.json.messages['u-native-1'].text, 'first prompt')
@@ -2054,7 +2168,7 @@ test('a file-attached prompt keeps the direct regenerator without native streami
   assert.equal(harness.nativeRequests.length, 0)
   assert.equal(harness.llmCalls.length, 1)
   assert.equal(finished.json.messages.a2.text, 'regenerated answer')
-  assert.equal(harness.sourceSession.events.some(item => item.surfaceOp?.op === 'replace'), false)
+  assert.equal(harness.sourceSession.events.some(item => item.surfaceOp?.op === 'replace'), true)
 })
 
 test('native regeneration does not re-materialize old descendants under the new answer', async () => {
@@ -2744,14 +2858,16 @@ test('deleting only a version with later messages promotes the child and merges 
   assert.equal(originalChild.parentBranch2Id, originalAnswer)
   const state = await getState(harness, 's1')
   assert.deepEqual(Object.keys(state.json.messages).sort(), ['a1', 'a4', 'u1', 'u4'])
-  assert.equal(state.json.hiddenTurns.includes(2), true)
+  assert.equal(state.json.hiddenTurns.includes(targetBefore.turn), true)
   const derived = JSON.stringify(harness.sourceSession.deriveMessages())
   assert.equal(derived.includes('fourth prompt'), true)
   assert.equal(derived.includes('second prompt'), false)
   const carrier = harness.sourceSession.events.at(-1)
   assert.equal(carrier.data.source.kind, SOURCE_KIND)
-  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: 9, endSeq: 10 })
-  assert.deepEqual(carrier.data.source.deletedTurns, [2])
+  assert.deepEqual(carrier.surfaceOp, {
+    op: 'replace', startSeq: targetBefore.userSeq, endSeq: targetBefore.assistantSeq,
+  })
+  assert.deepEqual(carrier.data.source.deletedTurns, [targetBefore.turn])
   const followUp = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a4', index: 1 })
   assert.equal(followUp.status, 200)
 })
@@ -2787,7 +2903,9 @@ test('deleting the current version and its descendants keeps sibling versions an
   assert.equal([...harness.records.values()].some(record => record.id === copiedThird.id), false)
   assert.equal(harness.records.size, 2)
   const state = await getState(harness, 's1')
-  assert.equal(state.json.messages.a2.text, 'edited second answer')
+  assert.equal(Object.values(state.json.messages).some(message => (
+    message.role === 'assistant' && message.text === 'edited second answer'
+  )), true)
   assert.equal(Object.values(state.json.messages).some(message => message.text === 'third prompt'), false)
   const derived = JSON.stringify(harness.sourceSession.deriveMessages())
   assert.equal(derived.includes('edited second answer'), true)
@@ -3045,7 +3163,7 @@ test('a pending native operation without a mask only retires its journal', async
   )), false)
   const target = recordForPromptMessage(restarted, 'u2')
   assert.ok(target)
-  assert.equal(target.id, 's1:9')
+  assert.equal(target.id, plan.previousKey)
   assert.equal(activeBranch1Of(target).branch2s.length, 2)
   assertUniqueBranchParents(restarted)
   await selectVisibleBranch1Noop(restarted, 'second prompt')
@@ -3746,4 +3864,53 @@ test('a crash midway through a root rollback replay keeps the old root versions'
   assert.equal(laterPrompts.length, 0)
   assertUniqueBranchParents(restarted)
   await selectVisibleBranch1Noop(restarted, 'first prompt')
+})
+
+test('a reply switch materializes the selected text, id, usage and branch timestamp', async () => {
+  const harness = createHarness()
+  const initial = await getState(harness, 's1')
+  assert.equal(initial.json.messages.a2.createdAt, 10)
+  const record = harness.records.get('s1:9')
+  const summary = { uncachedInputTokens: 100, outputTokens: 20, totalTokens: 120 }
+  const withUsage = structuredClone(record)
+  activeBranch2Of(activeBranch1Of(withUsage)).usage = summary
+  harness.records.set(record.id, withUsage)
+
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  const editedState = await getState(harness, 's1')
+  const editedReply = Object.values(editedState.json.messages)
+    .find(message => message.role === 'assistant' && message.text === 'edited second answer')
+  assert.ok(editedReply)
+  assert.notEqual(editedReply.createdAt, 10)
+
+  const back = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 1,
+  })
+  assert.equal(back.status, 200)
+  const activeReply = Object.entries(back.json.state.messages)
+    .find(([, message]) => message.role === 'assistant' && message.text === 'second answer')
+  assert.ok(activeReply)
+  const [activeId, active] = activeReply
+  assert.equal(activeId, 'a2')
+  assert.equal(active.createdAt, 10)
+  assert.equal(active.nativeText, 'second answer')
+
+  const nodes = harness.sourceSession.surface.nodes
+  const activeAssistantEvents = harness.sourceSession.events.filter(event => (
+    event.type === 'assistant/message'
+    && nodes.includes(event.seq)
+    && event.data?.message?.id === activeId
+  ))
+  assert.equal(activeAssistantEvents.length, 1)
+  const raw = activeAssistantEvents[0]
+  assert.notEqual(raw.time, active.createdAt)
+  assert.deepEqual(raw.data.message.content, [{ type: 'text', text: 'second answer' }])
+  assert.deepEqual(raw.data.usage, {
+    inputTokens: 100, outputTokens: 20, totalTokens: 120,
+  })
+  assert.equal(JSON.stringify(harness.sourceSession.deriveMessages()).includes('edited second answer'), false)
+  assert.equal(back.json.state.supersededTurns.length > 0, true)
 })

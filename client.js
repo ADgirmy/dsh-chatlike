@@ -22,6 +22,8 @@ window.__ModuleLoader__.load({
       'branch.next': 'Next version',
       'branch.label': '{index}/{total}',
       'branch.current': 'Version {index} of {total}',
+      'clock.md': '{m}/{d}',
+      'clock.ymd': '{y}/{m}/{d}',
       'edit.title.user': 'Edit user message',
       'edit.title.assistant': 'Edit model reply',
       'edit.caution.user': 'Saving regenerates the reply and may use tools, with real side effects.',
@@ -104,6 +106,8 @@ window.__ModuleLoader__.load({
       'branch.next': '下一个版本',
       'branch.label': '{index}/{total}',
       'branch.current': '第 {index} 个版本，共 {total} 个',
+      'clock.md': '{m}月{d}日',
+      'clock.ymd': '{y}年{m}月{d}日',
       'edit.title.user': '编辑用户消息',
       'edit.title.assistant': '编辑模型回复',
       'edit.caution.user': '保存后会重新生成回答，可能调用工具并产生实际副作用。',
@@ -461,7 +465,10 @@ window.__ModuleLoader__.load({
           error: null,
           busy: data?.busy === true,
           writable: data?.writable === true,
-          hiddenTurns: Array.isArray(data?.hiddenTurns) ? [...data.hiddenTurns] : [],
+          hiddenTurns: [...new Set([
+            ...(Array.isArray(data?.hiddenTurns) ? data.hiddenTurns : []),
+            ...(Array.isArray(data?.supersededTurns) ? data.supersededTurns : []),
+          ])].sort((a, b) => a - b),
           messages: data?.messages !== null && typeof data?.messages === 'object' ? data.messages : {},
           generation: data?.generation !== null && typeof data?.generation === 'object' ? data.generation : null,
         }
@@ -922,6 +929,17 @@ window.__ModuleLoader__.load({
       return undefined
     }
 
+    function formatBranchClock(ms, t, now = Date.now()) {
+      const date = new Date(ms)
+      const current = new Date(now)
+      const clock = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+      if (date.getFullYear() === current.getFullYear()
+        && date.getMonth() === current.getMonth()
+        && date.getDate() === current.getDate()) return clock
+      const params = { y: date.getFullYear(), m: date.getMonth() + 1, d: date.getDate() }
+      return `${t(date.getFullYear() === current.getFullYear() ? 'clock.md' : 'clock.ymd', params)} ${clock}`
+    }
+
     function useVariantPatch({ id, sessionId, role, nodeKey, activeText, nativeText }) {
       const enabled = typeof nodeKey === 'string' && nodeKey !== ''
         && typeof activeText === 'string' && typeof nativeText === 'string'
@@ -937,9 +955,12 @@ window.__ModuleLoader__.load({
       }, [id, enabled, sessionId, role, nodeKey, activeText, nativeText])
     }
 
-    function VariantPatchBridge({ sessionId, role, messageId, activeText, nativeText, useChat }) {
+    function VariantPatchBridge({
+      sessionId, role, messageId, activeText, nativeText, displayTime, useChat, t,
+    }) {
       const chatHook = typeof useChat === 'function' ? useChat : useNoopChat
       const nodeKey = chatHook(snapshot => findChatNodeKey(snapshot, role, messageId))
+      const timeAnchor = useRef(null)
       useVariantPatch({
         id: `${sessionId}:${role}:${messageId}`,
         sessionId,
@@ -948,7 +969,21 @@ window.__ModuleLoader__.load({
         activeText,
         nativeText,
       })
-      return null
+      useEffect(() => {
+        const anchor = timeAnchor.current
+        if (anchor === null || typeof displayTime !== 'number') return
+        const row = anchor.closest('[data-clock]')
+        if (row === null) return
+        const target = row.querySelector(
+          row.getAttribute('data-clock') === 'start' ? '[class*="timeStart"]' : '[class*="timeEnd"]',
+        )
+        if (target === null) return
+        const label = formatBranchClock(displayTime, t)
+        if (target.textContent !== label) target.textContent = label
+      }, [displayTime, nodeKey, t])
+      return typeof displayTime === 'number'
+        ? h('span', { ref: timeAnchor, hidden: true, 'aria-hidden': 'true' })
+        : null
     }
 
     function Icon({ children }) {
@@ -1133,16 +1168,16 @@ window.__ModuleLoader__.load({
             onClick: startEdit,
           }, h(EditIcon)),
           hidden ? h(HiddenTag, { t }) : null,
-          info.text !== info.nativeText
-            ? h(VariantPatchBridge, {
-              sessionId,
-              role: 'user',
-              messageId,
-              activeText: info.text,
-              nativeText: info.nativeText,
-              useChat,
-            })
-            : null,
+          h(VariantPatchBridge, {
+            sessionId,
+            role: 'user',
+            messageId,
+            activeText: info.text,
+            nativeText: info.nativeText,
+            displayTime: info.createdAt,
+            useChat,
+            t,
+          }),
         ),
       )
     }
@@ -1269,16 +1304,16 @@ window.__ModuleLoader__.load({
               onClick: startDelete,
             }, h(TrashIcon))
             : null,
-          info.text !== info.nativeText
-            ? h(VariantPatchBridge, {
-              sessionId,
-              role: 'assistant',
-              messageId,
-              activeText: info.text,
-              nativeText: info.nativeText,
-              useChat,
-            })
-            : null,
+          h(VariantPatchBridge, {
+            sessionId,
+            role: 'assistant',
+            messageId,
+            activeText: info.text,
+            nativeText: info.nativeText,
+            displayTime: info.createdAt,
+            useChat,
+            t,
+          }),
         ),
       )
     }
@@ -1331,6 +1366,12 @@ window.__ModuleLoader__.load({
           .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
           .finally(() => { setRegenerating(false) })
       }
+      const switchBranch2 = (index) => {
+        if (locked) return
+        controller.selectBranch2(userMessageId, index)
+          .then((result) => { showResultWarnings(notice, result, t) })
+          .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
+      }
       const startDelete = () => {
         if (locked || info.canDelete !== true) return
         dialog.set({
@@ -1348,35 +1389,40 @@ window.__ModuleLoader__.load({
         ? t('error.hiddenRegenerate')
         : locked ? busyTitle : undefined
       const deleteDescription = locked ? busyTitle : undefined
-      return h('span', { className: 'dshcl-actions' },
-        hidden ? h(HiddenTag, { t }) : null,
-        info.unfinished === true ? h(UnfinishedTag, { t }) : null,
-        hidden || info.canHide === true
-          ? h(IconButton, {
-            label: hidden ? t('action.showTurn') : t('action.hideTurn'),
-            description: hideDescription,
-            disabled: locked || (!hidden && info.canHide !== true),
-            ongoing: hidden,
-            onClick: toggleHidden,
-          }, hidden ? h(EyeIcon) : h(EyeOffIcon))
+      return h(React.Fragment, null,
+        info.branch2 !== undefined && info.branch2.total > 1
+          ? h(BranchSwitcher, { info: info.branch2, onSwitch: switchBranch2, disabled: locked, t })
           : null,
-        info.unfinished === true
-          ? h(IconButton, {
-            label: t('action.retry'),
-            description: retryDescription,
-            disabled: locked || hidden,
-            ongoing: regenerating,
-            onClick: startRegenerate,
-          }, h(RegenerateIcon))
-          : null,
-        info.canDelete === true
-          ? h(IconButton, {
-            label: t('action.deleteTurn'),
-            description: deleteDescription,
-            disabled: locked,
-            onClick: startDelete,
-          }, h(TrashIcon))
-          : null,
+        h('span', { className: 'dshcl-actions' },
+          hidden ? h(HiddenTag, { t }) : null,
+          info.unfinished === true ? h(UnfinishedTag, { t }) : null,
+          hidden || info.canHide === true
+            ? h(IconButton, {
+              label: hidden ? t('action.showTurn') : t('action.hideTurn'),
+              description: hideDescription,
+              disabled: locked || (!hidden && info.canHide !== true),
+              ongoing: hidden,
+              onClick: toggleHidden,
+            }, hidden ? h(EyeIcon) : h(EyeOffIcon))
+            : null,
+          info.unfinished === true
+            ? h(IconButton, {
+              label: t('action.retry'),
+              description: retryDescription,
+              disabled: locked || hidden,
+              ongoing: regenerating,
+              onClick: startRegenerate,
+            }, h(RegenerateIcon))
+            : null,
+          info.canDelete === true
+            ? h(IconButton, {
+              label: t('action.deleteTurn'),
+              description: deleteDescription,
+              disabled: locked,
+              onClick: startDelete,
+            }, h(TrashIcon))
+            : null,
+        ),
       )
     }
 

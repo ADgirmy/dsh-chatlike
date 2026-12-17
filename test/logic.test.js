@@ -357,7 +357,7 @@ test('exchange records contain branch1s and their branch2 variants', () => {
   assert.equal(exchange.parentBranch2Id, null)
   assert.equal(activeBranch1Of(exchange).text, 'first prompt')
   assert.deepEqual(activeBranch1Of(exchange).branch2s, [{
-    id: 'b2-a', kind: 'original', text: 'first answer', createdAt: 100,
+    id: 'b2-a', kind: 'original', text: 'first answer', createdAt: 100, messageId: 'a1',
   }])
 
   const secondAnswer = addBranch2(exchange, {
@@ -372,7 +372,7 @@ test('exchange records contain branch1s and their branch2 variants', () => {
   assert.equal(secondPrompt.branch1s.length, 2)
   assert.equal(activeBranch1Of(secondPrompt).id, 'b1-b')
   assert.deepEqual(activeBranch1Of(secondPrompt).branch2s, [{
-    id: 'b2-c', kind: 'copy', text: 'second answer', createdAt: 120,
+    id: 'b2-c', kind: 'copy', text: 'second answer', createdAt: 120, messageId: 'b2-c',
   }])
   // The source branch1 keeps its own answer list.
   assert.equal(secondPrompt.branch1s[0].branch2s.length, 2)
@@ -395,7 +395,7 @@ test('exchange records contain branch1s and their branch2 variants', () => {
     now: 150,
   })
   assert.deepEqual(activeBranch1Of(replaced).branch2s, [{
-    id: 'b2-d', kind: 'regenerate', text: 'regenerated answer for second prompt', createdAt: 150,
+    id: 'b2-d', kind: 'regenerate', text: 'regenerated answer for second prompt', createdAt: 150, messageId: 'b2-d',
   }])
   assert.equal(activeBranch1Of(replaced).activeBranch2Id, 'b2-d')
   assert.equal(secondPrompt.branch1s[1].branch2s[0].id, 'b2-c')

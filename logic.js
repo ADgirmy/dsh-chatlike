@@ -335,6 +335,7 @@ export function pathSwitchCarrier(input) {
       targetAssistantSeq: input.targetAssistantSeq,
       targetTurn: input.targetTurn,
       maskedTurns: [...input.maskedTurns],
+      ...(input.supersededTurns === undefined ? {} : { supersededTurns: [...input.supersededTurns] }),
     },
   }
 }
@@ -368,6 +369,20 @@ export function hiddenTurns(events) {
       for (const value of source.maskedTurns) {
         if (typeof value === 'number' && Number.isInteger(value) && value > 0) turns.add(value)
       }
+    }
+  }
+  return [...turns].sort((a, b) => a - b)
+}
+
+/** Superseded version rows hidden in addition to the masked turn paths. */
+export function supersededTurns(events) {
+  const turns = new Set()
+  for (const event of events) {
+    if (event.type !== 'user/message') continue
+    const source = event.data?.source
+    if (source?.kind !== SHADOW_SOURCE_KIND || !Array.isArray(source?.supersededTurns)) continue
+    for (const value of source.supersededTurns) {
+      if (typeof value === 'number' && Number.isInteger(value) && value > 0) turns.add(value)
     }
   }
   return [...turns].sort((a, b) => a - b)
@@ -806,11 +821,17 @@ function parseBranch2(record, label) {
   const kind = typeof record.kind === 'string' && BRANCH2_KINDS.has(record.kind)
     ? record.kind
     : (() => { throw new LogicError('invalid-exchange-record', `${label}.kind is invalid`) })()
+  const messageId = record.messageId === undefined ? undefined : requireString(record.messageId, `${label}.messageId`)
+  if (record.usage !== undefined && !isRecord(record.usage)) {
+    throw new LogicError('invalid-exchange-record', `${label}.usage must be an object`)
+  }
   return {
     id,
     kind,
     text: requireTextString(record.text, `${label}.text`),
     createdAt: requireTime(record.createdAt, `${label}.createdAt`),
+    ...(messageId === undefined ? {} : { messageId }),
+    ...(record.usage === undefined ? {} : { usage: structuredClone(record.usage) }),
   }
 }
 
@@ -819,6 +840,7 @@ function parseBranch1(record, label) {
   const id = requireString(record.id, `${label}.id`)
   const text = requireTextString(record.text, `${label}.text`)
   const createdAt = requireTime(record.createdAt, `${label}.createdAt`)
+  const messageId = record.messageId === undefined ? undefined : requireString(record.messageId, `${label}.messageId`)
   if (!Array.isArray(record.branch2s) || record.branch2s.length === 0) {
     throw new LogicError('invalid-exchange-record', `${label}.branch2s must be nonempty`)
   }
@@ -827,7 +849,11 @@ function parseBranch1(record, label) {
   if (!branch2s.some(entry => entry.id === activeBranch2Id)) {
     throw new LogicError('invalid-exchange-record', `${label}.activeBranch2Id does not name a branch2`)
   }
-  return { id, text, createdAt, activeBranch2Id, branch2s }
+  return {
+    id, text, createdAt,
+    ...(messageId === undefined ? {} : { messageId }),
+    activeBranch2Id, branch2s,
+  }
 }
 
 function parseHiddenPairs(branch1s, value) {
@@ -922,7 +948,7 @@ export function createExchangeRecord(input) {
   const {
     id, sessionId, turn, userSeq, userMessageId, assistantSeq, assistantMessageId,
     userText, assistantText, branch1Id, branch2Id, branch2Kind = 'original',
-    parentBranch2Id = null, now,
+    parentBranch2Id = null, usage, now, userTime = now, assistantTime = now,
   } = input
   const record = {
     version: EXCHANGE_VERSION,
@@ -940,13 +966,31 @@ export function createExchangeRecord(input) {
     hiddenPairs: [],
     branch1s: [{
       id: branch1Id,
+      messageId: userMessageId,
       text: userText,
-      createdAt: now,
+      createdAt: userTime,
       activeBranch2Id: branch2Id,
-      branch2s: [{ id: branch2Id, kind: branch2Kind, text: assistantText, createdAt: now }],
+      branch2s: [{
+        id: branch2Id,
+        kind: branch2Kind,
+        text: assistantText,
+        createdAt: assistantTime,
+        messageId: assistantMessageId,
+        ...(usage === undefined ? {} : { usage }),
+      }],
     }],
   }
   return parseExchangeRecord(record)
+}
+
+/** Stable host message id for one user prompt version. */
+export function branch1MessageId(branch1) {
+  return branch1?.messageId ?? `chatlike-user:${branch1?.id}`
+}
+
+/** Stable host message id for one assistant reply version. */
+export function branch2MessageId(branch2) {
+  return branch2?.messageId ?? `chatlike-assistant:${branch2?.id}`
 }
 
 /** The selected branch1 of one valid exchange record. */
@@ -1073,7 +1117,7 @@ export function selectBranch2(exchange, index, now = Date.now()) {
  * with one copy of the source branch1's currently selected branch2 answer.
  */
 export function addBranch1(exchange, input) {
-  const { id, branch2Id, text, now = Date.now() } = input
+  const { id, branch2Id, text, now = Date.now(), userMessageId, branch2MessageId: copiedAssistantMessageId } = input
   const next = structuredClone(exchange)
   const source = activeBranch1Of(next)
   const sourceBranch2 = activeBranch2Of(source)
@@ -1082,10 +1126,18 @@ export function addBranch1(exchange, input) {
   }
   next.branch1s.push({
     id,
+    messageId: userMessageId ?? id,
     text,
     createdAt: now,
     activeBranch2Id: branch2Id,
-    branch2s: [{ id: branch2Id, kind: 'copy', text: sourceBranch2.text, createdAt: now }],
+    branch2s: [{
+      id: branch2Id,
+      kind: 'copy',
+      text: sourceBranch2.text,
+      createdAt: now,
+      messageId: copiedAssistantMessageId ?? branch2Id,
+      ...(sourceBranch2.usage === undefined ? {} : { usage: structuredClone(sourceBranch2.usage) }),
+    }],
   })
   next.activeBranch1Id = id
   next.updatedAt = now
@@ -1094,14 +1146,21 @@ export function addBranch1(exchange, input) {
 
 /** Add a branch2 (an edited or regenerated reply) under the active branch1 and select it. */
 export function addBranch2(exchange, input) {
-  const { id, text, kind, now = Date.now() } = input
+  const { id, text, kind, now = Date.now(), messageId, usage } = input
   if (!BRANCH2_KINDS.has(kind) || kind === 'original' || kind === 'copy') {
     throw new LogicError('invalid-branch', 'a new branch2 must be an edit or a regenerated answer')
   }
   const next = structuredClone(exchange)
   const branch1 = activeBranch1Of(next)
   if (branch1 === undefined) throw new LogicError('invalid-branch', 'the exchange has no active branch1')
-  branch1.branch2s.push({ id, kind, text, createdAt: now })
+  branch1.branch2s.push({
+    id,
+    kind,
+    text,
+    createdAt: now,
+    messageId: messageId ?? id,
+    ...(usage === undefined ? {} : { usage }),
+  })
   branch1.activeBranch2Id = id
   next.updatedAt = now
   return next
@@ -1113,7 +1172,7 @@ export function addBranch2(exchange, input) {
  * slots rather than append another reply version.
  */
 export function replaceBranch2(exchange, input) {
-  const { branch1Id, branch2Id, id, text, kind, now = Date.now() } = input
+  const { branch1Id, branch2Id, id, text, kind, now = Date.now(), messageId, usage } = input
   if (!BRANCH2_KINDS.has(kind) || kind === 'original' || kind === 'copy') {
     throw new LogicError('invalid-branch', 'a replacement branch2 must be an edit or a regenerated answer')
   }
@@ -1122,7 +1181,14 @@ export function replaceBranch2(exchange, input) {
   if (branch1 === undefined) throw new LogicError('invalid-branch', 'the branch1 to update is missing')
   const branch2Index = branch1.branch2s.findIndex(entry => entry.id === branch2Id)
   if (branch2Index === -1) throw new LogicError('invalid-branch', 'the branch2 to replace is missing')
-  branch1.branch2s[branch2Index] = { id, kind, text, createdAt: now }
+  branch1.branch2s[branch2Index] = {
+    id,
+    kind,
+    text,
+    createdAt: now,
+    messageId: messageId ?? id,
+    ...(usage === undefined ? {} : { usage }),
+  }
   branch1.activeBranch2Id = id
   next.updatedAt = now
   return pruneHiddenPairs(next)

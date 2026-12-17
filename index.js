@@ -1,16 +1,16 @@
 // Host half of dsh-chatlike.
 //
-// Branch variants live in one conversation. The client renders the switchers
-// and patches the visible message content; the model request reads the same
-// active text through message projections owned by this plugin. This host
-// never creates a second session.
+// Branch variants live in one conversation. Selecting, editing or regenerating
+// a version materializes the selected path as real appended DSH turns: each
+// prompt and reply version stores its own host message id, text, timestamp and
+// usage, so native copy, feedback, fork, navigation, time and token accounting
+// all see the selected version. Superseded and shadowed turns stay in the
+// append-only log and are hidden from the model surface by path-switch carriers.
+// The client still renders the switchers and a time overlay from branch metadata.
 //
-// Model-visible text overrides are plugin records interpreted by a message
-// projection. The projection definition is kept for the process lifetime: a
-// live Session whose surface has already folded a projection cannot be read
-// after that projection disappears from the registry. Branch edits therefore
-// keep working across plugin reloads; after a DSH restart, a disabled plugin's
-// records are skipped and the original logged text comes back.
+// Variant message projections remain installed for visibility hiding and for
+// legacy records; after materialization the active text is already the real
+// message content and no longer depends on a text override.
 //
 // Branch metadata (the branch1/branch2 tree and active selections) lives in
 // the plugin's storage domain. Whole-turn delete still uses the official
@@ -33,7 +33,9 @@ import {
   addBranch2,
   answerAnchorOfTurn,
   applyVariantContent,
+  branch1MessageId,
   branch1IndexOf,
+  branch2MessageId,
   branch2IndexOf,
   bracketFor,
   buildVariantRecordData,
@@ -60,11 +62,13 @@ import {
   projectVariantData,
   removeActivePair,
   replaceBranch2,
+  replaceTextContent,
   selectBranch1,
   selectBranch2,
   setActivePairHidden,
   shadowCarrier,
   surfaceMessages,
+  supersededTurns,
   textBlockCount,
   visibilityTargetsForExchange,
 } from './logic.js'
@@ -334,6 +338,7 @@ function installVariantProjection(ctx) {
 }
 
 let hostSessionStorePromise
+let turnUsagePromise
 
 /**
  * Resolve the host's own session-store module instance. Linked plugins cannot
@@ -377,6 +382,93 @@ async function loadHostSessionStore() {
     hostSessionStorePromise = undefined
   })
   return hostSessionStorePromise
+}
+
+/**
+ * Load DSH's own token-usage fold so a branch's stored accounting matches
+ * what the host shows for the live turn, including every billed attempt.
+ */
+async function loadTurnUsageDeriver() {
+  if (turnUsagePromise !== undefined) return turnUsagePromise
+  turnUsagePromise = (async () => {
+    const attempts = [
+      ['bare', () => import('@deepseek-ai/dsh-token-meter/client')],
+      ['host-entry', async () => {
+        const require = createRequire(process.argv[1] ?? import.meta.url)
+        const resolved = require.resolve('@deepseek-ai/dsh-token-meter/client')
+        return import(pathToFileURL(resolved).href)
+      }],
+      ['resources', async () => {
+        const resources = process.resourcesPath ?? join(process.execPath, '..', 'resources')
+        const resolved = join(
+          resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-token-meter', 'lib', 'types', 'client.js',
+        )
+        return import(pathToFileURL(resolved).href)
+      }],
+      ['install-env', async () => {
+        if (typeof process.env.DSH_INSTALL_DIR !== 'string' || process.env.DSH_INSTALL_DIR === '') {
+          throw new Error('DSH_INSTALL_DIR is not set')
+        }
+        const resolved = join(process.env.DSH_INSTALL_DIR, '..', 'dsh-token-meter', 'lib', 'types', 'client.js')
+        return import(pathToFileURL(resolved).href)
+      }],
+    ]
+    const failures = []
+    for (const [name, load] of attempts) {
+      try {
+        const module = await load()
+        if (typeof module?.deriveTurnTokenUsage === 'function') return module.deriveTurnTokenUsage
+        failures.push(`${name}: module has no deriveTurnTokenUsage`)
+      } catch (error) {
+        failures.push(`${name}: ${errorText(error)}`)
+      }
+    }
+    throw new Error(`Cannot resolve the host token-usage fold (${failures.join('; ')})`)
+  })()
+  turnUsagePromise.catch(() => {
+    turnUsagePromise = undefined
+  })
+  return turnUsagePromise
+}
+
+async function turnUsageSummary(ctx, index, turn) {
+  try {
+    const derive = await loadTurnUsageDeriver()
+    const turnEvents = [...index.bySeq.values()].filter(event => index.turnOf.get(event.seq) === turn)
+    const usage = derive(turnEvents)
+    return usage === null || typeof usage !== 'object' ? undefined : usage
+  } catch (error) {
+    logWarn(ctx, `${PLUGIN_ID}: token usage is unavailable for turn ${turn}: ${errorText(error)}`)
+    return undefined
+  }
+}
+
+/** Convert a stored DSH turn-usage summary into one message usage sample. */
+export function messageUsageFromSummary(summary) {
+  if (summary === null || typeof summary !== 'object') return undefined
+  if (!Number.isSafeInteger(summary.uncachedInputTokens)
+    || !Number.isSafeInteger(summary.outputTokens)
+    || !Number.isSafeInteger(summary.totalTokens)) return undefined
+  return {
+    inputTokens: summary.uncachedInputTokens,
+    outputTokens: summary.outputTokens,
+    totalTokens: summary.totalTokens,
+    ...(summary.cacheReadTokens === undefined ? {} : { cacheReadTokens: summary.cacheReadTokens }),
+    ...(summary.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: summary.cacheWriteTokens }),
+    ...(summary.reasoningTokens === undefined ? {} : { reasoningTokens: summary.reasoningTokens }),
+  }
+}
+
+/** A valid zero-valued accounting sample for non-closing steps of a replayed turn. */
+export function zeroUsageLike(sample) {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    ...(sample.cacheReadTokens === undefined ? {} : { cacheReadTokens: 0 }),
+    ...(sample.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: 0 }),
+    ...(sample.reasoningTokens === undefined ? {} : { reasoningTokens: 0 }),
+  }
 }
 
 function createHostRuntime(ctx) {
@@ -1154,6 +1246,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       messageMap[prompt.messageId] = {
         role: 'user',
         turn,
+        createdAt: branch1?.createdAt ?? prompt.event?.time,
         nativeText: promptText,
         text: branch1?.text ?? promptText,
         canEdit: userCanEdit,
@@ -1178,6 +1271,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         messageMap[primary.messageId] = {
           role: 'assistant',
           turn,
+          createdAt: branch2?.createdAt ?? primary.event?.time,
           nativeText: assistantText,
           text: branch2?.text ?? assistantText,
           canEdit: assistantCanEdit,
@@ -1203,6 +1297,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       busy,
       writable,
       hiddenTurns: hiddenTurns(log.events),
+      supersededTurns: supersededTurns(log.events),
       generation: generationView(sessionId),
       messages: messageMap,
     }
@@ -1250,7 +1345,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   }
 
   function newExchange({
-    key, sessionId, prompt, closing, userText, assistantText, branch2Kind = 'original', parentBranch2Id = null,
+    key, sessionId, prompt, closing, userText, assistantText, branch2Kind = 'original', parentBranch2Id = null, usage,
   }) {
     const now = Date.now()
     return createExchangeRecord({
@@ -1267,6 +1362,9 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       branch1Id: randomUUID(),
       branch2Id: randomUUID(),
       parentBranch2Id,
+      ...(usage === undefined ? {} : { usage }),
+      userTime: prompt.event?.time,
+      assistantTime: closing.event?.time,
       now,
     })
   }
@@ -1361,6 +1459,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         ? existing.record
         : undefined
       if (record === undefined) {
+        const usage = primary === undefined ? undefined : await turnUsageSummary(ctx, index, prompt.turn)
         record = newExchange({
           key,
           sessionId,
@@ -1370,6 +1469,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           assistantText: contentForRole(closing).text,
           branch2Kind,
           parentBranch2Id: expectedParent,
+          usage,
         })
         byKey.set(key, { key, record })
         updates.set(key, record)
@@ -1393,6 +1493,21 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         record = parseExchangeRecord({ ...record, parentBranch2Id: expectedParent })
         byKey.set(key, { key, record })
         updates.set(key, record)
+      }
+      if (primary !== undefined) {
+        const active1 = activeBranch1Of(record)
+        const active2 = activeBranch2Of(active1)
+        if (active2 !== undefined && active2.usage === undefined
+          && (active2.kind === 'original' || active2.kind === 'regenerate' || active2.kind === 'copy')) {
+          const usage = await turnUsageSummary(ctx, index, prompt.turn)
+          if (usage !== undefined) {
+            const withUsage = structuredClone(record)
+            activeBranch2Of(activeBranch1Of(withUsage)).usage = usage
+            record = parseExchangeRecord(withUsage)
+            byKey.set(key, { key, record })
+            updates.set(key, record)
+          }
+        }
       }
 
       previousRecord = record
@@ -1432,20 +1547,15 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     if (prompt === undefined || answer === undefined) {
       throw new HttpError(409, 'target-gone', 'The branch target is no longer the completed reply on the surface.')
     }
-    const closingIndex = answer.virtual === true
-      ? nodes.reduce((last, seq, position) => (
-        index.turnOf.get(seq) === prompt.turn ? position : last
-      ), -1)
-      : nodes.indexOf(answer.seq)
-    if (closingIndex < 0) {
-      throw new HttpError(409, 'not-on-surface', 'The branch target is no longer on the surface.')
-    }
+    const promptPosition = nodes.indexOf(prompt.seq)
+    if (promptPosition < 0) throw new HttpError(409, 'not-on-surface', 'The branch target is no longer on the surface.')
+    const replacedSurface = nodes.slice(promptPosition)
 
     const entries = exchangeEntriesForSession(table, sessionId)
     if (!entries.some(entry => entry.record.id === target.id)) {
       entries.push({ key: target.id, record: target })
     }
-    const chain = []
+    const chain = [target]
     const seen = new Set([target.id])
     let current = target
     while (true) {
@@ -1461,27 +1571,21 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       current = child.record
     }
 
-    const tail = nodes.slice(closingIndex + 1)
-    if (tail.length === 0 && chain.length === 0) {
-      return { warnings: [], changed: false, maskedTurns: [] }
-    }
-
-    const maskedTurns = tail.length === 0
-      ? []
-      : [...new Set(tail
-        .map(seq => index.turnOf.get(seq))
-        .filter(turn => typeof turn === 'number' && turn > 0 && turn !== target.turn))]
+    const replacedTurns = [...new Set(replacedSurface
+      .map(seq => index.turnOf.get(seq))
+      .filter(turn => typeof turn === 'number' && turn > 0))]
+    const maskedTurns = replacedTurns.filter(turn => turn !== target.turn)
+    const superseded = replacedTurns.includes(target.turn) ? [target.turn] : []
     const operationId = randomUUID()
-    const carrier = tail.length === 0
-      ? undefined
-      : pathSwitchCarrier({
-        id: randomUUID(),
-        operationId,
-        targetPromptSeq: target.userSeq,
-        targetAssistantSeq: answer.seq,
-        targetTurn: target.turn,
-        maskedTurns,
-      })
+    const carrier = pathSwitchCarrier({
+      id: randomUUID(),
+      operationId,
+      targetPromptSeq: target.userSeq,
+      targetAssistantSeq: answer.seq,
+      targetTurn: target.turn,
+      maskedTurns,
+      supersededTurns: superseded,
+    })
 
     const sourceSeqs = []
     const sourceTurns = []
@@ -1519,18 +1623,117 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     }
 
     const baseTurn = lastTurnOf(events) + 1
-    const startSeq = nextSeqOf(events) + (tail.length > 0 ? 1 : 0)
-    const writes = chain.length === 0
-      ? []
-      : buildReplayWrites({
-        events,
-        plan: { shadowed: sourceSeqs, promptSeq: -1, turn: 0 },
-        promptCopied: true,
-        baseTurn,
-        startSeq,
-        operationId,
-        turnOrder: sourceTurns,
-      })
+    const startSeq = nextSeqOf(events) + 1
+    const writes = buildReplayWrites({
+      events,
+      plan: { shadowed: sourceSeqs, promptSeq: -1, turn: 0 },
+      promptCopied: true,
+      baseTurn,
+      startSeq,
+      operationId,
+      turnOrder: sourceTurns,
+    })
+    const replaceWriteText = (write, text) => {
+      const content = write.type === 'assistant/message'
+        ? write.data.message?.content
+        : write.data?.content
+      if (!Array.isArray(content) || extractText(content) === text) return
+      const next = replaceTextContent(content, text)
+      if (write.type === 'assistant/message') {
+        write.data = { ...write.data, message: { ...write.data.message, content: next } }
+      } else {
+        write.data = { ...write.data, content: next }
+      }
+    }
+    for (const record of chain) {
+      const branch1 = activeBranch1Of(record)
+      const branch2 = activeBranch2Of(branch1)
+      if (branch1 === undefined || branch2 === undefined) {
+        throw new HttpError(409, 'tree-inconsistent', 'A replayed turn has no active version.')
+      }
+      const promptWrite = writes.find(write => write.type === 'user/message' && write.replayOf === record.userSeq)
+      if (promptWrite === undefined) {
+        throw new HttpError(409, 'tree-inconsistent', 'A replayed turn is missing its prompt write.')
+      }
+      promptWrite.data.id = branch1MessageId(branch1)
+      replaceWriteText(promptWrite, branch1.text)
+      if (isVirtualAnswerMessageId(record.assistantMessageId)) {
+        if (branch2.text.trim() === '') continue
+        const promptWriteIndex = writes.indexOf(promptWrite)
+        let stepStart
+        for (let index = promptWriteIndex - 1; index >= 0; index -= 1) {
+          if (writes[index].type === 'step/end') break
+          if (writes[index].type === 'step/start') {
+            stepStart = writes[index]
+            break
+          }
+        }
+        if (stepStart === undefined) {
+          throw new HttpError(409, 'tree-inconsistent', 'A text-only unfinished turn needs a step before it can be materialized.')
+        }
+        const stepEndIndex = writes.findIndex((write, index) => (
+          index > promptWriteIndex
+          && write.type === 'step/end'
+          && write.data.turn === stepStart.data.turn
+          && write.data.step === stepStart.data.step
+        ))
+        if (stepEndIndex < 0) {
+          throw new HttpError(409, 'tree-inconsistent', 'A text-only unfinished turn has no step end to receive its answer.')
+        }
+        const selection = sourceSelection(ctx, agent, events) ?? { provider: 'chatlike', model: 'chatlike' }
+        const sample = messageUsageFromSummary(branch2.usage)
+        writes.splice(stepEndIndex, 0, {
+          type: 'assistant/message',
+          surfaceOp: 'append',
+          data: {
+            turn: stepStart.data.turn,
+            step: stepStart.data.step,
+            message: {
+              id: branch2MessageId(branch2),
+              role: 'assistant',
+              content: [{ type: 'text', text: branch2.text }],
+              source: { kind: 'model', provider: selection.provider, model: selection.model },
+            },
+            stream: [],
+            ...(sample === undefined ? {} : { usage: sample }),
+          },
+          replayOf: record.assistantSeq,
+        })
+        const turnEnd = writes.find(write => (
+          write.type === 'turn/end' && write.data.turn === stepStart.data.turn
+        ))
+        if (turnEnd !== undefined) turnEnd.data = { turn: turnEnd.data.turn, reason: { kind: 'completed' } }
+        continue
+      }
+      const answerWrite = writes.find(write => write.type === 'assistant/message' && write.replayOf === record.assistantSeq)
+      if (answerWrite === undefined) {
+        throw new HttpError(409, 'tree-inconsistent', 'A replayed turn is missing its reply write.')
+      }
+      const message = answerWrite.data.message
+      if (branch2.kind === 'unfinished') answerWrite.data.interrupted = true
+      else delete answerWrite.data.interrupted
+      answerWrite.data = {
+        ...answerWrite.data,
+        message: { ...message, id: branch2MessageId(branch2) },
+      }
+      replaceWriteText(answerWrite, branch2.text)
+    }
+    for (const write of writes) {
+      if (write.type !== 'assistant/message' || typeof write.replayOf !== 'number') continue
+      const sourceTurn = index.turnOf.get(write.replayOf)
+      const record = chain.find(candidate => index.turnOf.get(candidate.userSeq) === sourceTurn)
+      if (record === undefined) continue
+      const branch1 = activeBranch1Of(record)
+      const branch2 = activeBranch2Of(branch1)
+      const sample = messageUsageFromSummary(branch2?.usage)
+      if (sample === undefined) {
+        delete write.data.usage
+      } else if (write.replayOf === record.assistantSeq) {
+        write.data.usage = sample
+      } else {
+        write.data.usage = zeroUsageLike(sample)
+      }
+    }
     const copiedSources = new Set(writes
       .filter(write => typeof write.replayOf === 'number')
       .map(write => write.replayOf))
@@ -1542,19 +1745,17 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     }
 
     let carrierEvent
-    if (carrier !== undefined) {
-      try {
-        carrierEvent = agent.session.append('user/message', carrier, {
-          surfaceOp: {
-            op: 'replace',
-            startSeq: tail[0],
-            endSeq: tail[tail.length - 1],
-          },
-          sourceEventSeqs: tail,
-        })
-      } catch (error) {
-        throw new HttpError(503, 'branch-record-failed', `The session refused the path switch: ${errorText(error)}`)
-      }
+    try {
+      carrierEvent = agent.session.append('user/message', carrier, {
+        surfaceOp: {
+          op: 'replace',
+          startSeq: replacedSurface[0],
+          endSeq: replacedSurface[replacedSurface.length - 1],
+        },
+        sourceEventSeqs: replacedSurface,
+      })
+    } catch (error) {
+      throw new HttpError(503, 'branch-record-failed', `The session refused the path switch: ${errorText(error)}`)
     }
     const appended = writes.length > 0 ? appendReplayWrites(agent.session, writes) : []
     const allEvents = [
@@ -1626,7 +1827,13 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     } else {
       warnings = ['branch-flush-failed']
     }
-    return { warnings, changed: true, maskedTurns, migrated }
+    return {
+      warnings,
+      changed: true,
+      maskedTurns,
+      migrated,
+      target: migrated.find(entry => entry.oldKey === target.id)?.record,
+    }
   }
 
   function projectionTargets(exchange) {
@@ -1834,8 +2041,17 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   }
 
   function reanchorExchange(record, key, prompt, closing, now) {
+    const next = structuredClone(record)
+    const branch1 = activeBranch1Of(next)
+    if (branch1 !== undefined) {
+      branch1.messageId = prompt.messageId
+      const branch2 = activeBranch2Of(branch1)
+      if (branch2 !== undefined && !isVirtualAnswerMessageId(closing.messageId)) {
+        branch2.messageId = closing.messageId
+      }
+    }
     return parseExchangeRecord({
-      ...record,
+      ...next,
       id: key,
       turn: prompt.turn,
       userSeq: prompt.seq,
@@ -2027,6 +2243,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       }
 
       const now = Date.now()
+      const usage = await turnUsageSummary(ctx, index, prompt.turn)
       const targetKey = exchangeKey(sessionId, prompt.seq)
       let targetNext
       if (plan.replaceBranch2 !== undefined) {
@@ -2039,6 +2256,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: closingText,
           kind: 'regenerate',
+          usage,
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, closing, now)
@@ -2047,6 +2265,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: closingText,
           kind: 'regenerate',
+          usage,
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, closing, now)
@@ -2069,6 +2288,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: closingText,
           kind: 'regenerate',
+          usage,
           now,
         })
       }
@@ -2132,6 +2352,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       }
       const partialText = extractText(messageContentOf(anchor))
       const now = Date.now()
+      const usage = await turnUsageSummary(ctx, index, prompt.turn)
       const targetKey = exchangeKey(sessionId, prompt.seq)
       let targetNext
       if (plan.replaceBranch2 !== undefined) {
@@ -2144,6 +2365,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
+          usage,
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, anchor, now)
@@ -2152,6 +2374,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
+          usage,
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, anchor, now)
@@ -2174,6 +2397,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
+          usage,
           now,
         })
       }
@@ -2481,10 +2705,11 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         target: next,
       })
       if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
+      const synced = branchSync.target ?? next
       return {
         response: { ok: true, kind, index: indexInLevel, total, warnings },
         autoTarget: shouldRegenerate && item.role === 'user' && kind === 'branch1'
-          ? (primaryClosing === undefined ? prompt.messageId : primaryClosing.messageId)
+          ? (primaryClosing === undefined ? synced.userMessageId : synced.assistantMessageId)
           : undefined,
       }
     })
@@ -2545,7 +2770,14 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const { item, prompt, closing, answer, closed } = await resolveLivePair({
         sessionId, messageId, events, nodes, index: indexEventsResult, messages,
       })
-      validatePair({ prompt, closing: answer, closed, item, role: level === 'branch2' ? 'assistant' : 'user' })
+      const branch2FromPrompt = level === 'branch2' && item.role === 'user'
+      if (branch2FromPrompt) {
+        if (!closed || prompt === undefined || answer === undefined || item.messageId !== prompt.messageId) {
+          throw new HttpError(409, 'not-available', 'This prompt does not have a completed question and reply to branch.')
+        }
+      } else {
+        validatePair({ prompt, closing: answer, closed, item, role: level === 'branch2' ? 'assistant' : 'user' })
+      }
       const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing: answer })
       if (previous === undefined) {
         throw new HttpError(409, 'not-available', 'This exchange has no branch history yet.')
@@ -2766,15 +2998,16 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         nodes,
         index,
       })
-      await syncDescendantsLocked({
+      const branchSync = await syncDescendantsLocked({
         sessionId,
         agent,
         table,
         target: next,
       })
+      const synced = branchSync.target ?? next
       const branch1 = activeBranch1Of(next)
       entry.result = {
-        messageId: next.assistantMessageId,
+        messageId: synced.assistantMessageId,
         branch1: {
           index: branch1IndexOf(next) + 1,
           total: next.branch1s.length,

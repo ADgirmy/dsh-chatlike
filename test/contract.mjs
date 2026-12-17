@@ -17,11 +17,13 @@ import {
   variantProjection,
 } from '../logic.js'
 import { buildReplayWrites } from '../native.js'
+import { messageUsageFromSummary, zeroUsageLike } from '../index.js'
 
 const installRoot = path.resolve(process.env.DSH_INSTALL_DIR, '..')
 const load = relative => import(pathToFileURL(path.join(installRoot, relative)).href)
 const { foldSurface, validateSessionLog } = await load('dsh-session-store/lib/index.js')
 const { SESSION_FORMAT_VERSION } = await load('dsh-session/lib/index.js')
+const { deriveTurnTokenUsage } = await load('dsh-token-meter/lib/types/client.js')
 
 function event(seq, type, data, extra = {}) {
   return { seq, time: seq, type, data, ...extra }
@@ -635,6 +637,53 @@ testContract('a native operation journal record is accepted and stays off the su
   const log = [...events, pending, settled]
   validateSessionLog(header('source'), log, undefined, undefined, [])
   assert.deepEqual(foldSurfaceNodes(log).nodes, [2, 3, 4, 9, 10])
+})
+
+testContract('a replayed turn keeps the exact token usage shown by DSH', () => {
+  const usage = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
+  const secondUsage = { inputTokens: 50, outputTokens: 10, totalTokens: 60 }
+  const usageMessage = (seq, turn, step, id, text, sample) => event(seq, 'assistant/message', {
+    turn,
+    step,
+    message: {
+      id,
+      role: 'assistant',
+      content: [{ type: 'text', text }],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+    usage: sample,
+  })
+  const original = [
+    event(0, 'turn/start', { turn: 1 }),
+    event(1, 'step/start', { turn: 1, step: 1 }),
+    usageMessage(2, 1, 1, 'answer-1', 'first step', usage),
+    event(3, 'step/end', { turn: 1, step: 1 }),
+    event(4, 'step/start', { turn: 1, step: 2 }),
+    usageMessage(5, 1, 2, 'answer-2', 'final step', secondUsage),
+    event(6, 'step/end', { turn: 1, step: 2 }),
+    event(7, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+  ]
+  const summary = deriveTurnTokenUsage(original)
+  assert.deepEqual(summary, {
+    uncachedInputTokens: 150,
+    outputTokens: 30,
+    totalTokens: 180,
+    routes: [{ provider: 'p', model: 'm' }],
+  })
+  const sample = messageUsageFromSummary(summary)
+  assert.deepEqual(sample, { inputTokens: 150, outputTokens: 30, totalTokens: 180 })
+  const replayed = [
+    event(10, 'turn/start', { turn: 2 }),
+    event(11, 'step/start', { turn: 2, step: 1 }),
+    usageMessage(12, 2, 1, 'answer-1-copy', 'first step', zeroUsageLike(sample)),
+    event(13, 'step/end', { turn: 2, step: 1 }),
+    event(14, 'step/start', { turn: 2, step: 2 }),
+    usageMessage(15, 2, 2, 'answer-2-copy', 'final step', sample),
+    event(16, 'step/end', { turn: 2, step: 2 }),
+    event(17, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
+  ]
+  assert.deepEqual(deriveTurnTokenUsage(replayed), summary)
 })
 
 function testContract(name, fn) {
