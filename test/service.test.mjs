@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply } from '../index.js'
+import { Config, apply } from '../index.js'
 import {
   OPERATION_RECORD_TYPE,
   OPERATION_VERSION,
@@ -3442,6 +3442,7 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/branch2',
     '/dsh-chatlike/delete',
     '/dsh-chatlike/edit',
+    '/dsh-chatlike/export-versions',
     '/dsh-chatlike/regenerate',
     '/dsh-chatlike/state',
     '/dsh-chatlike/visibility',
@@ -3449,6 +3450,10 @@ test('the plugin exposes its loopback route family and validates queries', async
   const noSession = await callRoute(harness, 'state', { method: 'GET', url: '/dsh-chatlike/state' })
   assert.equal(noSession.status, 400)
   assert.equal(noSession.json.code, 'invalid')
+  const exportGet = await callRoute(harness, 'export-versions', {
+    method: 'GET', url: '/dsh-chatlike/export-versions',
+  })
+  assert.equal(exportGet.status, 405)
 })
 
 test('native regeneration journals its intent before masking and settles after completion', async () => {
@@ -4369,30 +4374,30 @@ test('a leaf snapshot rebuilds only its selected path without branch carriers', 
   assert.equal(serialized.includes('third prompt'), false)
 })
 
-test('disabling Chatlike does not trigger the uninstall export', async () => {
+test('unloading Chatlike never creates exported conversations', async () => {
   const harness = createHarness({ events: fixtureEventsWithTail() })
   await getState(harness, 's1')
   await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'edited first answer' })
-  const leafCount = leafVersionPaths([...harness.records.values()]).length
-  assert.equal(leafCount, 2)
+  assert.equal(leafVersionPaths([...harness.records.values()]).length, 2)
   harness.ctx.emit('plugin-manager/operation', {
-    phase: 'started', reason: 'plugin', target: 'include:dsh-chatlike',
+    phase: 'started', reason: 'remove', target: 'dsh-chatlike',
   })
   await harness.cleanups[0]()
   assert.equal(harness.createdSessions.length, 0)
 })
 
-test('plugin-manager removal exports every leaf version as a clean ordinary Session', async () => {
+test('manual export creates every leaf version as a clean ordinary Session', async () => {
   const harness = createHarness({ events: fixtureEventsWithTail() })
   await getState(harness, 's1')
   await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'edited first answer' })
   const leafCount = leafVersionPaths([...harness.records.values()]).length
   assert.equal(leafCount, 2)
   const sourceEventsBefore = harness.sourceSession.events.length
-  harness.ctx.emit('plugin-manager/operation', {
-    phase: 'started', reason: 'remove', target: 'dsh-chatlike',
-  })
-  await harness.cleanups[0]()
+  const answer = await post(harness, 'export-versions', {})
+  assert.equal(answer.status, 200)
+  assert.equal(answer.json.ok, true)
+  assert.equal(answer.json.exported.length, leafCount)
+  assert.equal(answer.json.skipped, 0)
   assert.equal(harness.createdSessions.length, leafCount)
   assert.equal(harness.sourceSession.events.length, sourceEventsBefore)
   const exportedSessions = harness.createdSessions
@@ -4413,4 +4418,30 @@ test('plugin-manager removal exports every leaf version as a clean ordinary Sess
       .sort((left, right) => left.length - right.length),
     [['edited first answer'], ['first answer', 'second answer', 'third answer']],
   )
+})
+
+test('manual export reports an empty result when no version history exists', async () => {
+  const harness = createHarness()
+  const answer = await post(harness, 'export-versions', {})
+  assert.equal(answer.status, 200)
+  assert.equal(answer.json.ok, true)
+  assert.deepEqual(answer.json.exported, [])
+  assert.equal(answer.json.skipped, 0)
+  assert.equal(harness.createdSessions.length, 0)
+})
+
+test('Chatlike UI preferences are validated volatile boolean settings', () => {
+  const selected = Config({})
+  assert.equal(typeof selected.boldUi.get, 'function')
+  assert.equal(selected.boldUi.get(), true)
+  assert.equal(Config({ boldUi: false }).boldUi.get(), false)
+  assert.throws(() => Config({ boldUi: 'yes' }))
+  assert.equal(typeof selected.chatModeOnly.get, 'function')
+  assert.equal(selected.chatModeOnly.get(), false)
+  assert.equal(Config({ chatModeOnly: true }).chatModeOnly.get(), true)
+  assert.throws(() => Config({ chatModeOnly: 'yes' }))
+  assert.equal(typeof selected.confirmRegenerate.get, 'function')
+  assert.equal(selected.confirmRegenerate.get(), false)
+  assert.equal(Config({ confirmRegenerate: true }).confirmRegenerate.get(), true)
+  assert.throws(() => Config({ confirmRegenerate: 'yes' }))
 })

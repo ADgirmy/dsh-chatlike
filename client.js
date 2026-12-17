@@ -7,6 +7,11 @@ window.__ModuleLoader__.load({
 
     const NS = 'chatlike'
     const API = '/dsh-chatlike'
+    const SETTINGS_NAMESPACE = 'dsh-chatlike'
+    const BOLD_UI_FIELD = 'boldUi'
+    const CHAT_MODE_ONLY_FIELD = 'chatModeOnly'
+    const CONFIRM_REGENERATE_FIELD = 'confirmRegenerate'
+    const UI_SETTING_FIELDS = [BOLD_UI_FIELD, CHAT_MODE_ONLY_FIELD, CONFIRM_REGENERATE_FIELD]
     const BUILT_IN_LOCALES = ['en', 'zh', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
 
     const EN = {
@@ -26,9 +31,9 @@ window.__ModuleLoader__.load({
       'clock.ymd': '{y}/{m}/{d}',
       'edit.title.user': 'Edit user message',
       'edit.title.assistant': 'Edit model reply',
-      'edit.caution.user': 'Saving regenerates the reply and may use tools, with real side effects.',
+      'edit.caution.user': 'Editing will regenerate the reply.',
       'edit.placeholder': 'Write a message...',
-      'edit.hint': 'Enter to save · Shift+Enter for a new line',
+      'edit.hint': '{save} to save · {newline} for a new line',
       'edit.save': 'Save',
       'edit.saving': 'Saving...',
       'delete.title': 'Delete',
@@ -87,6 +92,30 @@ window.__ModuleLoader__.load({
       'error.generationLost': 'The regenerated reply was not saved; the generation may have been interrupted.',
       'error.recoveryPending': 'An interrupted native regeneration could not be finished automatically. Refresh the conversation; if this persists, check the session log before making branch changes.',
       'error.generic': 'The action failed.',
+      'settings.boldUi.title': 'Bold Chatlike icons',
+      'settings.boldUi.description': 'Use bolder lines for the icons and arrows in Chatlike’s message actions. The stronger outline makes the buttons easier to notice and helps remind you to avoid accidental clicks. Turning this off keeps the same icon sizes and spacing with regular strokes.',
+      'settings.boldUi.error': 'Could not save this setting. Try again.',
+      'settings.boldUi.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.chatModeOnly.title': 'Show Chatlike only in Chat mode',
+      'settings.chatModeOnly.description': 'When on, Chatlike’s message actions, version switchers, and hidden markers appear only in conversations using Chat mode. Standard, Creator, and other modes keep the native DSH interface. When off, Chatlike appears in every mode. Default: off.',
+      'settings.chatModeOnly.error': 'Could not save this setting. Try again.',
+      'settings.chatModeOnly.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.confirmRegenerate.title': 'Confirm before regenerating',
+      'settings.confirmRegenerate.description': 'Ask for confirmation before Regenerate or Retry is sent. Regenerating sends a real model request, may call tools, use tokens, and have real side effects. Saving an edited prompt already has its own confirmation and is not asked again. Default: off.',
+      'settings.confirmRegenerate.error': 'Could not save this setting. Try again.',
+      'settings.confirmRegenerate.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.reset.label': 'Restore default settings',
+      'settings.reset.note': 'Resets only Chatlike’s settings. Conversations and branch history are not changed.',
+      'settings.reset.error': 'Could not restore the defaults. Try again.',
+      'exportVersions.label': 'Export version conversations',
+      'exportVersions.description': 'Export every leaf version with branch history as an independent conversation. This does not uninstall the plugin.',
+      'exportVersions.busy': 'Exporting...',
+      'exportVersions.done': 'Exported {count} conversations',
+      'exportVersions.doneSkipped': 'Exported {count} conversations; skipped {skipped}',
+      'exportVersions.none': 'No version conversations to export',
+      'exportVersions.error': 'Could not export the version conversations. Try again.',
+      'regenerateConfirm.title': 'Confirm regenerate?',
+      'regenerateConfirm.confirm': 'Regenerate',
     }
 
     const ZH = {
@@ -106,9 +135,9 @@ window.__ModuleLoader__.load({
       'clock.ymd': '{y}年{m}月{d}日',
       'edit.title.user': '编辑用户消息',
       'edit.title.assistant': '编辑模型回复',
-      'edit.caution.user': '保存后会重新生成回答，可能调用工具并产生实际副作用。',
+      'edit.caution.user': '编辑后会重新生成',
       'edit.placeholder': '输入消息…',
-      'edit.hint': 'Enter 保存 · Shift+Enter 换行',
+      'edit.hint': '{save} 保存 · {newline} 换行',
       'edit.save': '保存',
       'edit.saving': '保存中…',
       'delete.title': '删除',
@@ -167,12 +196,37 @@ window.__ModuleLoader__.load({
       'error.generationLost': '重新生成的结果没有保存；生成过程可能被中断。',
       'error.recoveryPending': '一次中断的原生重新生成未能自动完成恢复。请刷新对话；如果仍然存在，先检查会话日志再进行分支操作。',
       'error.generic': '操作失败。',
+      'settings.boldUi.title': '加粗 Chatlike 的按钮图标',
+      'settings.boldUi.description': '加粗 Chatlike 在消息操作栏里的图标和箭头，让按钮更醒目，也提醒你留意点击，帮助减少误触。关闭后图标大小和排列不变，只换回普通线宽。',
+      'settings.boldUi.error': '无法保存这个设置，请重试。',
+      'settings.boldUi.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.chatModeOnly.title': '仅在聊天模式中显示 Chatlike UI',
+      'settings.chatModeOnly.description': '开启后，只有使用聊天模式的对话才显示 Chatlike 的消息按钮、版本切换器和隐藏标记；标准模式、创造模式等其他模式保持 DSH 原生界面。关闭时所有模式都显示 Chatlike。默认关闭。',
+      'settings.chatModeOnly.error': '无法保存这个设置，请重试。',
+      'settings.chatModeOnly.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.confirmRegenerate.title': '重新生成前确认',
+      'settings.confirmRegenerate.description': '点击消息操作栏的“重新生成”或未完成回答的“重试”时，先弹出确认窗口。重新生成会发送真实的模型请求，可能调用工具、消耗用量并产生实际副作用。编辑提问后保存的自动重新生成已有编辑确认，不会重复询问。默认关闭。',
+      'settings.confirmRegenerate.error': '无法保存这个设置，请重试。',
+      'settings.confirmRegenerate.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.reset.label': '恢复默认设置',
+      'settings.reset.note': '只恢复 Chatlike 的设置，不会改动对话内容或分支历史。',
+      'settings.reset.error': '无法恢复默认设置，请重试。',
+      'exportVersions.label': '导出各版本会话',
+      'exportVersions.description': '把带版本历史的每个分支叶子版本导出成独立会话。不会卸载插件。',
+      'exportVersions.busy': '正在导出…',
+      'exportVersions.done': '已导出 {count} 个会话',
+      'exportVersions.doneSkipped': '已导出 {count} 个会话，跳过 {skipped} 个',
+      'exportVersions.none': '没有可导出的版本会话',
+      'exportVersions.error': '导出失败，请重试。',
+      'regenerateConfirm.title': '确认重新生成？',
+      'regenerateConfirm.confirm': '确认重新生成',
     }
 
     const CSS = `
 [data-dshcl-hidden="1"]{display:none!important}
 /* DSH's built-in history pager can leave a materialized Chatlike path half reloaded. */
-[data-chat-history]{display:none!important}
+html:not([data-dshcl-ui-visible="0"]) [data-chat-history]{display:none!important}
+html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] .dshcl-notice{display:none!important}
 [class*="_actions"]:has(.dshcl-branch-group){opacity:1!important}
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-unfinished-tag){opacity:1!important}
@@ -191,6 +245,26 @@ window.__ModuleLoader__.load({
 .dshcl-icon{display:inline-flex;pointer-events:none}
 .dshcl-icon svg{width:calc(18px + var(--dsh-content-font-delta,0px));height:calc(18px + var(--dsh-content-font-delta,0px));flex:none}
 [data-clock="start"] .dshcl-icon svg{width:calc(17px + var(--dsh-content-font-delta,0px));height:calc(17px + var(--dsh-content-font-delta,0px))}
+html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
+.dshcl-setting-row{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:16px 0;border-bottom:.5px solid var(--dsw-alias-border-l2)}
+.dshcl-setting-copy{min-width:0}
+.dshcl-setting-title{font-size:14px;line-height:20px}
+.dshcl-setting-description{margin-top:4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.dshcl-setting-readonly{margin-top:4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.dshcl-setting-error{margin-top:4px;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
+.dshcl-setting-switch{box-sizing:border-box;flex:none;width:36px;height:20px;padding:2px;border:0;border-radius:999px;background:var(--dsw-alias-border-l3);cursor:pointer;position:relative}
+.dshcl-setting-switch[aria-checked="true"]{background:var(--dsw-alias-brand-primary)}
+.dshcl-setting-switch:disabled{cursor:default;opacity:.5}
+.dshcl-setting-switch:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.dshcl-setting-thumb{display:block;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-switch-thumb);transition:transform .12s}
+.dshcl-setting-switch[aria-checked="true"] .dshcl-setting-thumb{background:var(--dsw-alias-label-primary-foreground);transform:translate(16px)}
+.dshcl-settings-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding-top:12px}
+.dshcl-settings-note{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+[class*="_detailActions"]:has(.dshcl-export-action){flex-wrap:wrap;row-gap:8px}
+.dshcl-export-action{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.dshcl-export-button{height:28px;padding:0 10px;font-size:12px}
+.dshcl-export-status{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:16px}
+.dshcl-export-error{color:var(--dsw-alias-state-error-primary)}
 .dshcl-backdrop{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1);backdrop-filter:var(--dsw-mask-blur);pointer-events:auto}
 .dshcl-dialog{box-sizing:border-box;width:min(560px,100%);max-height:min(82vh,720px);overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);padding:20px;box-shadow:var(--dsw-elevation-prominent)}
 .dshcl-dialog h2{margin:0 0 10px;font-size:17px;line-height:1.35;font-weight:600}
@@ -300,6 +374,44 @@ window.__ModuleLoader__.load({
       return value
     }
 
+    const uiPreferences = createStore({ chatModeOnly: false, confirmRegenerate: false })
+    const DEFAULT_FIXED_SHORTCUTS = {
+      send: { id: 'fixed.send', keys: ['Enter'], bindings: [{ code: 'Enter', modifiers: [] }] },
+      newline: { id: 'fixed.newline', keys: ['Shift+Enter'], bindings: [{ code: 'Enter', modifiers: ['shift'] }] },
+    }
+    const fixedShortcuts = createStore(DEFAULT_FIXED_SHORTCUTS)
+
+    function useNoopProjection() {
+      return undefined
+    }
+
+    function useChatlikeUiVisible(useProjection) {
+      const preferences = useStore(uiPreferences)
+      const readProjection = typeof useProjection === 'function' ? useProjection : useNoopProjection
+      const agentPreset = readProjection('agentPreset')
+      return preferences.chatModeOnly !== true || agentPreset === 'chat'
+    }
+
+    function fixedShortcutLabel(shortcut, fallback) {
+      const keys = Array.isArray(shortcut?.keys) ? shortcut.keys.filter(key => typeof key === 'string' && key.length > 0) : []
+      return keys.length > 0 ? keys.join(' / ') : fallback
+    }
+
+    function matchesFixedShortcut(event, shortcut) {
+      if (event === null || event === undefined) return false
+      const code = typeof event.code === 'string' && event.code.length > 0 ? event.code : event.key
+      if (typeof code !== 'string') return false
+      const bindings = Array.isArray(shortcut?.bindings) ? shortcut.bindings : []
+      return bindings.some(binding => {
+        if (binding === null || binding === undefined || binding.code !== code) return false
+        const modifiers = new Set(Array.isArray(binding.modifiers) ? binding.modifiers : [])
+        return (modifiers.has('control') === true) === (event.ctrlKey === true)
+          && (modifiers.has('meta') === true) === (event.metaKey === true)
+          && (modifiers.has('shift') === true) === (event.shiftKey === true)
+          && (modifiers.has('alt') === true) === (event.altKey === true)
+      })
+    }
+
     let noticeSequence = 0
     function showNotice(store, message, options = {}) {
       noticeSequence += 1
@@ -322,11 +434,6 @@ window.__ModuleLoader__.load({
     }
 
     function localizedGenerationError(error, t, generation) {
-      const base = generation?.result !== undefined
-        ? t(error?.code === 'aborted'
-          ? 'notice.regenerateAbortedKept'
-          : 'notice.regenerateFailedKept')
-        : localizedError(error, t)
       const warnings = []
       if (generation?.preserveWarning === 'unfinished-not-preserved') {
         warnings.push(t('error.unfinishedNotPreserved'))
@@ -335,7 +442,12 @@ window.__ModuleLoader__.load({
       } else if (generation?.preserveWarning === 'native-outcome-timeout') {
         warnings.push(t('error.nativeTimeoutKept'))
       }
-      return warnings.length === 0 ? base : `${base} ${warnings.join(' ')}`
+      const warningText = warnings.join(' ')
+      if (error?.code === 'aborted') return warningText
+      const base = generation?.result !== undefined
+        ? t('notice.regenerateFailedKept')
+        : localizedError(error, t)
+      return warningText === '' ? base : `${base} ${warningText}`
     }
 
     function formatWarnings(warnings, t) {
@@ -1147,13 +1259,14 @@ window.__ModuleLoader__.load({
       }, t('unfinished.badge'))
     }
 
-    function UserMessageActions({ sessionId, messageId, controller, dialog, notice, t, useChat }) {
+    function UserMessageActions({ sessionId, messageId, controller, dialog, notice, t, useChat, useProjection }) {
       const state = useStore(controller)
+      const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       useEffect(() => {
         controller.ensureLoaded()
       }, [controller])
       const info = state.messages?.[messageId]
-      if (info === undefined || state.writable !== true) return null
+      if (!chatlikeUiVisible || info === undefined || state.writable !== true) return null
 
       const pending = state.pending !== null
       const busy = state.busy === true || pending
@@ -1206,14 +1319,15 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function AssistantMessageActions({ sessionId, messageId, controller, dialog, notice, t, useChat }) {
+    function AssistantMessageActions({ sessionId, messageId, controller, dialog, notice, t, useChat, useProjection }) {
       const state = useStore(controller)
+      const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const [regenerating, setRegenerating] = useState(false)
       useEffect(() => {
         controller.ensureLoaded()
       }, [controller])
       const info = state.messages?.[messageId]
-      if (info === undefined || state.writable !== true) return null
+      if (!chatlikeUiVisible || info === undefined || state.writable !== true) return null
 
       const pending = state.pending !== null
       const busy = state.busy === true || pending
@@ -1249,20 +1363,28 @@ window.__ModuleLoader__.load({
       }
       const startRegenerate = () => {
         if (locked || info.canRegenerate !== true) return
-        setRegenerating(true)
-        controller.regenerate(messageId)
-          .then((result) => {
-            if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
-              showNotice(
-                notice,
-                localizedGenerationError(result?.error ?? { code: 'regenerate-failed' }, t, result?.state?.generation),
-                { tone: 'error' },
-              )
-              return
-            }
-          })
-          .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
-          .finally(() => { setRegenerating(false) })
+        const run = () => {
+          setRegenerating(true)
+          return controller.regenerate(messageId)
+            .then((result) => {
+              if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
+                const message = localizedGenerationError(
+                  result?.error ?? { code: 'regenerate-failed' },
+                  t,
+                  result?.state?.generation,
+                )
+                if (message !== '') showNotice(notice, message, { tone: 'error' })
+                return
+              }
+            })
+            .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
+            .finally(() => { setRegenerating(false) })
+        }
+        if (uiPreferences.get().confirmRegenerate === true) {
+          dialog.set({ kind: 'regenerateConfirm', submit: run })
+          return
+        }
+        void run()
       }
       const toggleHidden = () => {
         if (locked || (!hidden && info.canHide !== true)) return
@@ -1332,8 +1454,9 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function UnfinishedTurnActions({ sessionId, turn: turnOwner, controller, dialog, notice, t }) {
+    function UnfinishedTurnActions({ sessionId, turn: turnOwner, controller, dialog, notice, t, useProjection }) {
       const state = useStore(controller)
+      const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const [regenerating, setRegenerating] = useState(false)
       useEffect(() => {
         controller.ensureLoaded()
@@ -1345,7 +1468,7 @@ window.__ModuleLoader__.load({
           ([, item]) => item?.role === 'user' && item.turn === turn,
         )
         : undefined
-      if (entry === undefined || state.writable !== true || entry[1].hostActions !== false) return null
+      if (!chatlikeUiVisible || entry === undefined || state.writable !== true || entry[1].hostActions !== false) return null
       const [userMessageId, info] = entry
 
       const pending = state.pending !== null
@@ -1359,20 +1482,28 @@ window.__ModuleLoader__.load({
       }
       const startRegenerate = () => {
         if (locked || info.unfinished !== true) return
-        setRegenerating(true)
-        controller.regenerate(userMessageId)
-          .then((result) => {
-            if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
-              showNotice(
-                notice,
-                localizedGenerationError(result?.error ?? { code: 'regenerate-failed' }, t, result?.state?.generation),
-                { tone: 'error' },
-              )
-              return
-            }
-          })
-          .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
-          .finally(() => { setRegenerating(false) })
+        const run = () => {
+          setRegenerating(true)
+          return controller.regenerate(userMessageId)
+            .then((result) => {
+              if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
+                const message = localizedGenerationError(
+                  result?.error ?? { code: 'regenerate-failed' },
+                  t,
+                  result?.state?.generation,
+                )
+                if (message !== '') showNotice(notice, message, { tone: 'error' })
+                return
+              }
+            })
+            .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
+            .finally(() => { setRegenerating(false) })
+        }
+        if (uiPreferences.get().confirmRegenerate === true) {
+          dialog.set({ kind: 'regenerateConfirm', submit: run })
+          return
+        }
+        void run()
       }
       const switchBranch2 = (index) => {
         if (locked) return
@@ -1441,8 +1572,9 @@ window.__ModuleLoader__.load({
       return roots
     }
 
-    function TranscriptPatcher({ sessionId, controller, notice, useSession, t, getComposerBlocks, getSessionBinding }) {
+    function TranscriptPatcher({ sessionId, controller, notice, useSession, useProjection, t, getComposerBlocks, getSessionBinding }) {
       const state = useStore(controller)
+      const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const running = useSession(snapshot => snapshot.running)
       const historyOpenState = useSession(snapshot => snapshot.openState)
       const historyHasMore = useSession(snapshot => snapshot.hasMore)
@@ -1468,6 +1600,16 @@ window.__ModuleLoader__.load({
         : generationPending || state.pending !== null
           ? t('composer.branchBusy')
           : undefined
+
+      useEffect(() => {
+        if (typeof document === 'undefined') return undefined
+        const root = document.documentElement
+        if (root === undefined || root === null) return undefined
+        root.setAttribute('data-dshcl-ui-visible', chatlikeUiVisible ? '1' : '0')
+        return () => {
+          root.removeAttribute('data-dshcl-ui-visible')
+        }
+      }, [chatlikeUiVisible, sessionId])
 
       useEffect(() => {
         void controller.load(true)
@@ -1549,7 +1691,8 @@ window.__ModuleLoader__.load({
         const key = `${generationStartedAt}:${generationError.code ?? ''}:${generationError.message ?? ''}:${generationPreserveWarning}`
         if (lastGenerationError.current === key) return
         lastGenerationError.current = key
-        showNotice(notice, localizedGenerationError(generationError, t, state.generation), { tone: 'error' })
+        const message = localizedGenerationError(generationError, t, state.generation)
+        if (message !== '') showNotice(notice, message, { tone: 'error' })
       }, [generationError, generationStartedAt, generationPreserveWarning, state.error, notice, t])
 
       const hiddenKey = state.hiddenTurns.join(',')
@@ -1676,6 +1819,7 @@ window.__ModuleLoader__.load({
     function DialogHost({ dialog, notice, t }) {
       const active = useStore(dialog)
       const toast = useStore(notice)
+      const shortcuts = useStore(fixedShortcuts)
       const [text, setText] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(null)
@@ -1805,14 +1949,6 @@ window.__ModuleLoader__.load({
             if (typeof active.reload === 'function') void active.reload().catch(() => {})
             return
           }
-          if (result?.merged === true) {
-            // Routine success is visible in the transcript; only the
-            // structural merge warning still needs an explicit notice.
-            const parts = [t('notice.deletedMerged')]
-            if (result?.questionRemoved === true) parts.push(t('notice.deletedQuestionRemoved'))
-            else if (result?.questionRemoved === false) parts.push(t('notice.deletedQuestionKept'))
-            showNotice(notice, parts.join(' '), { persistent: true })
-          }
           dialog.set(null)
         } catch (submitError) {
           setError(localizedError(submitError, t))
@@ -1821,11 +1957,39 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const confirmRegenerate = () => {
+        if (busy || active?.kind !== 'regenerateConfirm') return
+        const submit = active.submit
+        setBusy(true)
+        setError(null)
+        // controller.regenerate() resolves only after the new reply finishes.
+        // Close the confirmation now; the existing action flow reports results
+        // or errors itself when the request returns.
+        dialog.set(null)
+        Promise.resolve().then(() => submit()).catch((submitError) => {
+          showNotice(notice, localizedError(submitError, t), { tone: 'error' })
+        })
+      }
+
       const onTextKeyDown = (event) => {
-        if (event.key !== 'Enter' || event.shiftKey) return
         if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
-        event.preventDefault()
-        void saveEdit()
+        if (matchesFixedShortcut(event, shortcuts.send)) {
+          event.preventDefault()
+          void saveEdit()
+          return
+        }
+        if (matchesFixedShortcut(event, shortcuts.newline)) {
+          event.preventDefault()
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.setRangeText === 'function') {
+            const start = typeof target.selectionStart === 'number' ? target.selectionStart : target.value.length
+            const end = typeof target.selectionEnd === 'number' ? target.selectionEnd : start
+            target.setRangeText('\n', start, end, 'end')
+            setText(target.value)
+          } else {
+            setText(current => `${current}\n`)
+          }
+        }
       }
 
       const deleteConfirmDisabled = busy || deleteMode === null
@@ -1838,6 +2002,10 @@ window.__ModuleLoader__.load({
         'dshcl-edit-hint',
         error === null ? null : 'dshcl-dialog-error',
       ].filter(Boolean).join(' ')
+      const editShortcutHint = t('edit.hint', {
+        save: fixedShortcutLabel(shortcuts.send, 'Enter'),
+        newline: fixedShortcutLabel(shortcuts.newline, 'Shift+Enter'),
+      })
       let body = null
       if (active?.kind === 'edit') {
         body = h(React.Fragment, null,
@@ -1869,7 +2037,7 @@ window.__ModuleLoader__.load({
           }),
           error === null ? null : h('p', { id: 'dshcl-dialog-error', className: 'dshcl-error', role: 'alert' }, error),
           h('div', { className: 'dshcl-dialog-footer' },
-            h('span', { id: 'dshcl-edit-hint', className: 'dshcl-hint' }, t('edit.hint')),
+            h('span', { id: 'dshcl-edit-hint', className: 'dshcl-hint' }, editShortcutHint),
             h('button', {
               type: 'button',
               className: 'dshcl-btn dshcl-btn-secondary',
@@ -1882,6 +2050,27 @@ window.__ModuleLoader__.load({
               'aria-disabled': busy ? 'true' : undefined,
               onClick: () => { void saveEdit() },
             }, busy ? t('edit.saving') : t('edit.save')),
+          ),
+        )
+      } else if (active?.kind === 'regenerateConfirm') {
+        body = h(React.Fragment, null,
+          h('h2', { id: 'dshcl-dialog-title' }, t('regenerateConfirm.title')),
+          error === null ? null : h('p', { id: 'dshcl-dialog-error', className: 'dshcl-error', role: 'alert' }, error),
+          h('div', { className: 'dshcl-dialog-footer' },
+            h('button', {
+              type: 'button',
+              ref: cancelRef,
+              className: 'dshcl-btn dshcl-btn-secondary',
+              'aria-disabled': busy ? 'true' : undefined,
+              onClick: close,
+            }, t('dialog.cancel')),
+            h('button', {
+              type: 'button',
+              className: 'dshcl-btn dshcl-btn-primary',
+              disabled: busy,
+              'aria-disabled': busy ? 'true' : undefined,
+              onClick: () => { void confirmRegenerate() },
+            }, t('regenerateConfirm.confirm')),
           ),
         )
       } else if (active?.kind === 'delete') {
@@ -1970,6 +2159,10 @@ window.__ModuleLoader__.load({
           completed ? null : 'dshcl-delete-warning',
           error === null ? null : 'dshcl-dialog-error',
         ].filter(Boolean).join(' ') || undefined
+        : active?.kind === 'regenerateConfirm'
+          ? [
+            error === null ? null : 'dshcl-dialog-error',
+          ].filter(Boolean).join(' ') || undefined
         : active?.kind === 'edit'
           ? [
             editCaution === null ? null : 'dshcl-edit-caution',
@@ -2018,10 +2211,146 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function useConfigFormSnapshot(form) {
+      const [snapshot, setSnapshot] = useState(() => form.getSnapshot())
+      useEffect(() => {
+        const update = () => { setSnapshot(form.getSnapshot()) }
+        const unsubscribe = form.subscribe(update)
+        update()
+        return unsubscribe
+      }, [form])
+      return snapshot
+    }
+
+    function ChatlikeSettingsPanel({ configForm, view, t }) {
+      const snapshot = useConfigFormSnapshot(configForm)
+      const [saving, setSaving] = useState(null)
+      const [failed, setFailed] = useState(null)
+      if (view === 'summary' || snapshot.status !== 'ready') return null
+      const values = snapshot.value ?? {}
+      const writable = snapshot.writable === true
+      const toggle = (field, next) => {
+        if (saving !== null || !writable) return
+        setFailed(null)
+        setSaving(field)
+        Promise.resolve(configForm.set(field, next))
+          .then(saved => { if (saved === false) setFailed(field) }, () => { setFailed(field) })
+          .finally(() => { setSaving(current => current === field ? null : current) })
+      }
+      const resetDefaults = async () => {
+        if (saving !== null || !writable) return
+        setFailed(null)
+        setSaving('reset')
+        try {
+          for (const field of UI_SETTING_FIELDS) {
+            const saved = await configForm.unset(field)
+            if (saved === false) {
+              setFailed('reset')
+              return
+            }
+          }
+        } catch {
+          setFailed('reset')
+        } finally {
+          setSaving(null)
+        }
+      }
+      const settingRow = (field, key, enabled) => {
+        const prefix = `settings.${key}`
+        const descriptionId = `dshcl-settings-${key}-description`
+        return h('div', { className: 'dshcl-setting-row' },
+          h('div', { className: 'dshcl-setting-copy' },
+            h('div', { className: 'dshcl-setting-title' }, t(`${prefix}.title`)),
+            h('div', { className: 'dshcl-setting-description', id: descriptionId }, t(`${prefix}.description`)),
+            writable ? null : h('div', { className: 'dshcl-setting-readonly' }, t(`${prefix}.readOnly`)),
+            failed === field ? h('div', { className: 'dshcl-setting-error', role: 'alert' }, t(`${prefix}.error`)) : null,
+          ),
+          h('button', {
+            type: 'button',
+            role: 'switch',
+            className: 'dshcl-setting-switch',
+            'aria-checked': enabled ? 'true' : 'false',
+            'aria-label': t(`${prefix}.title`),
+            'aria-describedby': descriptionId,
+            title: t(`${prefix}.title`),
+            disabled: saving !== null || !writable,
+            onClick: () => { toggle(field, !enabled) },
+          }, h('span', { className: 'dshcl-setting-thumb' })),
+        )
+      }
+      return h(React.Fragment, null,
+        settingRow(BOLD_UI_FIELD, 'boldUi', values.boldUi !== false),
+        settingRow(CHAT_MODE_ONLY_FIELD, 'chatModeOnly', values.chatModeOnly === true),
+        settingRow(CONFIRM_REGENERATE_FIELD, 'confirmRegenerate', values.confirmRegenerate === true),
+        h('div', { className: 'dshcl-settings-footer' },
+          h('button', {
+            type: 'button',
+            className: 'dshcl-btn dshcl-btn-secondary',
+            disabled: saving !== null || !writable,
+            onClick: () => { void resetDefaults() },
+          }, t('settings.reset.label')),
+          h('span', { className: 'dshcl-settings-note' }, t('settings.reset.note')),
+        ),
+        failed === 'reset' ? h('div', { className: 'dshcl-setting-error', role: 'alert' }, t('settings.reset.error')) : null,
+      )
+    }
+
+    function ExportVersionsButton({ subject, t }) {
+      const target = subject?.kind === 'bundle'
+        && subject.pkg?.name === SETTINGS_NAMESPACE
+        && subject.pkg?.installed === true
+      const [busy, setBusy] = useState(false)
+      const [result, setResult] = useState(null)
+      if (!target) return null
+      const run = () => {
+        if (busy) return
+        setBusy(true)
+        setResult(null)
+        requestJson('/export-versions', {
+          method: 'POST',
+          body: '{}',
+        })
+          .then((answer) => {
+            const count = Array.isArray(answer.exported) ? answer.exported.length : 0
+            const skipped = Number.isSafeInteger(answer.skipped) ? answer.skipped : 0
+            if (count === 0 && skipped === 0) {
+              setResult({ tone: 'status', key: 'exportVersions.none' })
+            } else if (skipped > 0) {
+              setResult({ tone: 'status', key: 'exportVersions.doneSkipped', params: { count, skipped } })
+            } else {
+              setResult({ tone: 'status', key: 'exportVersions.done', params: { count } })
+            }
+            setBusy(false)
+          })
+          .catch(() => {
+            setResult({ tone: 'error', key: 'exportVersions.error' })
+            setBusy(false)
+          })
+      }
+      return h('div', { className: 'dshcl-export-action' },
+        h('button', {
+          type: 'button',
+          className: 'dshcl-btn dshcl-btn-secondary dshcl-export-button',
+          title: t('exportVersions.description'),
+          disabled: busy,
+          onClick: run,
+        }, busy ? t('exportVersions.busy') : t('exportVersions.label')),
+        result === null ? null : h('span', {
+          className: `dshcl-export-status${result.tone === 'error' ? ' dshcl-export-error' : ''}`,
+          role: result.tone === 'error' ? 'alert' : 'status',
+        }, t(result.key, result.params)),
+      )
+    }
+
     function apply(ctx) {
       const dialogStore = createStore(null)
       const noticeStore = createStore(null)
       const controllers = new Map()
+      const configForms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
+      const settingsForm = configForms !== undefined && configForms !== null && typeof configForms.get === 'function'
+        ? configForms.get(SETTINGS_NAMESPACE)
+        : null
+      const shortcuts = typeof ctx.get === 'function' ? ctx.get('shortcuts') : undefined
       const getComposerBlocks = () => {
         try {
           return typeof ctx.get === 'function' ? ctx.get('conversation')?.blocks : undefined
@@ -2061,6 +2390,69 @@ window.__ModuleLoader__.load({
           for (const dispose of disposers) dispose()
         }
       }, 'dsh-chatlike: dictionaries')
+
+      if (settingsForm !== null) {
+        ctx.effect(() => {
+          const applyUiPreferences = () => {
+            const snapshot = settingsForm.getSnapshot()
+            const value = snapshot.status === 'ready' ? snapshot.value : undefined
+            const root = typeof document === 'undefined' ? undefined : document.documentElement
+            if (root !== undefined && root !== null) {
+              if (value?.boldUi === false) root.setAttribute('data-dshcl-ui-weight', 'regular')
+              else root.removeAttribute('data-dshcl-ui-weight')
+            }
+            const chatModeOnly = value?.chatModeOnly === true
+            const confirmRegenerate = value?.confirmRegenerate === true
+            const previous = uiPreferences.get()
+            if (previous.chatModeOnly !== chatModeOnly || previous.confirmRegenerate !== confirmRegenerate) {
+              uiPreferences.set({ chatModeOnly, confirmRegenerate })
+            }
+          }
+          applyUiPreferences()
+          const unsubscribe = settingsForm.subscribe(applyUiPreferences)
+          return () => {
+            unsubscribe()
+            const root = typeof document === 'undefined' ? undefined : document.documentElement
+            if (root !== undefined && root !== null) root.removeAttribute('data-dshcl-ui-weight')
+            uiPreferences.set({ chatModeOnly: false, confirmRegenerate: false })
+          }
+        }, 'dsh-chatlike: ui preferences')
+
+        if (typeof configForms.whileServed === 'function') {
+          ctx.effect(() => configForms.whileServed([SETTINGS_NAMESPACE], () =>
+            ctx.slots.inject('plugins.bundle.config', () =>
+              ctx.slots.register({
+                name: 'plugins.bundle.config',
+                key: SETTINGS_NAMESPACE,
+                locale: NS,
+                inject: () => ({ configForm: settingsForm }),
+              }, ChatlikeSettingsPanel),
+            ),
+          ), 'dsh-chatlike: plugin detail settings')
+        }
+      }
+
+      const fixedCatalog = shortcuts?.fixedCatalog
+      if (fixedCatalog !== undefined && fixedCatalog !== null
+        && typeof fixedCatalog.getSnapshot === 'function'
+        && typeof fixedCatalog.subscribe === 'function') {
+        ctx.effect(() => {
+          const sync = () => {
+            const rows = fixedCatalog.getSnapshot()
+            const byId = id => Array.isArray(rows) ? rows.find(row => row?.id === id) : undefined
+            fixedShortcuts.set({
+              send: byId('fixed.send') ?? DEFAULT_FIXED_SHORTCUTS.send,
+              newline: byId('fixed.newline') ?? DEFAULT_FIXED_SHORTCUTS.newline,
+            })
+          }
+          sync()
+          const unsubscribe = fixedCatalog.subscribe(sync)
+          return () => {
+            unsubscribe()
+            fixedShortcuts.set(DEFAULT_FIXED_SHORTCUTS)
+          }
+        }, 'dsh-chatlike: fixed shortcut references')
+      }
 
       const injectSession = sessionId => ({
         controller: controllerFor(sessionId),
@@ -2119,10 +2511,20 @@ window.__ModuleLoader__.load({
           inject: () => ({ dialog: dialogStore, notice: noticeStore }),
         }, DialogHost),
       )
+
+      ctx.slots.inject('plugins.detail.actions', () =>
+        ctx.slots.register({
+          name: 'plugins.detail.actions',
+          id: 'chatlike-export-versions',
+          order: 0,
+          locale: NS,
+          inject: () => ({}),
+        }, ExportVersionsButton),
+      )
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'configForms', 'shortcuts'],
       apply,
     }
   },

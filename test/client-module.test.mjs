@@ -34,7 +34,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
 
   const plugin = loaded.factory(() => reactStub())
   assert.equal(typeof plugin.apply, 'function')
-  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale'])
+  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale', 'configForms', 'shortcuts'])
 
   const registrations = []
   const dictionaries = new Map()
@@ -113,8 +113,14 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(zh['delete.title'], '删除')
   assert.equal(zh['delete.option.current'], '删除当前消息')
   assert.equal(zh['delete.option.currentAndDependents'], '删除当前以及后续依赖消息')
-  assert.ok(en['edit.caution.user'].includes('Saving'))
-  assert.ok(zh['edit.caution.user'].includes('保存后'))
+  assert.ok(en['edit.hint'].includes('{save}'))
+  assert.ok(zh['edit.hint'].includes('{newline}'))
+  assert.equal(en['edit.caution.user'], 'Editing will regenerate the reply.')
+  assert.equal(zh['edit.caution.user'], '编辑后会重新生成')
+  assert.equal(Object.hasOwn(en, 'regenerateConfirm.description'), false)
+  assert.equal(Object.hasOwn(en, 'regenerateConfirm.starting'), false)
+  assert.equal(zh['regenerateConfirm.title'], '确认重新生成？')
+  assert.equal(source.includes("t('edit.caution.user')"), true)
   for (const removed of [
     'action.editHint',
     'action.editHintUser',
@@ -162,6 +168,23 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('.dshcl-actions{display:inline-flex;align-items:center;gap:8px}'))
   assert.ok(source.includes('.dshcl-icon svg{width:calc(18px + var(--dsh-content-font-delta,0px))'))
   assert.ok(source.includes('[data-clock="start"] .dshcl-icon svg{width:calc(17px + var(--dsh-content-font-delta,0px))'))
+  assert.ok(source.includes('html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}'))
+  assert.ok(enKeys.includes('settings.boldUi.title'))
+  assert.ok(enKeys.includes('settings.boldUi.description'))
+  assert.ok(zh['settings.boldUi.description'].includes('误触'))
+  assert.ok(enKeys.includes('settings.chatModeOnly.title'))
+  assert.ok(zh['settings.chatModeOnly.title'].includes('聊天模式'))
+  assert.ok(en['settings.chatModeOnly.description'].includes('Default: off'))
+  assert.ok(source.includes('html:not([data-dshcl-ui-visible="0"]) [data-chat-history]{display:none!important}'))
+  assert.ok(source.includes("agentPreset === 'chat'"))
+  assert.ok(enKeys.includes('settings.confirmRegenerate.title'))
+  assert.ok(zh['settings.confirmRegenerate.title'].includes('重新生成前确认'))
+  assert.ok(enKeys.includes('settings.reset.label'))
+  assert.ok(enKeys.includes('regenerateConfirm.title'))
+  assert.ok(source.includes("kind: 'regenerateConfirm'"))
+  assert.equal(zh['exportVersions.label'], '导出各版本会话')
+  assert.ok(enKeys.includes('exportVersions.description'))
+  assert.equal(Object.hasOwn(en, 'uninstallExport.label'), false)
 
   assert.deepEqual(registrations.map(item => [item.key, item.value.options.id]), [
     ['conversation.chat.user-actions', 'chatlike'],
@@ -169,6 +192,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
     ['conversation.chat.turnTail', 'chatlike-turn-tail'],
     ['conversation.input.overlay', 'chatlike-hidden-rows'],
     ['shell.overlay', 'chatlike-dialog'],
+    ['plugins.detail.actions', 'chatlike-export-versions'],
   ])
   for (const { value } of registrations) {
     assert.equal(value.options.locale, 'chatlike')
@@ -336,9 +360,29 @@ test('routine successful actions do not raise a notice', async () => {
   findButton('action.hideTurn').onClick()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(notices.length, 0)
+  controller.regenerate = async () => ({
+    ok: false,
+    error: { code: 'aborted' },
+    state: { generation: { result: { messageId: 'a-unfinished' } } },
+  })
+  findButton('action.regenerate').onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(notices.length, 0, 'stopping a regeneration is visible in the unfinished reply, not as a top notice')
+  controller.regenerate = async () => ({
+    ok: false,
+    error: { code: 'aborted' },
+    state: { generation: { result: {}, preserveWarning: 'unfinished-not-preserved' } },
+  })
+  findButton('action.regenerate').onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(notices.length, 1)
+  assert.equal(notices[0].message, 'error.unfinishedNotPreserved')
+  assert.equal(notices[0].tone, 'error')
   assert.equal(source.includes("showNotice(notice, t('notice.regenerated'"), false)
   assert.equal(source.includes("showNotice(notice, t('notice.edited'"), false)
   assert.equal(source.includes('showNotice(notice, success)'), false)
+  assert.equal(source.includes("showNotice(notice, parts.join(' ')"), false)
+  assert.equal(source.includes('result?.merged === true'), false)
 })
 
 test('native regeneration does not block the DSH composer while direct or branch work still does', () => {
@@ -1081,4 +1125,672 @@ test('a branch switch hides its replaced suffix before the response renders dupl
   assert.deepEqual(Array.from(controller.get().hiddenTurns), [1, 2, 3])
   await assert.rejects(failed, error => error.code === 'network')
   assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
+})
+
+test('bold Chatlike icons default on and follow the live config form setting', async () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const attributeChanges = []
+  const root = {
+    attrs: new Map(),
+    setAttribute(name, value) { this.attrs.set(name, value); attributeChanges.push([name, value]) },
+    removeAttribute(name) { this.attrs.delete(name); attributeChanges.push([name, null]) },
+    getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: { documentElement: root },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+
+  let snapshot = {
+    status: 'ready',
+    value: { boldUi: true, chatModeOnly: false, confirmRegenerate: false },
+    writable: true,
+    revision: 1,
+  }
+  const defaults = { boldUi: true, chatModeOnly: false, confirmRegenerate: false }
+  const listeners = new Set()
+  const writes = []
+  const configForm = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(field, value) {
+      writes.push([field, value])
+      snapshot = {
+        ...snapshot,
+        value: { ...snapshot.value, [field]: value },
+        revision: snapshot.revision + 1,
+      }
+      for (const listener of [...listeners]) listener()
+      return Promise.resolve(true)
+    },
+    unset(field) {
+      writes.push(['unset', field])
+      snapshot = {
+        ...snapshot,
+        value: { ...snapshot.value, [field]: defaults[field] },
+        revision: snapshot.revision + 1,
+      }
+      for (const listener of [...listeners]) listener()
+      return Promise.resolve(true)
+    },
+  }
+  const configForms = {
+    get(namespace) {
+      assert.equal(namespace, 'dsh-chatlike')
+      return configForm
+    },
+    whileServed(namespaces, register) {
+      assert.deepEqual(Array.from(namespaces), ['dsh-chatlike'])
+      return register(new Set(namespaces))
+    },
+  }
+  const registrations = []
+  const effects = []
+  const ctx = {
+    get(name) { return name === 'configForms' ? configForms : undefined },
+    effect(fn) {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') effects.push(cleanup)
+      return () => {}
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  const plugin = loaded.factory(() => react)
+  plugin.apply(ctx)
+
+  const setting = registrations.find(item => item.key === 'plugins.bundle.config')
+  assert.equal(setting.value.options.key, 'dsh-chatlike')
+  assert.equal(registrations.some(item => item.key === 'settings.general.item'), false)
+  assert.equal(setting.value.options.locale, 'chatlike')
+  assert.equal(setting.value.options.inject().configForm, configForm)
+  assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
+
+  const renderRow = () => setting.value.component({ configForm, view: 'page', t: key => key })
+  const switchesOf = (row) => {
+    const found = []
+    const visit = node => {
+      if (node === null || node === undefined || typeof node !== 'object') return
+      if (Array.isArray(node)) { for (const child of node) visit(child); return }
+      if (node.props?.role === 'switch') found.push(node)
+      if (node.children !== undefined) visit(node.children)
+    }
+    visit(row)
+    return found
+  }
+  const switchWithLabel = (row, label) => switchesOf(row).find(item => item.props['aria-label'] === label)
+
+  const row = renderRow()
+  assert.equal(switchesOf(row).length, 3)
+  assert.equal(switchWithLabel(row, 'settings.boldUi.title').props['aria-checked'], 'true')
+  assert.equal(switchWithLabel(row, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(row, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
+  assert.equal(setting.value.component({ configForm, view: 'summary', t: key => key }), null)
+  switchWithLabel(row, 'settings.boldUi.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes, [['boldUi', false]])
+  assert.equal(root.getAttribute('data-dshcl-ui-weight'), 'regular')
+  assert.equal(switchWithLabel(renderRow(), 'settings.boldUi.title').props['aria-checked'], 'false')
+
+  switchWithLabel(renderRow(), 'settings.chatModeOnly.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true]])
+  assert.equal(switchWithLabel(renderRow(), 'settings.chatModeOnly.title').props['aria-checked'], 'true')
+
+  switchWithLabel(renderRow(), 'settings.confirmRegenerate.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true], ['confirmRegenerate', true]])
+  assert.equal(switchWithLabel(renderRow(), 'settings.confirmRegenerate.title').props['aria-checked'], 'true')
+
+  const buttonWithText = (node, text) => {
+    if (node === null || node === undefined || typeof node !== 'object') return undefined
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const found = buttonWithText(child, text)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (node.type === 'button' && Array.isArray(node.children) && node.children.includes(text)) return node
+    return node.children === undefined ? undefined : buttonWithText(node.children, text)
+  }
+  buttonWithText(renderRow(), 'settings.reset.label').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes.slice(-3), [['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate']])
+  const resetRow = renderRow()
+  assert.equal(switchesOf(resetRow).some(item => item.props['aria-checked'] === 'true' && item.props['aria-label'] === 'settings.boldUi.title'), true)
+  assert.equal(switchWithLabel(resetRow, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(resetRow, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
+  assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
+
+  snapshot = { ...snapshot, writable: false }
+  const readOnlyRow = renderRow()
+  assert.equal(switchesOf(readOnlyRow).every(item => item.props.disabled === true), true)
+  assert.equal(buttonWithText(readOnlyRow, 'settings.reset.label').props.disabled, true)
+
+  for (const cleanup of effects.reverse()) cleanup()
+  assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
+})
+
+test('chat-mode-only hides every Chatlike message action outside Chat preset and restores it live', async () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+
+  let snapshot = { status: 'ready', value: { boldUi: true, chatModeOnly: false }, writable: true, revision: 1 }
+  const listeners = new Set()
+  const configForm = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(field, value) {
+      snapshot = {
+        ...snapshot,
+        value: { ...snapshot.value, [field]: value },
+        revision: snapshot.revision + 1,
+      }
+      for (const listener of [...listeners]) listener()
+      return Promise.resolve(true)
+    },
+  }
+  const configForms = {
+    get: () => configForm,
+    whileServed(namespaces, register) { return register(new Set(namespaces)) },
+  }
+  const registrations = []
+  const ctx = {
+    get(name) { return name === 'configForms' ? configForms : undefined },
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+
+  const actionState = {
+    writable: true,
+    busy: false,
+    pending: null,
+    messages: {
+      u1: { role: 'user', turn: 1, hidden: false, text: 'prompt', canEdit: true, canHide: true, canDelete: true },
+      a1: {
+        role: 'assistant', turn: 1, hidden: false, text: 'reply',
+        canEdit: true, canRegenerate: true, canHide: true, canDelete: true,
+      },
+      u2: {
+        role: 'user', turn: 2, hidden: false, text: 'unfinished prompt',
+        hostActions: false, unfinished: true, canHide: true, canDelete: true,
+      },
+    },
+  }
+  const controller = { get: () => actionState, subscribe: () => () => {}, ensureLoaded() {} }
+  let agentPreset = 'standard'
+  const baseProps = {
+    sessionId: 'session-x',
+    controller,
+    dialog: { set() {} },
+    notice: { get: () => null, set() {} },
+    t: key => key,
+    useProjection: key => key === 'agentPreset' ? agentPreset : undefined,
+  }
+  const component = key => registrations.find(item => item.key === key).value.component
+  const renderUser = () => component('conversation.chat.user-actions')({ ...baseProps, messageId: 'u1' })
+  const renderAssistant = () => component('conversation.chat.assistant-actions')({ ...baseProps, messageId: 'a1' })
+  const renderTail = () => component('conversation.chat.turnTail')({ ...baseProps, turn: { turn: 2 } })
+  const rendered = () => [renderUser(), renderAssistant(), renderTail()]
+
+  // The new option defaults off: even Standard mode has the normal Chatlike actions.
+  assert.equal(rendered().every(node => node !== null), true)
+
+  await configForm.set('chatModeOnly', true)
+  assert.equal(agentPreset, 'standard')
+  assert.deepEqual(rendered(), [null, null, null])
+
+  agentPreset = 'chat'
+  assert.equal(rendered().every(node => node !== null), true)
+
+  agentPreset = 'cordis'
+  assert.deepEqual(rendered(), [null, null, null])
+
+  await configForm.set('chatModeOnly', false)
+  assert.equal(rendered().every(node => node !== null), true)
+})
+
+test('confirm-regenerate setting gates both regenerate actions and its dialog starts the existing flow', async () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+
+  let snapshot = {
+    status: 'ready',
+    value: { boldUi: true, chatModeOnly: false, confirmRegenerate: false },
+    writable: true,
+    revision: 1,
+  }
+  const listeners = new Set()
+  const configForm = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(field, value) {
+      snapshot = {
+        ...snapshot,
+        value: { ...snapshot.value, [field]: value },
+        revision: snapshot.revision + 1,
+      }
+      for (const listener of [...listeners]) listener()
+      return Promise.resolve(true)
+    },
+  }
+  const configForms = {
+    get: () => configForm,
+    whileServed(namespaces, register) { return register(new Set(namespaces)) },
+  }
+  const registrations = []
+  const ctx = {
+    get(name) { return name === 'configForms' ? configForms : undefined },
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+
+  const actionState = {
+    writable: true,
+    busy: false,
+    pending: null,
+    messages: {
+      a1: {
+        role: 'assistant', turn: 1, hidden: false, text: 'reply',
+        canEdit: true, canRegenerate: true, canHide: true, canDelete: true,
+      },
+      u2: {
+        role: 'user', turn: 2, hidden: false, text: 'unfinished prompt',
+        hostActions: false, unfinished: true, canHide: true, canDelete: true,
+      },
+    },
+  }
+  const calls = []
+  const controller = {
+    get: () => actionState,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    async regenerate(messageId) { calls.push(messageId); return { ok: true } },
+  }
+  let activeDialog = null
+  const dialog = {
+    get: () => activeDialog,
+    set(value) { activeDialog = value },
+    subscribe: () => () => {},
+  }
+  const notice = { get: () => null, set() {} }
+  const baseProps = {
+    sessionId: 'session-x',
+    controller,
+    dialog,
+    notice,
+    t: key => key,
+    useProjection: key => key === 'agentPreset' ? 'chat' : undefined,
+  }
+  const component = key => registrations.find(item => item.key === key).value.component
+  const buttonByLabel = (tree, label) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return undefined
+    if (Array.isArray(tree)) {
+      for (const child of tree) {
+        const found = buttonByLabel(child, label)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (tree.props?.label === label) return tree
+    return tree.children === undefined ? undefined : buttonByLabel(tree.children, label)
+  }
+  const primaryButton = (tree) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return undefined
+    if (Array.isArray(tree)) {
+      for (const child of tree) {
+        const found = primaryButton(child)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (tree.type === 'button' && String(tree.props?.className ?? '').includes('dshcl-btn-primary')) return tree
+    return tree.children === undefined ? undefined : primaryButton(tree.children)
+  }
+  const assistant = component('conversation.chat.assistant-actions')
+  const tail = component('conversation.chat.turnTail')
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+
+  // Default off: the ordinary Regenerate action runs immediately, as before.
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.regenerate').props.onClick()
+  await tick()
+  assert.deepEqual(calls, ['a1'])
+  assert.equal(activeDialog, null)
+
+  await configForm.set('confirmRegenerate', true)
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.regenerate').props.onClick()
+  assert.equal(calls.length, 1)
+  assert.equal(activeDialog.kind, 'regenerateConfirm')
+
+  const dialogHost = component('shell.overlay')
+  const renderDialog = () => dialogHost({ dialog, notice, t: key => key })
+  const findNode = (tree, predicate) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return undefined
+    if (Array.isArray(tree)) {
+      for (const child of tree) {
+        const found = findNode(child, predicate)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (predicate(tree)) return tree
+    return tree.children === undefined ? undefined : findNode(tree.children, predicate)
+  }
+  const visibleText = (tree) => {
+    if (typeof tree === 'string') return [tree]
+    if (tree === null || tree === undefined || typeof tree !== 'object') return []
+    if (Array.isArray(tree)) return tree.flatMap(visibleText)
+    return tree.children === undefined ? [] : visibleText(tree.children)
+  }
+  const firstDialog = renderDialog()
+  const dialogContent = findNode(firstDialog, node => node.props?.className === 'dshcl-dialog')
+  assert.deepEqual(Array.from(visibleText(dialogContent)), [
+    'regenerateConfirm.title', 'dialog.cancel', 'regenerateConfirm.confirm',
+  ])
+  primaryButton(firstDialog).props.onClick()
+  // The controller's regenerate() promise includes the whole generation. The
+  // confirmation must close on the click, not wait for that promise to settle.
+  assert.equal(activeDialog, null)
+  await tick()
+  assert.deepEqual(calls, ['a1', 'a1'])
+  assert.equal(activeDialog, null)
+
+  // The unfinished reply's Retry action goes through the same confirmation.
+  buttonByLabel(tail({ ...baseProps, turn: { turn: 2 } }), 'action.retry').props.onClick()
+  assert.equal(calls.length, 2)
+  assert.equal(activeDialog.kind, 'regenerateConfirm')
+  await activeDialog.submit()
+  assert.deepEqual(calls, ['a1', 'a1', 'u2'])
+})
+
+test('edit dialog follows shortcuts.fixedCatalog send/newline entries live', () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+
+  let fixedRows = [
+    { id: 'fixed.send', keys: ['Ctrl+Enter'], bindings: [{ code: 'Enter', modifiers: ['control'] }] },
+    { id: 'fixed.newline', keys: ['Alt+Enter'], bindings: [{ code: 'Enter', modifiers: ['alt'] }] },
+  ]
+  const catalogListeners = new Set()
+  const shortcuts = {
+    fixedCatalog: {
+      getSnapshot: () => fixedRows,
+      subscribe(listener) {
+        catalogListeners.add(listener)
+        return () => { catalogListeners.delete(listener) }
+      },
+    },
+  }
+  const registrations = []
+  const ctx = {
+    get(name) { return name === 'shortcuts' ? shortcuts : undefined },
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+  const dialogHost = registrations.find(item => item.key === 'shell.overlay').value.component
+
+  let activeDialog = {
+    kind: 'edit',
+    sessionId: 'session-x',
+    messageId: 'm1',
+    role: 'user',
+    text: 'draft',
+    submit: async () => ({ ok: true }),
+  }
+  const dialog = {
+    get: () => activeDialog,
+    set(value) { activeDialog = value },
+    subscribe: () => () => {},
+  }
+  const notice = { get: () => null, set() {} }
+  const t = (key, params) => key === 'edit.hint'
+    ? `${params.save} to save · ${params.newline} for a new line`
+    : key
+  const findNode = (tree, predicate) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return undefined
+    if (Array.isArray(tree)) {
+      for (const child of tree) {
+        const found = findNode(child, predicate)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (predicate(tree)) return tree
+    return tree.children === undefined ? undefined : findNode(tree.children, predicate)
+  }
+  const textOf = node => (node.children ?? []).filter(child => typeof child === 'string').join('')
+  const render = () => dialogHost({ dialog, notice, t })
+
+  let tree = render()
+  const caution = findNode(tree, node => node.props?.id === 'dshcl-edit-caution')
+  assert.equal(caution.children[0], 'edit.caution.user')
+  const textarea = findNode(tree, node => node.type === 'textarea')
+  assert.equal(textarea.props['aria-describedby'], 'dshcl-edit-caution dshcl-edit-hint')
+  activeDialog = { ...activeDialog, role: 'assistant' }
+  assert.equal(findNode(render(), node => node.props?.id === 'dshcl-edit-caution'), undefined)
+  activeDialog = { ...activeDialog, role: 'user' }
+  assert.equal(findNode(tree, node => node.props?.id === 'dshcl-edit-hint').children[0],
+    'Ctrl+Enter to save · Alt+Enter for a new line')
+
+  const fire = (modifiers = {}) => {
+    const target = {
+      value: 'draft',
+      selectionStart: 5,
+      selectionEnd: 5,
+      inserted: [],
+      setRangeText(text, start, end) {
+        this.inserted.push([text, start, end])
+        this.value = this.value.slice(0, start) + text + this.value.slice(end)
+      },
+    }
+    let prevented = false
+    textarea.props.onKeyDown({
+      code: 'Enter', key: 'Enter', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+      isComposing: false, keyCode: 13, target,
+      preventDefault() { prevented = true },
+      ...modifiers,
+    })
+    return { target, prevented }
+  }
+
+  assert.equal(fire({ ctrlKey: true }).prevented, true)
+  const oldShift = fire({ shiftKey: true })
+  assert.equal(oldShift.prevented, false)
+  assert.deepEqual(oldShift.target.inserted, [])
+  const altNewline = fire({ altKey: true })
+  assert.equal(altNewline.prevented, true)
+  assert.deepEqual(altNewline.target.inserted, [['\n', 5, 5]])
+  assert.equal(altNewline.target.value, 'draft\n')
+
+  fixedRows = [
+    { id: 'fixed.send', keys: ['Enter'], bindings: [{ code: 'Enter', modifiers: [] }] },
+    { id: 'fixed.newline', keys: ['Shift+Enter'], bindings: [{ code: 'Enter', modifiers: ['shift'] }] },
+  ]
+  for (const listener of [...catalogListeners]) listener()
+  tree = render()
+  assert.equal(findNode(tree, node => node.props?.id === 'dshcl-edit-hint').children[0],
+    'Enter to save · Shift+Enter for a new line')
+  const nextTextarea = findNode(tree, node => node.type === 'textarea')
+  assert.notEqual(nextTextarea, undefined)
+  textarea.props = nextTextarea.props
+  assert.equal(fire({}).prevented, true)
+  assert.equal(fire({ shiftKey: true }).prevented, true)
+})
+
+test('plugin detail action is a manual export button with inline export results', async () => {
+  const hookStates = []
+  let cursor = 0
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) {
+      const index = cursor++
+      if (!(index in hookStates)) hookStates[index] = typeof initial === 'function' ? initial() : initial
+      return [hookStates[index], next => {
+        hookStates[index] = typeof next === 'function' ? next(hookStates[index]) : next
+      }]
+    },
+  }
+  let loaded
+  const requests = []
+  const responses = []
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    fetch: async (url, init) => {
+      requests.push({ url, method: init?.method, body: init?.body })
+      const next = responses.shift()
+      if (next instanceof Error) throw next
+      return { ok: true, status: 200, json: async () => next }
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+  const registration = registrations.find(item => item.key === 'plugins.detail.actions')
+  assert.equal(registration.value.options.id, 'chatlike-export-versions')
+  const component = registration.value.component
+  const subject = {
+    kind: 'bundle',
+    pkg: { name: 'dsh-chatlike', installed: true, enabled: true, availability: 'profile' },
+  }
+  const t = (key, params) => params === undefined ? key : `${key}:${JSON.stringify(params)}`
+  const render = (value) => {
+    cursor = 0
+    return component({ subject: value, t })
+  }
+  const findAll = (tree, predicate, found = []) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return found
+    if (Array.isArray(tree)) {
+      for (const child of tree) findAll(child, predicate, found)
+      return found
+    }
+    if (predicate(tree)) found.push(tree)
+    if (tree.children !== undefined) findAll(tree.children, predicate, found)
+    return found
+  }
+  const button = tree => findAll(tree, node => node.type === 'button')[0]
+  const status = tree => findAll(tree, node => node.props?.role === 'status' || node.props?.role === 'alert')[0]
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(render({ kind: 'bundle', pkg: { name: 'another-plugin', installed: true } }), null)
+  assert.equal(render({ kind: 'bundle', pkg: { name: 'dsh-chatlike', installed: false } }), null)
+  let tree = render(subject)
+  assert.deepEqual(button(tree).children, ['exportVersions.label'])
+  assert.equal(requests.length, 0)
+
+  responses.push({ ok: true, exported: [{ sessionId: 'a' }, { sessionId: 'b' }], skipped: 0 })
+  button(tree).props.onClick()
+  await tick()
+  tree = render(subject)
+  assert.deepEqual(requests.at(-1), {
+    url: '/dsh-chatlike/export-versions', method: 'POST', body: '{}',
+  })
+  assert.equal(status(tree).props.role, 'status')
+  assert.equal(status(tree).children[0], 'exportVersions.done:{"count":2}')
+  assert.deepEqual(button(tree).children, ['exportVersions.label'])
+
+  responses.push({ ok: true, exported: [{ sessionId: 'a' }], skipped: 2 })
+  button(tree).props.onClick()
+  await tick()
+  tree = render(subject)
+  assert.equal(status(tree).children[0], 'exportVersions.doneSkipped:{"count":1,"skipped":2}')
+
+  responses.push({ ok: true, exported: [], skipped: 0 })
+  button(tree).props.onClick()
+  await tick()
+  tree = render(subject)
+  assert.equal(status(tree).children[0], 'exportVersions.none')
+
+  responses.push(new Error('offline'))
+  button(tree).props.onClick()
+  await tick()
+  tree = render(subject)
+  assert.equal(status(tree).props.role, 'alert')
+  assert.equal(status(tree).children[0], 'exportVersions.error')
+  assert.equal(String(status(tree).props.className).includes('dshcl-export-error'), true)
+  assert.equal(requests.length, 4)
 })

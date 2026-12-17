@@ -17,7 +17,7 @@ import {
   variantProjection,
 } from '../logic.js'
 import { buildReplayWrites } from '../native.js'
-import { isChatlikeRemovalOperation, messageUsageFromSummary, zeroUsageLike } from '../index.js'
+import { messageUsageFromSummary, zeroUsageLike } from '../index.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
 
 const installRoot = path.resolve(process.env.DSH_INSTALL_DIR, '..')
@@ -707,21 +707,6 @@ testContract('a leaf snapshot rebuilds into a clean standalone conversation log'
   assert.equal(JSON.stringify(log).includes('third prompt'), false)
   assert.equal(JSON.stringify(log).includes('second answer'), true)
   assert.equal(log.filter(item => item.type === 'turn/end').length, 2)
-})
-
-testContract('only a plugin-manager removal requests the pre-uninstall export', () => {
-  assert.equal(isChatlikeRemovalOperation({
-    phase: 'started', reason: 'remove', target: 'dsh-chatlike',
-  }), true)
-  assert.equal(isChatlikeRemovalOperation({
-    phase: 'settled', reason: 'remove', target: 'dsh-chatlike',
-  }), false)
-  assert.equal(isChatlikeRemovalOperation({
-    phase: 'started', reason: 'plugin', target: 'include:dsh-chatlike',
-  }), false)
-  assert.equal(isChatlikeRemovalOperation({
-    phase: 'started', reason: 'remove', target: 'some-other-plugin',
-  }), false)
 })
 
 function testContract(name, fn) {

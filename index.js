@@ -81,6 +81,7 @@ import {
   lastTurnOf,
   syncAgentTurn,
 } from './native.js'
+import Schema from '@deepseek-ai/schemastery'
 
 const ROUTE_BASE = '/dsh-chatlike'
 const MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -130,6 +131,14 @@ const branchDomainSpec = {
 export const name = 'dsh-chatlike'
 export const inject = ['webServer']
 
+// Volatile fields appear in DSH's configuration forms and can change without
+// restarting the Host plugin. The client reads the same form over configForms.
+export const Config = Schema.object({
+  boldUi: Schema.boolean().default(true).volatile(),
+  chatModeOnly: Schema.boolean().default(false).volatile(),
+  confirmRegenerate: Schema.boolean().default(false).volatile(),
+})
+
 class HttpError extends Error {
   constructor(status, code, message, details) {
     super(message)
@@ -152,13 +161,6 @@ function logWarn(ctx, message) {
   } catch {
     // Logging is diagnostic only and must never affect a route response.
   }
-}
-
-/** The plugin manager announces a bundle removal before it unloads its rows. */
-export function isChatlikeRemovalOperation(operation) {
-  return operation?.phase === 'started'
-    && operation.reason === 'remove'
-    && operation.target === 'dsh-chatlike'
 }
 
 function errorStatus(code) {
@@ -563,6 +565,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   let exchangeTablePromise
   const sessionQueues = new Map()
   const generations = new Map()
+  let exportInFlight = null
 
   async function getExchangeTable() {
     if (exchangeTablePromise !== undefined) return exchangeTablePromise
@@ -3831,12 +3834,12 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   }
 
   /**
-   * Last-resort preservation before the plugin is removed: every leaf path of
-   * every versioned Session becomes its own ordinary DSH Session. We rebuild a
-   * clean transcript (no superseded branches, path-switch carriers or plugin
-   * records) from a snapshot where that leaf was the visible conversation.
+   * Manual export: every leaf path of every versioned Session becomes its own
+   * ordinary DSH Session. We rebuild a clean transcript (no superseded
+   * branches, path-switch carriers or plugin records) from a snapshot where
+   * that leaf was the visible conversation.
    */
-  async function exportVersionsForUninstall() {
+  async function exportVersionsNow() {
     const table = await getExchangeTable()
     const recordsBySession = new Map()
     for (const [, record] of table.entries()) {
@@ -3850,14 +3853,14 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     const agents = ctx.get('agents')
     const titleService = ctx.get('sessionTitle')
     if (typeof controller?.create !== 'function') {
-      logWarn(ctx, `${PLUGIN_ID}: uninstall export skipped: sessionController.create is unavailable.`)
+      logWarn(ctx, `${PLUGIN_ID}: version export skipped: sessionController.create is unavailable.`)
       return { exported: [], skipped: recordsBySession.size }
     }
     let workspaces = []
     try {
       if (typeof workspaceRegistry?.list === 'function') workspaces = workspaceRegistry.list()
     } catch (error) {
-      logWarn(ctx, `${PLUGIN_ID}: uninstall export could not list workspaces: ${errorText(error)}`)
+      logWarn(ctx, `${PLUGIN_ID}: version export could not list workspaces: ${errorText(error)}`)
     }
     const exported = []
     let skipped = 0
@@ -3866,7 +3869,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       try {
         leaves = leafVersionPaths(records)
       } catch (error) {
-        logWarn(ctx, `${PLUGIN_ID}: uninstall export could not enumerate "${sessionId}": ${errorText(error)}`)
+        logWarn(ctx, `${PLUGIN_ID}: version export could not enumerate "${sessionId}": ${errorText(error)}`)
         continue
       }
       if (leaves.length <= 1) continue
@@ -3875,7 +3878,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         log = await readLog(ctx, sessionId)
       } catch (error) {
         skipped += leaves.length
-        logWarn(ctx, `${PLUGIN_ID}: uninstall export could not read Session "${sessionId}": ${errorText(error)}`)
+        logWarn(ctx, `${PLUGIN_ID}: version export could not read Session "${sessionId}": ${errorText(error)}`)
         continue
       }
       const events = log.events
@@ -3892,7 +3895,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         const snapshot = findLeafSnapshot(events, leaf.branch2MessageId)
         if (snapshot === undefined) {
           skipped += 1
-          logWarn(ctx, `${PLUGIN_ID}: uninstall export skipped a version of "${sessionId}" because no completed snapshot exists.`)
+          logWarn(ctx, `${PLUGIN_ID}: version export skipped a version of "${sessionId}" because no completed snapshot exists.`)
           continue
         }
         ordinal += 1
@@ -3927,42 +3930,38 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           }
           appendReplayWrites(agent.session, writes)
           const synced = syncAgentTurn(agent, maxWriteTurn(writes))
-          if (synced === 'unavailable') logWarn(ctx, `${PLUGIN_ID}: uninstall export could not re-point the agent loop for "${session}".`)
+          if (synced === 'unavailable') logWarn(ctx, `${PLUGIN_ID}: version export could not re-point the agent loop for "${session}".`)
           const title = `${sourceTitle.slice(0, 80)} · 版本 ${ordinal}`
           try {
             if (typeof titleService?.rename === 'function') titleService.rename(agent.session, title)
           } catch (error) {
-            logWarn(ctx, `${PLUGIN_ID}: uninstall export could not title "${session}": ${errorText(error)}`)
+            logWarn(ctx, `${PLUGIN_ID}: version export could not title "${session}": ${errorText(error)}`)
           }
           if (typeof runtime.flush === 'function') {
             try {
               const flushed = await runtime.flush(agent.session)
-              if (flushed?.flushed !== true) logWarn(ctx, `${PLUGIN_ID}: uninstall export could not flush "${session}".`)
+              if (flushed?.flushed !== true) logWarn(ctx, `${PLUGIN_ID}: version export could not flush "${session}".`)
             } catch (error) {
-              logWarn(ctx, `${PLUGIN_ID}: uninstall export could not flush "${session}": ${errorText(error)}`)
+              logWarn(ctx, `${PLUGIN_ID}: version export could not flush "${session}": ${errorText(error)}`)
             }
           }
           exported.push({ sourceSessionId: sessionId, sessionId: session, title })
         } catch (error) {
           skipped += 1
-          logWarn(ctx, `${PLUGIN_ID}: uninstall export failed for a version of "${sessionId}": ${errorText(error)}`)
+          logWarn(ctx, `${PLUGIN_ID}: version export failed for a version of "${sessionId}": ${errorText(error)}`)
         }
       }
     }
     return { exported, skipped }
   }
 
-  async function dispose(options = {}) {
-    if (options.uninstall === true) {
-      try {
-        const report = await exportVersionsForUninstall()
-        if (report.exported.length > 0 && typeof ctx.logger?.info === 'function') {
-          ctx.logger.info(`${PLUGIN_ID}: exported ${report.exported.length} version conversation(s) before uninstall.`)
-        }
-      } catch (error) {
-        logWarn(ctx, `${PLUGIN_ID}: uninstall export failed before the plugin was removed: ${errorText(error)}`)
-      }
-    }
+  function exportVersions() {
+    if (exportInFlight !== null) return exportInFlight
+    exportInFlight = exportVersionsNow().finally(() => { exportInFlight = null })
+    return exportInFlight
+  }
+
+  function dispose() {
     for (const entry of generations.values()) {
       try {
         entry.controller?.abort()
@@ -3978,7 +3977,16 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     if (domain !== undefined) void domain.close().catch(() => {})
   }
 
-  return { state, edit, selectBranch, regenerate, setVisibility, deleteTurn, dispose }
+  return {
+    state,
+    edit,
+    selectBranch,
+    regenerate,
+    setVisibility,
+    deleteTurn,
+    exportVersions,
+    dispose,
+  }
 }
 
 function messagesOf(nodes, index) {
@@ -4127,6 +4135,7 @@ function route(ctx, service, kind) {
       else if (kind === 'regenerate') result = await service.regenerate(body)
       else if (kind === 'visibility') result = await service.setVisibility(body)
       else if (kind === 'delete') result = await service.deleteTurn(body)
+      else if (kind === 'export-versions') result = { ok: true, ...(await service.exportVersions()) }
       else throw new HttpError(404, 'not-found', 'Unknown route.')
       sendJson(res, 200, result)
     } catch (error) {
@@ -4148,23 +4157,13 @@ export function apply(ctx) {
     })
   }
   const service = createService(ctx, runtime)
-  let uninstallRequested = false
-  if (typeof ctx.on === 'function') {
-    try {
-      ctx.on('plugin-manager/operation', (operation) => {
-        if (isChatlikeRemovalOperation(operation)) uninstallRequested = true
-      })
-    } catch (error) {
-      logWarn(ctx, `${PLUGIN_ID}: could not watch for plugin removal: ${errorText(error)}`)
-    }
-  }
-  ctx.effect(() => () => service.dispose({ uninstall: uninstallRequested }), `${PLUGIN_ID}: branch state`)
+  ctx.effect(() => () => service.dispose(), `${PLUGIN_ID}: branch state`)
   const webServer = ctx.get('webServer')
   if (webServer === undefined || webServer === null) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'edit', 'branch1', 'branch2', 'regenerate', 'visibility', 'delete']) {
+  for (const kind of ['state', 'edit', 'branch1', 'branch2', 'regenerate', 'visibility', 'delete', 'export-versions']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,
