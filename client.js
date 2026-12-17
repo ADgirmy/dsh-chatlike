@@ -552,8 +552,27 @@ window.__ModuleLoader__.load({
         if (snapshot.generation?.pending === true) throw pendingError()
       }
 
-      async function applyMutation(path, payload, pending) {
+      async function applyMutation(path, payload, pending, options = {}) {
         assertCanMutate()
+        const previousHiddenTurns = snapshot.hiddenTurns
+        let optimisticHidden = false
+        if (Number.isInteger(options.hideFromTurn)) {
+          // A path switch keeps the old rows in the DOM until the response
+          // arrives, while DSH's live stream can already render the replayed
+          // copies below them. Hide the replaced suffix first to avoid a
+          // one-frame duplicate of the same messages.
+          const hidden = new Set(snapshot.hiddenTurns)
+          hidden.add(options.hideFromTurn)
+          for (const message of Object.values(snapshot.messages ?? {})) {
+            if (Number.isInteger(message?.turn) && message.turn >= options.hideFromTurn) hidden.add(message.turn)
+          }
+          const nextHidden = [...hidden].sort((left, right) => left - right)
+          if (nextHidden.length !== snapshot.hiddenTurns.length
+            || nextHidden.some((turn, index) => turn !== snapshot.hiddenTurns[index])) {
+            update({ hiddenTurns: nextHidden })
+            optimisticHidden = true
+          }
+        }
         setPending(pending)
         try {
           const data = await requestJson(path, {
@@ -563,6 +582,9 @@ window.__ModuleLoader__.load({
           if (data?.state !== undefined) applyServerState(data.state)
           else await load(true)
           return data
+        } catch (error) {
+          if (optimisticHidden) update({ hiddenTurns: previousHiddenTurns })
+          throw error
         } finally {
           setPending(null)
         }
@@ -575,11 +597,21 @@ window.__ModuleLoader__.load({
       }
 
       function selectBranch1(messageId, index) {
-        return applyMutation('/branch1', { messageId, index }, { kind: 'branch1', messageId })
+        return applyMutation(
+          '/branch1',
+          { messageId, index },
+          { kind: 'branch1', messageId },
+          { hideFromTurn: snapshot.messages?.[messageId]?.turn },
+        )
       }
 
       function selectBranch2(messageId, index) {
-        return applyMutation('/branch2', { messageId, index }, { kind: 'branch2', messageId })
+        return applyMutation(
+          '/branch2',
+          { messageId, index },
+          { kind: 'branch2', messageId },
+          { hideFromTurn: snapshot.messages?.[messageId]?.turn },
+        )
       }
 
       function deleteTurn(turn, mode = 'only') {

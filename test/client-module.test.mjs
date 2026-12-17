@@ -603,3 +603,87 @@ test('client controller follows a native result to the rebuilt target message', 
   assert.equal(controller.get().messages['a-native-1'].text, 'new answer')
   assert.equal(controller.get().generation.pending, false)
 })
+
+test('a branch switch hides its replaced suffix before the response renders duplicates', async () => {
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(entry) { loaded = entry },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [1],
+    supersededTurns: [],
+    generation: null,
+    messages: {
+      'u-user-2': { role: 'user', turn: 2, text: 'second prompt' },
+      'a-reply-2': { role: 'assistant', turn: 2, text: 'second answer', branch2: { index: 1, total: 2 } },
+      'u-user-3': { role: 'user', turn: 3, text: 'third prompt' },
+      'a-reply-3': { role: 'assistant', turn: 3, text: 'third answer', branch2: { index: 1, total: 1 } },
+    },
+  }
+  let releaseSwitch
+  const switchResponse = new Promise((resolve) => { releaseSwitch = resolve })
+  let requestBody
+  const json = (value) => ({
+    ok: true,
+    status: 200,
+    async json() { return value },
+  })
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/branch2' && init?.method === 'POST') {
+      requestBody = JSON.parse(init.body)
+      return await switchResponse
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const ctx = {
+    effect(fn) {
+      fn()
+      return () => {}
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
+
+  const switching = controller.selectBranch2('a-reply-2', 2)
+  assert.deepEqual(requestBody, { sessionId: 'session-x', messageId: 'a-reply-2', index: 2 })
+  assert.equal(controller.get().pending.kind, 'branch2')
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1, 2, 3])
+
+  releaseSwitch(json({
+    ok: true,
+    state: {
+      ...initial,
+      hiddenTurns: [1],
+      supersededTurns: [],
+    },
+  }))
+  await switching
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
+  assert.equal(controller.get().pending, null)
+
+  sandbox.fetch = async () => { throw new Error('offline') }
+  const failed = controller.selectBranch2('a-reply-2', 1)
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1, 2, 3])
+  await assert.rejects(failed, error => error.code === 'network')
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
+})
