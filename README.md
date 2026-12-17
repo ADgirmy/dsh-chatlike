@@ -27,10 +27,10 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 - 如果分支重新生成被停止或出错，且这次尝试没有可读回答正文，旧的已完成回答版本会暂时不在当前视图；它们仍保存在分支历史中。先重新生成成功得到带正文的真实回答，回答版本切换器才会出现，才能切回旧版本。
 - 提问版本切换器会同时切换该分支1下的所有分支2及其全部后续子树；回答版本切换器会切换该回答版本自己的后续子树。
 - 新发送的用户消息会挂到当前选中的最后一个回答版本下面。切换分支之后再发送消息，新消息属于切换后选中的版本路径。
-- 编辑弹窗：Enter 保存，Shift+Enter 换行，Esc 取消；编辑用户消息时保存按钮显示“保存并重新生成”。
+- 编辑弹窗：Enter 保存，Shift+Enter 换行，Esc 取消；保存按钮显示“保存”。编辑用户消息时，弹窗只简短提示保存后会重新生成回答、可能调用工具。
 - 编辑用户气泡并保存后，会立即自动重新生成回答。旧提问版本及其全部下文、分支折叠为旧路径并隐藏；新提问版本没有旧下文。点击“重新生成”仍可在当前回答版本下再追加一个回答版本。
 - 编辑模型正文只创建新的回答版本，不自动重新生成；旧回答版本及其后续子树隐藏保留。
-- 删除当前版本时，可选择“仅删除当前版本（保留后续消息）”或“删除当前版本及其所有后续消息”；弹窗不会预选删除方式，必须先明确选择后才能确认。确认按钮和选项会按实际范围说明删除的是回答版本还是提问+回答版本。同轮其它提问/回答版本会保留；当前提问版本下还有其它回答版本时，只删除当前回答版本，它是该提问版本唯一回答时，提问版本也会一起删除。
+- 删除当前版本时，可选择“仅删除当前版本/提问+回答版本”或“删除当前版本/提问+回答版本及其所有后续消息”；弹窗不会预选删除方式，必须先明确选择后才能确认。选项会按实际范围标明删除的是回答版本还是提问+回答版本，确认按钮显示“删除”。同轮其它提问/回答版本会保留；当前提问版本下还有其它回答版本时，只删除当前回答版本，它是该提问版本唯一回答时，提问版本也会一起删除。
 - 当前版本隐藏只影响模型后续读取“当前选中的提问+回答版本”，不会删除分支记录、界面文本或影响同轮其它版本/后续分支，也不会阻止继续切换版本或在该轮下面发送后续消息。隐藏状态下，“编辑提问”“编辑回答”和“重新生成回答”会禁用（它们会新建版本或把提问再次发给模型），先恢复即可再用。
 
 切换、编辑、删除或重新生成提交期间，当前页面输入框会临时禁用并显示原因；其他标签页、客户端或直接接口仍可能向同一会话追加消息，可能和正在复制的分支路径交错。
@@ -228,10 +228,10 @@ The 0.1.x design that created one separate session per branch has been removed.
 - If a branch regeneration is stopped or errors and the attempt has no readable reply body, old completed reply versions temporarily fall out of the current view. They remain in branch history; the answer-version switcher appears after a successful regeneration produces a real text reply, and the old versions can then be selected.
 - Switching Branch 1 also switches every Branch 2 beneath it and all of their later subtrees; switching Branch 2 swaps that reply version's own descendant subtree.
 - A newly sent user message attaches under the currently selected last reply version. After switching branches, new messages belong to the newly selected path.
-- Editor: Enter saves, Shift+Enter inserts a newline, Esc cancels; for a user message the save button reads “Save and regenerate”.
+- Editor: Enter saves, Shift+Enter inserts a newline, Esc cancels; the save button reads “Save”. Editing a user message shows only a brief note that saving regenerates the reply and may call tools.
 - Saving an edited user bubble immediately regenerates the reply. The old question version with its entire subtree folds into the old path and hides; the new question version has no old descendants. Regenerate can still append another reply version under the current Branch 1.
 - Editing a reply body creates a new Branch 2 without regenerating; the old Branch 2 and its descendant subtree hide and remain stored.
-- Deleting the current version offers “only this version (keep later messages)” or “this version and all its later messages”; no mode is preselected, and Delete cannot be confirmed until one is chosen. Option labels and the confirm button name the actual scope (answer version or question + answer version). Other question/reply versions of the same turn are preserved. If the question version has other answer versions, only the current answer version is deleted; the question version is removed only when it was the last answer version.
+- Deleting the current version offers “only this version” or “this version and all its later messages”; no mode is preselected, and Delete cannot be confirmed until one is chosen. Option labels name the actual scope (answer version or question + answer version), and the confirm button reads “Delete”. Other question/reply versions of the same turn are preserved. If the question version has other answer versions, only the current answer version is deleted; the question version is removed only when it was the last answer version.
 - Hiding the current version affects only what later model requests read for the selected question+answer version; it removes no branch records or transcript text and leaves sibling versions and later branches unaffected. While hidden, editing the question, editing the reply, and Regenerate are disabled because they would create new versions or send the question to the model again; restore the version first.
 
 While a switch, edit, delete, or regeneration request is in flight, this page's composer is temporarily blocked with a reason. Other tabs, clients, or APIs can still append messages to the same session and can interleave with the branch path being copied.

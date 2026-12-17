@@ -78,10 +78,10 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('action.showTurn'))
   assert.ok(enKeys.includes('notice.deletedVersion'))
   assert.ok(enKeys.includes('notice.deletedSubtree'))
-  assert.ok(enKeys.includes('delete.confirmOnlyWithUnit'))
+  assert.ok(enKeys.includes('edit.save'))
   assert.ok(enKeys.includes('delete.option.onlyWithUnit'))
   assert.ok(enKeys.includes('delete.unit.answer'))
-  assert.ok(enKeys.includes('delete.noAnswerNote'))
+  assert.ok(enKeys.includes('delete.scope'))
   assert.ok(enKeys.includes('error.visibilityFailed'))
   assert.ok(enKeys.includes('error.visibilityFlush'))
   assert.ok(enKeys.includes('error.hiddenEditReply'))
@@ -96,6 +96,52 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(dictionaries.get('en')['error.regenerateAborted'].includes('restored'), false)
   assert.equal(enKeys.includes('notice.editedBranch1'), false)
   assert.equal(enKeys.includes('branch1.name'), false)
+  const en = dictionaries.get('en')
+  const zh = dictionaries.get('zh')
+  assert.equal(en['action.edit'], 'Edit')
+  assert.equal(en['action.regenerate'], 'Regenerate')
+  assert.equal(en['action.retry'], 'Retry')
+  assert.equal(en['action.hideTurn'], 'Hide')
+  assert.equal(en['action.showTurn'], 'Show')
+  assert.equal(en['action.deleteTurn'], 'Delete')
+  assert.equal(en['edit.save'], 'Save')
+  assert.equal(en['delete.title'], 'Delete')
+  assert.equal(zh['action.hideTurn'], '隐藏')
+  assert.equal(zh['action.showTurn'], '显示')
+  assert.equal(zh['action.deleteTurn'], '删除')
+  assert.equal(zh['edit.save'], '保存')
+  assert.equal(zh['delete.title'], '删除')
+  assert.ok(en['edit.caution.user'].includes('Saving'))
+  assert.ok(zh['edit.caution.user'].includes('保存后'))
+  for (const removed of [
+    'action.editHint',
+    'action.editHintUser',
+    'action.editHintAssistant',
+    'action.regenerateHint',
+    'action.retryHint',
+    'action.hideHint',
+    'action.showHint',
+    'hidden.hint',
+    'unfinished.hint',
+    'edit.description.user',
+    'edit.description.assistant',
+    'edit.attachments',
+    'edit.saveUser',
+    'delete.description',
+    'delete.questionKept',
+    'delete.questionRemoved',
+    'delete.noAnswerNote',
+    'delete.option.onlyHint',
+    'delete.option.subtreeHint',
+    'delete.confirmChoose',
+    'delete.confirmOnlyWithUnit',
+    'delete.confirmSubtreeWithUnit',
+  ]) {
+    assert.equal(Object.hasOwn(en, removed), false, `en should not contain ${removed}`)
+    assert.equal(Object.hasOwn(zh, removed), false, `zh should not contain ${removed}`)
+  }
+  assert.match(source, /title: label,/)
+  assert.doesNotMatch(source, /title: editTitle|title: regenerateTitle|title: hideTitle|title: deleteTitle/)
 
   assert.deepEqual(registrations.map(item => [item.key, item.value.options.id]), [
     ['conversation.chat.user-actions', 'chatlike'],

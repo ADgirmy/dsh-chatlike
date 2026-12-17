@@ -11,58 +11,37 @@ window.__ModuleLoader__.load({
 
     const EN = {
       'action.edit': 'Edit',
-      'action.editHint': 'Edit this message (saves as a new branch; an edited user message regenerates the reply)',
-      'action.editHintUser': 'Edit this user message as a new version; saving regenerates the reply and may use tools',
-      'action.editHintAssistant': 'Edit this model reply body as a new version',
       'action.regenerate': 'Regenerate',
-      'action.regenerateHint': 'Regenerate this reply with the session agent as a new version (may use tools)',
-      'action.retryHint': 'Generate a new reply for this unfinished turn with the session agent (may use tools)',
       'action.retry': 'Retry',
-      'action.hideTurn': 'Hide this question+answer version from the model',
-      'action.hideHint': 'Hide the currently selected question+answer version from later model context. Other versions and later messages are unaffected.',
-      'action.showTurn': 'Show this question+answer version to the model again',
-      'action.showHint': 'Restore this question+answer version to later model context.',
+      'action.hideTurn': 'Hide',
+      'action.showTurn': 'Show',
       'hidden.badge': 'Hidden from model',
-      'hidden.hint': 'This question+answer version is hidden from later model requests. Other versions keep their own states: switching to one shows its state, and switching back still hides this one. Later messages and descendants stay readable. Use the eye button under the model reply to restore this version before editing or regenerating.',
       'unfinished.badge': 'Unfinished',
-      'unfinished.hint': 'This turn ended without a readable final reply (it stopped, errored, or produced no final text). The user prompt stays editable; you can retry, hide, or delete here. Unfinished versions remain in the branch history.',
-      'action.deleteTurn': 'Delete this version',
+      'action.deleteTurn': 'Delete',
       'branch.previous': 'Previous version',
       'branch.next': 'Next version',
       'branch.label': '{index}/{total}',
       'branch.current': 'Version {index} of {total}',
       'edit.title.user': 'Edit user message',
       'edit.title.assistant': 'Edit model reply',
-      'edit.description.user': 'Saving creates a new version of this user message and immediately regenerates the reply. The new question version starts with no later messages; existing follow-ups and the previous answer stay with the previous question version, which remains switchable. When native regeneration is available, the new reply streams in with reasoning and tool output; otherwise the direct regenerator is used. The regenerated reply fills the first reply version of the new question version.',
-      'edit.description.assistant': 'Saving creates a new version of this model reply. The new reply version starts with no later messages; existing follow-ups stay under the previous reply version, and older versions remain switchable.',
-      'edit.attachments': 'Images, files, reasoning, and tool calls keep their order; only the body text changes.',
-      'edit.placeholder': 'Write the message body...',
+      'edit.caution.user': 'Saving regenerates the reply and may use tools, with real side effects.',
+      'edit.placeholder': 'Write a message...',
       'edit.hint': 'Enter to save · Shift+Enter for a new line',
-      'edit.save': 'Save as branch version',
-      'edit.saveUser': 'Save and regenerate',
+      'edit.save': 'Save',
       'edit.saving': 'Saving...',
-      'delete.title': 'Delete current version',
-      'delete.description': 'Deletes the currently selected version. Other versions of this turn are preserved; choose what happens to later messages.',
+      'delete.title': 'Delete',
       'delete.scope': 'What to delete',
-      'delete.questionKept': 'This question version has {total} answer versions. The question version is preserved along with the other answer versions; only the current answer version is deleted.',
-      'delete.questionRemoved': 'This question version has only this answer version. The question version is deleted with it.',
-      'delete.noAnswerNote': 'This turn has no completed answer version; deletion applies to its prompt.',
       'delete.unit.answer': 'answer version',
       'delete.unit.questionAnswer': 'question + answer version',
       'delete.unit.prompt': 'prompt',
-      'delete.option.onlyWithUnit': 'Only this {unit} (keep later messages)',
-      'delete.option.onlyHint': 'Later messages are kept and reattached under the previous version. Remaining versions of this turn are merged into the following turn when needed.',
+      'delete.option.onlyWithUnit': 'Only this {unit}',
       'delete.option.subtreeWithUnit': 'This {unit} and all its later messages',
-      'delete.option.subtreeHint': 'Removes the selected item and every descendant message beneath it. Other versions of this turn are preserved.',
-      'delete.warning': 'This cannot be undone from the chat. DSH\'s append-only session log is not erased.',
-      'delete.confirmChoose': 'Choose what to delete',
-      'delete.confirmOnlyWithUnit': 'Delete this {unit}',
-      'delete.confirmSubtreeWithUnit': 'Delete this {unit} and later messages',
+      'delete.warning': 'This cannot be undone.',
       'delete.deleting': 'Deleting...',
       'delete.unflushed': 'The current version was removed from this view, but DSH could not confirm its deletion was saved to disk. It may return after a reload or restart.',
       'dialog.cancel': 'Cancel',
       'dialog.close': 'Close',
-      'notice.dismiss': 'Dismiss notice',
+      'notice.dismiss': 'Close',
       'notice.deletedMerged': 'Deleted the current version. Later messages were kept, and remaining same-turn versions were merged into the following turn.',
       'notice.deletedPromptOnly': 'Deleted the prompt; later messages were kept.',
       'notice.deletedPromptSubtree': 'Deleted the prompt and all later messages.',
@@ -117,58 +96,37 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       'action.edit': '编辑',
-      'action.editHint': '编辑这条消息（保存为新分支；编辑用户消息会重新生成回答）',
-      'action.editHintUser': '把这条用户消息保存为新版本；保存后会重新生成回答，可能调用工具',
-      'action.editHintAssistant': '把这条模型回复正文保存为新版本',
       'action.regenerate': '重新生成',
-      'action.regenerateHint': '使用当前会话的代理重新生成这条回答，作为新版本（可能调用工具）',
-      'action.retryHint': '为这一未完成轮次重新生成回答（可能调用工具）',
       'action.retry': '重试',
-      'action.hideTurn': '隐藏当前提问+回答版本（不让模型读取）',
-      'action.hideHint': '从后续模型上下文中隐藏当前选中的提问+回答版本；同轮其它版本和后续消息不受影响。',
-      'action.showTurn': '让当前提问+回答版本重新进入模型上下文',
-      'action.showHint': '恢复当前提问+回答版本，让后续模型上下文重新读取它。',
+      'action.hideTurn': '隐藏',
+      'action.showTurn': '显示',
       'hidden.badge': '已对模型隐藏',
-      'hidden.hint': '当前提问+回答版本已对后续模型请求隐藏。同轮其它版本各有自己的状态：切到其它版本时按它的状态显示，切回当前版本仍隐藏；后续消息和后代保持可读。需要编辑或重新生成时，请先用回答下方的眼睛按钮恢复。',
       'unfinished.badge': '未完成',
-      'unfinished.hint': '这一轮没有产生可读的最终回答（可能被停止、出错或没有最终文本输出）。用户提问仍可编辑；可以在这里重新生成、隐藏或删除；未完成版本会保留在分支历史中。',
-      'action.deleteTurn': '删除当前版本',
+      'action.deleteTurn': '删除',
       'branch.previous': '上一个版本',
       'branch.next': '下一个版本',
       'branch.label': '{index}/{total}',
       'branch.current': '第 {index} 个版本，共 {total} 个',
       'edit.title.user': '编辑用户消息',
       'edit.title.assistant': '编辑模型回复',
-      'edit.description.user': '保存会为这条用户消息创建一个新版本，并立即重新生成回答。新提问版本不继承后续消息；已有后续消息和旧回答仍留在原来的提问版本下，旧提问版本仍可切换。可用原生路径时，新回答会实时流式显示思考和工具过程；否则使用直接重生成。新回答会放入新提问版本下的第一个回答版本。',
-      'edit.description.assistant': '保存会为这条模型回复创建一个新版本。新回答版本不继承后续消息；已有后续消息仍留在原来的回答版本下，旧版本仍可切换。',
-      'edit.attachments': '图片、文件、思维链和工具调用保持原顺序，只修改正文文本。',
-      'edit.placeholder': '输入消息正文…',
+      'edit.caution.user': '保存后会重新生成回答，可能调用工具并产生实际副作用。',
+      'edit.placeholder': '输入消息…',
       'edit.hint': 'Enter 保存 · Shift+Enter 换行',
-      'edit.save': '保存为分支版本',
-      'edit.saveUser': '保存并重新生成',
-      'edit.saving': '正在保存…',
-      'delete.title': '删除当前版本',
-      'delete.description': '删除当前选中的版本；同轮其它版本保留。请选择后续消息的处理方式。',
+      'edit.save': '保存',
+      'edit.saving': '保存中…',
+      'delete.title': '删除',
       'delete.scope': '删除范围',
-      'delete.questionKept': '当前提问版本下有 {total} 个回答版本；提问版本会保留，只删除当前回答版本，其它回答版本不受影响。',
-      'delete.questionRemoved': '当前提问版本只有这一个回答版本，它会随当前回答版本一起删除。',
-      'delete.noAnswerNote': '这一轮没有已完成的回答版本；删除会作用于它的提问。',
       'delete.unit.answer': '回答版本',
       'delete.unit.questionAnswer': '提问+回答版本',
       'delete.unit.prompt': '提问',
-      'delete.option.onlyWithUnit': '仅删除当前{unit}（保留后续消息）',
-      'delete.option.onlyHint': '后续消息保留并重新接到上一轮版本；如果同轮还有其它版本，必要时会合并到后续轮次中。',
+      'delete.option.onlyWithUnit': '仅删除当前{unit}',
       'delete.option.subtreeWithUnit': '删除当前{unit}及其所有后续消息',
-      'delete.option.subtreeHint': '删除当前选中项及其分支下的全部后代消息；同轮其它版本保留。',
-      'delete.warning': '此操作在对话中不可撤销；DSH 的只追加会话日志不会被擦除。',
-      'delete.confirmChoose': '请选择删除方式',
-      'delete.confirmOnlyWithUnit': '删除当前{unit}',
-      'delete.confirmSubtreeWithUnit': '删除当前{unit}及后续消息',
-      'delete.deleting': '正在删除…',
+      'delete.warning': '删除后无法撤销。',
+      'delete.deleting': '删除中…',
       'delete.unflushed': '当前版本已从当前视图移除，但无法确认已写入磁盘；刷新页面或重启后可能恢复。',
       'dialog.cancel': '取消',
       'dialog.close': '关闭',
-      'notice.dismiss': '关闭提示',
+      'notice.dismiss': '关闭',
       'notice.deletedMerged': '已删除当前版本；后续消息已保留，同轮剩余版本已合并到后续轮次。',
       'notice.deletedPromptOnly': '已删除该提问；后续消息保留。',
       'notice.deletedPromptSubtree': '已删除该提问及所有后续消息。',
@@ -257,7 +215,6 @@ window.__ModuleLoader__.load({
 .dshcl-delete-option input{flex:none;margin:3px 0 0;accent-color:var(--dsw-alias-brand-primary)}
 .dshcl-delete-option-copy{display:grid;gap:2px;min-width:0}
 .dshcl-delete-option-title{color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.45}
-.dshcl-delete-option-hint{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
 .dshcl-error{margin:10px 0 0!important;color:var(--dsw-alias-state-error-primary)!important}
 .dshcl-dialog-footer{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:14px}
 .dshcl-hint{margin-right:auto!important;font-size:12px!important;color:var(--dsw-alias-label-secondary)!important}
@@ -1055,13 +1012,13 @@ window.__ModuleLoader__.load({
       return h(Icon, null, h('path', { d: 'M6 3.2L10.8 8 6 12.8' }))
     }
 
-    function IconButton({ label, title, disabled, ongoing, onClick, children }) {
+    function IconButton({ label, description, disabled, ongoing, onClick, children }) {
       return h('button', {
         type: 'button',
         className: 'dshcl-icon-btn',
-        title: title ?? label,
+        title: label,
         'aria-label': label,
-        'aria-description': title !== undefined && title !== label ? title : undefined,
+        'aria-description': description !== undefined && description !== label ? description : undefined,
         'aria-disabled': disabled === true ? 'true' : undefined,
         'data-action-ongoing': ongoing === true ? '' : undefined,
         onClick: disabled === true ? undefined : onClick,
@@ -1080,7 +1037,7 @@ window.__ModuleLoader__.load({
         }, h(ChevronLeftIcon)),
         h('span', {
           className: 'dshcl-branch-label',
-          title: t('branch.current', { index: info.index, total: info.total }),
+          'aria-label': t('branch.current', { index: info.index, total: info.total }),
         }, label),
         h(IconButton, {
           label: t('branch.next'),
@@ -1124,14 +1081,12 @@ window.__ModuleLoader__.load({
     function HiddenTag({ t }) {
       return h('span', {
         className: 'dshcl-hidden-tag',
-        title: t('hidden.hint'),
       }, t('hidden.badge'))
     }
 
     function UnfinishedTag({ t }) {
       return h('span', {
         className: 'dshcl-unfinished-tag',
-        title: t('unfinished.hint'),
       }, t('unfinished.badge'))
     }
 
@@ -1161,15 +1116,14 @@ window.__ModuleLoader__.load({
           messageId,
           role: 'user',
           text: info.text,
-          nonTextBlocks: info.nonTextBlocks ?? 0,
           submit: (text) => controller.applyEdit(messageId, text, { regenerate: true }),
         })
       }
-      const editTitle = info.canEdit !== true
+      const editDescription = info.canEdit !== true
         ? t('error.editUnavailable')
         : hidden
           ? t('error.hiddenEditQuestion')
-          : busy ? busyTitle : t('action.editHintUser')
+          : busy ? busyTitle : undefined
       const branch1 = info.branch1
       return h('span', { className: 'dshcl-actions' },
         branch1 !== undefined && branch1.total > 1
@@ -1177,7 +1131,7 @@ window.__ModuleLoader__.load({
           : null,
         h(IconButton, {
           label: t('action.edit'),
-          title: editTitle,
+          description: editDescription,
           disabled: busy || hidden || info.canEdit !== true,
           onClick: startEdit,
         }, h(EditIcon)),
@@ -1223,7 +1177,6 @@ window.__ModuleLoader__.load({
           messageId,
           role: 'assistant',
           text: info.text,
-          nonTextBlocks: info.nonTextBlocks ?? 0,
           submit: (text) => controller.applyEdit(messageId, text),
         })
       }
@@ -1242,8 +1195,6 @@ window.__ModuleLoader__.load({
           kind: 'delete',
           sessionId,
           turn: info.turn,
-          answerVersions,
-          hasAnswer,
           unitKey,
           reload: () => controller.load(true),
           submit: (mode) => controller.deleteTurn(info.turn, mode),
@@ -1276,22 +1227,22 @@ window.__ModuleLoader__.load({
         if (locked || (!hidden && info.canHide !== true)) return
         void changeModelVisibility(controller, notice, info.turn, !hidden, t)
       }
-      const editTitle = info.canEdit !== true
+      const editDescription = info.canEdit !== true
         ? t('error.editUnavailable')
         : hidden
           ? t('error.hiddenEditReply')
-          : locked ? busyTitle : t('action.editHintAssistant')
-      const regenerateTitle = info.canRegenerate !== true
+          : locked ? busyTitle : undefined
+      const regenerateDescription = info.canRegenerate !== true
         ? t('error.regenerateUnavailable')
         : hidden
           ? t('error.hiddenRegenerate')
-          : locked ? busyTitle : t('action.regenerateHint')
-      const hideTitle = hidden
-        ? locked ? busyTitle : t('action.showHint')
-        : info.canHide !== true
-          ? t('error.unavailable')
-          : locked ? busyTitle : t('action.hideHint')
-      const deleteTitle = locked ? busyTitle : t('action.deleteTurn')
+          : locked ? busyTitle : undefined
+      const hideDescription = locked
+        ? busyTitle
+        : hidden
+          ? undefined
+          : info.canHide === true ? undefined : t('error.unavailable')
+      const deleteDescription = locked ? busyTitle : undefined
       const branch2 = info.branch2
       return h('span', { className: 'dshcl-actions' },
         branch2 !== undefined && branch2.total > 1
@@ -1302,7 +1253,7 @@ window.__ModuleLoader__.load({
         hidden || info.canHide === true
           ? h(IconButton, {
             label: hidden ? t('action.showTurn') : t('action.hideTurn'),
-            title: hideTitle,
+            description: hideDescription,
             disabled: locked || (!hidden && info.canHide !== true),
             ongoing: hidden,
             onClick: toggleHidden,
@@ -1310,13 +1261,13 @@ window.__ModuleLoader__.load({
           : null,
         h(IconButton, {
           label: t('action.edit'),
-          title: editTitle,
+          description: editDescription,
           disabled: locked || hidden || info.canEdit !== true,
           onClick: startEdit,
         }, h(EditIcon)),
         h(IconButton, {
           label: t('action.regenerate'),
-          title: regenerateTitle,
+          description: regenerateDescription,
           disabled: locked || hidden || info.canRegenerate !== true,
           ongoing: regenerating,
           onClick: startRegenerate,
@@ -1324,7 +1275,7 @@ window.__ModuleLoader__.load({
         info.canDelete === true
           ? h(IconButton, {
             label: t('action.deleteTurn'),
-            title: deleteTitle,
+            description: deleteDescription,
             disabled: locked,
             onClick: startDelete,
           }, h(TrashIcon))
@@ -1401,24 +1352,25 @@ window.__ModuleLoader__.load({
           kind: 'delete',
           sessionId,
           turn,
-          answerVersions,
-          hasAnswer,
           unitKey,
           reload: () => controller.load(true),
           submit: (mode) => controller.deleteTurn(turn, mode),
         })
       }
-      const hideTitle = locked
+      const hideDescription = locked
         ? busyTitle
-        : hidden ? t('action.showHint') : info.canHide === true ? t('action.hideHint') : t('error.unavailable')
-      const deleteTitle = locked ? busyTitle : t('action.deleteTurn')
+        : hidden ? undefined : info.canHide === true ? undefined : t('error.unavailable')
+      const retryDescription = hidden
+        ? t('error.hiddenRegenerate')
+        : locked ? busyTitle : undefined
+      const deleteDescription = locked ? busyTitle : undefined
       return h('span', { className: 'dshcl-actions' },
         hidden ? h(HiddenTag, { t }) : null,
         info.unfinished === true ? h(UnfinishedTag, { t }) : null,
         hidden || info.canHide === true
           ? h(IconButton, {
             label: hidden ? t('action.showTurn') : t('action.hideTurn'),
-            title: hideTitle,
+            description: hideDescription,
             disabled: locked || (!hidden && info.canHide !== true),
             ongoing: hidden,
             onClick: toggleHidden,
@@ -1427,9 +1379,7 @@ window.__ModuleLoader__.load({
         info.unfinished === true
           ? h(IconButton, {
             label: t('action.retry'),
-            title: hidden
-              ? t('error.hiddenRegenerate')
-              : locked ? busyTitle : t('action.retryHint'),
+            description: retryDescription,
             disabled: locked || hidden,
             ongoing: regenerating,
             onClick: startRegenerate,
@@ -1438,7 +1388,7 @@ window.__ModuleLoader__.load({
         info.canDelete === true
           ? h(IconButton, {
             label: t('action.deleteTurn'),
-            title: deleteTitle,
+            description: deleteDescription,
             disabled: locked,
             onClick: startDelete,
           }, h(TrashIcon))
@@ -1801,23 +1751,16 @@ window.__ModuleLoader__.load({
       const deleteUnit = active?.kind === 'delete' && active.unitKey !== undefined
         ? t(active.unitKey)
         : t('delete.unit.answer')
-      const deleteQuestionNote = active?.kind !== 'delete'
-        ? null
-        : active.hasAnswer === false
-          ? t('delete.noAnswerNote')
-          : active.answerVersions === 1
-            ? t('delete.questionRemoved')
-            : active.answerVersions > 1
-              ? t('delete.questionKept', { total: active.answerVersions })
-              : null
       const deleteConfirmDisabled = busy || deleteMode === null
-      const deleteConfirmLabel = busy
-        ? t('delete.deleting')
-        : deleteMode === null
-          ? t('delete.confirmChoose')
-          : t(deleteMode === 'only' ? 'delete.confirmOnlyWithUnit' : 'delete.confirmSubtreeWithUnit', {
-            unit: deleteUnit,
-          })
+      const deleteConfirmLabel = busy ? t('delete.deleting') : t('action.deleteTurn')
+      const editCaution = active?.kind === 'edit' && active.role === 'user'
+        ? t('edit.caution.user')
+        : null
+      const editDescribedBy = [
+        editCaution === null ? null : 'dshcl-edit-caution',
+        'dshcl-edit-hint',
+        error === null ? null : 'dshcl-dialog-error',
+      ].filter(Boolean).join(' ')
       let body = null
       if (active?.kind === 'edit') {
         body = h(React.Fragment, null,
@@ -1833,10 +1776,7 @@ window.__ModuleLoader__.load({
               onClick: () => { if (!busy) dialog.set(null) },
             }, '×'),
           ),
-          h('p', {
-            id: 'dshcl-dialog-desc',
-          }, t(active.role === 'assistant' ? 'edit.description.assistant' : 'edit.description.user')),
-          active.nonTextBlocks > 0 ? h('p', { id: 'dshcl-edit-note' }, t('edit.attachments')) : null,
+          editCaution === null ? null : h('p', { id: 'dshcl-edit-caution' }, editCaution),
           h('textarea', {
             ref: textareaRef,
             className: 'dshcl-textarea',
@@ -1845,7 +1785,7 @@ window.__ModuleLoader__.load({
             spellCheck: true,
             placeholder: t('edit.placeholder'),
             'aria-label': t(active.role === 'assistant' ? 'edit.title.assistant' : 'edit.title.user'),
-            'aria-describedby': 'dshcl-dialog-desc dshcl-edit-note dshcl-edit-hint',
+            'aria-describedby': editDescribedBy,
             readOnly: busy,
             onChange: (event) => { setText(event.target.value) },
             onKeyDown: onTextKeyDown,
@@ -1864,7 +1804,7 @@ window.__ModuleLoader__.load({
               className: 'dshcl-btn dshcl-btn-primary',
               'aria-disabled': busy ? 'true' : undefined,
               onClick: () => { void saveEdit() },
-            }, busy ? t('edit.saving') : t(active.role === 'user' ? 'edit.saveUser' : 'edit.save')),
+            }, busy ? t('edit.saving') : t('edit.save')),
           ),
         )
       } else if (active?.kind === 'delete') {
@@ -1880,8 +1820,6 @@ window.__ModuleLoader__.load({
               onClick: () => { if (!busy) dialog.set(null) },
             }, '×'),
           ),
-          h('p', { id: 'dshcl-dialog-desc' }, t('delete.description')),
-          deleteQuestionNote === null ? null : h('p', { id: 'dshcl-delete-question-note' }, deleteQuestionNote),
           completed ? null : h('fieldset', {
             className: 'dshcl-delete-options',
             disabled: busy,
@@ -1896,7 +1834,6 @@ window.__ModuleLoader__.load({
                 checked: deleteMode === 'only',
                 disabled: busy,
                 'aria-labelledby': 'dshcl-delete-only-title',
-                'aria-describedby': 'dshcl-delete-only-hint',
                 onChange: () => { setDeleteMode('only') },
               }),
               h('label', {
@@ -1904,7 +1841,6 @@ window.__ModuleLoader__.load({
                 className: 'dshcl-delete-option-copy',
               },
                 h('span', { id: 'dshcl-delete-only-title', className: 'dshcl-delete-option-title' }, t('delete.option.onlyWithUnit', { unit: deleteUnit })),
-                h('span', { id: 'dshcl-delete-only-hint', className: 'dshcl-delete-option-hint' }, t('delete.option.onlyHint')),
               ),
             ),
             h('div', { className: 'dshcl-delete-option' },
@@ -1916,7 +1852,6 @@ window.__ModuleLoader__.load({
                 checked: deleteMode === 'subtree',
                 disabled: busy,
                 'aria-labelledby': 'dshcl-delete-subtree-title',
-                'aria-describedby': 'dshcl-delete-subtree-hint',
                 onChange: () => { setDeleteMode('subtree') },
               }),
               h('label', {
@@ -1924,7 +1859,6 @@ window.__ModuleLoader__.load({
                 className: 'dshcl-delete-option-copy',
               },
                 h('span', { id: 'dshcl-delete-subtree-title', className: 'dshcl-delete-option-title' }, t('delete.option.subtreeWithUnit', { unit: deleteUnit })),
-                h('span', { id: 'dshcl-delete-subtree-hint', className: 'dshcl-delete-option-hint' }, t('delete.option.subtreeHint')),
               ),
             ),
           ),
@@ -1962,12 +1896,15 @@ window.__ModuleLoader__.load({
 
       const describedBy = active?.kind === 'delete'
         ? [
-          'dshcl-dialog-desc',
-          deleteQuestionNote === null ? null : 'dshcl-delete-question-note',
           completed ? null : 'dshcl-delete-warning',
           error === null ? null : 'dshcl-dialog-error',
-        ].filter(Boolean).join(' ')
-        : 'dshcl-dialog-desc'
+        ].filter(Boolean).join(' ') || undefined
+        : active?.kind === 'edit'
+          ? [
+            editCaution === null ? null : 'dshcl-edit-caution',
+            error === null ? null : 'dshcl-dialog-error',
+          ].filter(Boolean).join(' ') || undefined
+          : undefined
 
       return h(React.Fragment, null,
         h('style', { 'data-dshcl-style': '1' }, CSS),
