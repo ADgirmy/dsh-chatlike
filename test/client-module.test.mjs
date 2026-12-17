@@ -84,8 +84,6 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('delete.scope'))
   assert.ok(enKeys.includes('error.visibilityFailed'))
   assert.ok(enKeys.includes('error.visibilityFlush'))
-  assert.ok(enKeys.includes('error.hiddenEditReply'))
-  assert.ok(enKeys.includes('error.hiddenRegenerate'))
   assert.ok(enKeys.includes('notice.regenerateAbortedKept'))
   assert.ok(enKeys.includes('notice.regenerateFailedKept'))
   assert.ok(enKeys.includes('error.nativeRequired'))
@@ -187,6 +185,86 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(typeof rootInject.notice.get, 'function')
 
   for (const cleanup of cleanups.reverse()) cleanup()
+})
+
+test('hiding a version no longer disables edit, regenerate, or unfinished retry actions', () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = {
+    get: () => snapshot,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+  }
+  const snapshot = {
+    writable: true,
+    busy: false,
+    pending: null,
+    messages: {
+      u1: {
+        role: 'user', turn: 1, hidden: true, text: 'hidden prompt',
+        canEdit: true, canHide: true, canDelete: true,
+      },
+      a1: {
+        role: 'assistant', turn: 1, hidden: true, text: 'hidden reply',
+        canEdit: true, canRegenerate: true, canHide: true, canDelete: true,
+      },
+      u2: {
+        role: 'user', turn: 2, hidden: true, text: 'hidden unfinished prompt',
+        hostActions: false, unfinished: true, canHide: true, canDelete: true,
+      },
+    },
+  }
+  const t = key => key
+  const props = { sessionId: 'session-x', controller, dialog: { set() {} }, notice: { set() {} }, t }
+  const buttons = (component, extra = {}) => {
+    const found = []
+    const visit = (node) => {
+      if (node === null || node === undefined) return
+      if (Array.isArray(node)) { for (const child of node) visit(child); return }
+      if (typeof node !== 'object') return
+      if (typeof node.props?.label === 'string') found.push(node.props)
+      if (node.children !== undefined) visit(node.children)
+    }
+    visit(component({ ...props, ...extra }))
+    return found
+  }
+  const byLabel = (list, label) => list.find(item => item.label === label)
+  const userActions = registrations.find(item => item.key === 'conversation.chat.user-actions').value.component
+  const assistantActions = registrations.find(item => item.key === 'conversation.chat.assistant-actions').value.component
+  const turnTail = registrations.find(item => item.key === 'conversation.chat.turnTail').value.component
+
+  assert.notEqual(byLabel(buttons(userActions, { messageId: 'u1' }), 'action.edit').disabled, true)
+  const assistantButtons = buttons(assistantActions, { messageId: 'a1' })
+  assert.notEqual(byLabel(assistantButtons, 'action.edit').disabled, true)
+  assert.notEqual(byLabel(assistantButtons, 'action.regenerate').disabled, true)
+  assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry').disabled, true)
 })
 
 test('turn-tail fallback finds the numeric turn and switches unfinished reply versions', async () => {

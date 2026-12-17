@@ -1625,19 +1625,28 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
 
     const sourceSeqs = []
     const sourceTurns = []
+    const sourceMeta = []
     const seenTurns = new Set()
     const bySeq = index.bySeq
     for (const record of chain) {
-      const sourceTurn = index.turnOf.get(record.userSeq)
-      const virtual = isVirtualAnswerMessageId(record.assistantMessageId)
-      const assistantTurn = virtual ? sourceTurn : index.turnOf.get(record.assistantSeq)
-      const promptEvent = bySeq.get(record.userSeq)
-      const assistantEvent = virtual ? undefined : bySeq.get(record.assistantSeq)
+      const branch1 = activeBranch1Of(record)
+      const branch2 = activeBranch2Of(branch1)
+      if (branch1 === undefined || branch2 === undefined) {
+        throw new HttpError(409, 'tree-inconsistent', 'A replayed turn has no active version.')
+      }
+      const template = originalBranchTemplate(events, index, branch2)
+      const sourceTurn = template?.sourceTurn ?? index.turnOf.get(record.userSeq)
+      const userSeq = template?.userSeq ?? record.userSeq
+      const assistantSeq = template?.assistantSeq ?? record.assistantSeq
+      const virtual = template === undefined && isVirtualAnswerMessageId(record.assistantMessageId)
+      const assistantTurn = virtual ? sourceTurn : index.turnOf.get(assistantSeq)
+      const promptEvent = bySeq.get(userSeq)
+      const assistantEvent = virtual ? undefined : bySeq.get(assistantSeq)
       if (typeof sourceTurn !== 'number' || promptEvent?.type !== 'user/message'
         || (!virtual && (assistantTurn !== sourceTurn || assistantEvent?.type !== 'assistant/message'))) {
         throw new HttpError(409, 'tree-inconsistent', 'A descendant turn has no usable source events.')
       }
-      if (virtual && bracketFor(index, record.userSeq, sourceTurn)?.endSeq !== record.assistantSeq) {
+      if (virtual && bracketFor(index, userSeq, sourceTurn)?.endSeq !== assistantSeq) {
         throw new HttpError(409, 'tree-inconsistent', 'A descendant turn has no usable source events.')
       }
       if (seenTurns.has(sourceTurn)) {
@@ -1652,10 +1661,11 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         if (isPluginCarrier(event)) continue
         seeded.push(event.seq)
       }
-      if (!seeded.includes(record.userSeq) || (!virtual && !seeded.includes(record.assistantSeq))) {
+      if (!seeded.includes(userSeq) || (!virtual && !seeded.includes(assistantSeq))) {
         throw new HttpError(409, 'tree-inconsistent', 'A descendant turn is missing its prompt or reply source.')
       }
       sourceSeqs.push(...seeded)
+      sourceMeta.push({ record, branch1, branch2, sourceTurn, userSeq, assistantSeq, virtual })
     }
 
     const baseTurn = lastTurnOf(events) + 1
@@ -1681,13 +1691,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         write.data = { ...write.data, content: next }
       }
     }
-    for (const record of chain) {
-      const branch1 = activeBranch1Of(record)
-      const branch2 = activeBranch2Of(branch1)
-      if (branch1 === undefined || branch2 === undefined) {
-        throw new HttpError(409, 'tree-inconsistent', 'A replayed turn has no active version.')
-      }
-      const promptWrite = writes.find(write => write.type === 'user/message' && write.replayOf === record.userSeq)
+    for (const { record, branch1, branch2, userSeq, assistantSeq, virtual } of sourceMeta) {
+      const promptWrite = writes.find(write => write.type === 'user/message' && write.replayOf === userSeq)
       if (promptWrite === undefined) {
         throw new HttpError(409, 'tree-inconsistent', 'A replayed turn is missing its prompt write.')
       }
@@ -1697,7 +1702,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       // so every prompt replay keeps the fresh UUID assigned by
       // buildReplayWrites. The active branch1 records that new id below.
       replaceWriteText(promptWrite, branch1.text)
-      if (isVirtualAnswerMessageId(record.assistantMessageId)) {
+      if (virtual) {
         if (branch2.text.trim() === '') continue
         const promptWriteIndex = writes.indexOf(promptWrite)
         let stepStart
@@ -1737,7 +1742,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
             stream: [],
             ...(sample === undefined ? {} : { usage: sample }),
           },
-          replayOf: record.assistantSeq,
+          replayOf: assistantSeq,
         })
         const turnEnd = writes.find(write => (
           write.type === 'turn/end' && write.data.turn === stepStart.data.turn
@@ -1745,7 +1750,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         if (turnEnd !== undefined) turnEnd.data = { turn: turnEnd.data.turn, reason: { kind: 'completed' } }
         continue
       }
-      const answerWrite = writes.find(write => write.type === 'assistant/message' && write.replayOf === record.assistantSeq)
+      const answerWrite = writes.find(write => write.type === 'assistant/message' && write.replayOf === assistantSeq)
       if (answerWrite === undefined) {
         throw new HttpError(409, 'tree-inconsistent', 'A replayed turn is missing its reply write.')
       }
@@ -1761,14 +1766,12 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     for (const write of writes) {
       if (write.type !== 'assistant/message' || typeof write.replayOf !== 'number') continue
       const sourceTurn = index.turnOf.get(write.replayOf)
-      const record = chain.find(candidate => index.turnOf.get(candidate.userSeq) === sourceTurn)
-      if (record === undefined) continue
-      const branch1 = activeBranch1Of(record)
-      const branch2 = activeBranch2Of(branch1)
-      const sample = messageUsageFromSummary(branch2?.usage)
+      const source = sourceMeta.find(candidate => candidate.sourceTurn === sourceTurn)
+      if (source === undefined) continue
+      const sample = messageUsageFromSummary(source.branch2.usage)
       if (sample === undefined) {
         delete write.data.usage
-      } else if (write.replayOf === record.assistantSeq) {
+      } else if (write.replayOf === source.assistantSeq) {
         write.data.usage = sample
       } else {
         write.data.usage = zeroUsageLike(sample)
@@ -1777,9 +1780,9 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     const copiedSources = new Set(writes
       .filter(write => typeof write.replayOf === 'number')
       .map(write => write.replayOf))
-    for (const record of chain) {
-      if (!copiedSources.has(record.userSeq)
-        || (!isVirtualAnswerMessageId(record.assistantMessageId) && !copiedSources.has(record.assistantSeq))) {
+    for (const source of sourceMeta) {
+      if (!copiedSources.has(source.userSeq)
+        || (!source.virtual && !copiedSources.has(source.assistantSeq))) {
         throw new HttpError(409, 'tree-inconsistent', 'A descendant turn could not be replayed.')
       }
     }
@@ -1810,10 +1813,9 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     const migrated = []
     if (chain.length > 0) {
       const plannedKeys = new Map()
-      for (const record of chain) {
-        const newPrompt = replayMap.get(record.userSeq)
-        const virtual = isVirtualAnswerMessageId(record.assistantMessageId)
-        let newClosing = replayMap.get(record.assistantSeq)
+      for (const { record, userSeq, assistantSeq, virtual } of sourceMeta) {
+        const newPrompt = replayMap.get(userSeq)
+        let newClosing = replayMap.get(assistantSeq)
         if (newPrompt?.role !== 'user') {
           throw new HttpError(409, 'tree-inconsistent', 'A descendant turn replay did not produce its anchors.')
         }
@@ -1884,6 +1886,28 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       targets.push({ seq: exchange.assistantSeq, messageId: exchange.assistantMessageId, text: branch2.text })
     }
     return targets
+  }
+
+  /**
+   * A reply version's own original turn is the template for every later replay
+   * of that version. Its stable assistant message id can occur in several
+   * replay copies after branch operations; the earliest occurrence is the
+   * original turn with that version's reasoning, tool calls and prompt blocks.
+   * Looking up the record's current anchors would instead use whichever other
+   * branch was materialized last and leak that branch's non-text blocks.
+   */
+  function originalBranchTemplate(events, index, branch2) {
+    const messageId = branch2MessageId(branch2)
+    if (isVirtualAnswerMessageId(messageId)) return undefined
+    const snapshot = findLeafSnapshot(events, messageId)
+    if (snapshot === undefined) return undefined
+    const messages = surfaceMessages(snapshot.nodes, index)
+    const prompt = messages.find(item => item.role === 'user' && item.turn === snapshot.turn)
+    const answer = messages.find(item => (
+      item.role === 'assistant' && item.turn === snapshot.turn && item.messageId === messageId
+    ))
+    if (prompt === undefined || answer === undefined) return undefined
+    return { sourceTurn: snapshot.turn, userSeq: prompt.seq, assistantSeq: answer.seq }
   }
 
   function hiddenTargetsOrThrow(nodes, index, exchange) {

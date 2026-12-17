@@ -2634,6 +2634,93 @@ test('hiding a whole turn also blanks intermediate tool calls and tool results',
   assert.equal(derived.find(message => message.id === 'call-answer').role, 'assistant')
 })
 
+test('switching away and back restores the reply version’s own reasoning and tool blocks', async () => {
+  const events = fixtureEventsWithToolTurn()
+  events.find(item => item.seq === 6).data.message.content.unshift({ type: 'reasoning', text: 'tool reasoning' })
+  for (const item of events) {
+    for (const block of item.data?.message?.content ?? []) {
+      if (block.type !== 'tool-call' || block.id !== undefined) continue
+      block.id = block.callId
+      delete block.callId
+    }
+  }
+  const insertAt = events.findIndex(item => item.seq === 5)
+  events.splice(insertAt, 0, event(5, 'tool/call', {
+    turn: 1, step: 1, callId: 'call-1', name: 'read', arguments: '{}',
+  }))
+  for (let index = insertAt + 1; index < events.length; index += 1) events[index].seq += 1
+  const harness = createHarness({ events, native: true })
+  await getState(harness, 's1')
+  const original = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(original.includes('tool reasoning'), true)
+  assert.equal(original.includes('tool secret'), true)
+
+  const regen = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(regen.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  const nativeAssistantId = Object.entries(finished.json.messages)
+    .find(([, item]) => item.role === 'assistant' && item.text === 'native regenerated answer')?.[0]
+  assert.ok(nativeAssistantId)
+  const afterRegen = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(afterRegen.includes('native reasoning'), true)
+  assert.equal(afterRegen.includes('tool secret'), false)
+
+  const back = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: nativeAssistantId, index: 1,
+  })
+  assert.equal(back.status, 200)
+  const restored = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(restored.includes('tool reasoning'), true)
+  assert.equal(restored.includes('tool secret'), true)
+  assert.equal(restored.includes('tool final'), true)
+  assert.equal(restored.includes('native reasoning'), false)
+  assert.equal(restored.includes('native regenerated answer'), false)
+})
+
+test('editing a hidden reply stays available and creates a visible sibling', async () => {
+  const harness = createHarness()
+  await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })
+  const state = await getState(harness, 's1')
+  assert.equal(state.json.messages.a2.canEdit, true)
+  assert.equal(state.json.messages.a2.canRegenerate, true)
+  const edit = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'edited hidden answer',
+  })
+  assert.equal(edit.status, 200)
+  const record = harness.records.get('s1:9')
+  assert.equal(hiddenPairsOf(record).length, 1)
+  const shown = Object.values(edit.json.state.messages)
+    .find(message => message.role === 'assistant' && message.text === 'edited hidden answer')
+  assert.ok(shown)
+  assert.equal(shown.hidden, false)
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('edited hidden answer'), true)
+  assert.equal(derived.includes('second answer'), false)
+})
+
+test('editing a hidden prompt still triggers regeneration into a visible branch', async () => {
+  const harness = createHarness()
+  await post(harness, 'visibility', { sessionId: 's1', turn: 1, hidden: true })
+  const edit = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited hidden prompt', regenerate: true,
+  })
+  assert.equal(edit.status, 200)
+  assert.equal(edit.json.ok, true)
+  assert.equal(edit.json.autoRegenerate.started, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  const refreshed = await getState(harness, 's1')
+  assert.equal(Object.values(refreshed.json.messages)
+    .some(message => message.role === 'user' && message.text === 'edited hidden prompt' && message.hidden === false), true)
+  assert.equal(Object.values(refreshed.json.messages)
+    .some(message => message.role === 'assistant' && message.text === 'regenerated answer' && message.hidden === false), true)
+  const derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('edited hidden prompt'), true)
+  assert.equal(derived.includes('regenerated answer'), true)
+  assert.equal(derived.includes('first prompt'), false)
+  assert.equal(derived.includes('first answer'), false)
+})
+
 test('direct regeneration of a hidden version shows the new sibling while the old pair stays hidden', async () => {
   const harness = createHarness()
   await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })

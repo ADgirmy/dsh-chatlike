@@ -64,9 +64,6 @@ window.__ModuleLoader__.load({
       'error.multiText': 'This message has several text blocks; editing it here would reorder its content.',
       'error.branchFailed': 'Could not save or switch the version.',
       'error.deleteFailed': 'Could not delete the selected version.',
-      'error.hiddenEditQuestion': 'Use the eye button under the model reply to restore this version before editing its question; saving would regenerate the reply and send the question to the model.',
-      'error.hiddenEditReply': 'Restore this version before editing its reply; the new answer version would not inherit the hidden state.',
-      'error.hiddenRegenerate': 'Restore this version before regenerating it; the new answer version would not inherit the hidden state, and regeneration would send the question to the model.',
       'error.visibilityFailed': 'Could not change whether the model can read this version.',
       'error.visibilityFlush': 'DSH could not confirm the visibility change was saved to disk; it may revert after a reload.',
       'error.service': 'A required DSH service is unavailable.',
@@ -148,9 +145,6 @@ window.__ModuleLoader__.load({
       'error.multiText': '这条消息包含多个文本块，直接编辑会打乱内容顺序。',
       'error.branchFailed': '无法保存或切换版本。',
       'error.deleteFailed': '无法删除当前选中的版本。',
-      'error.hiddenEditQuestion': '请先用回答下方的眼睛按钮恢复当前版本，再编辑它的提问；保存编辑会重新生成回答，并把提问发送给模型。',
-      'error.hiddenEditReply': '请先恢复当前版本，再编辑它的回答；新的回答版本不会继承隐藏状态。',
-      'error.hiddenRegenerate': '请先恢复当前版本，再重新生成回答；新的回答版本不会继承隐藏状态，而且重新生成会把提问发送给模型。',
       'error.visibilityFailed': '无法改变模型是否可以读取当前版本。',
       'error.visibilityFlush': '无法确认这次的隐藏状态已写入磁盘；刷新页面后可能回退。',
       'error.service': '所需的 DSH 服务当前不可用。',
@@ -1174,7 +1168,7 @@ window.__ModuleLoader__.load({
           .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
       }
       const startEdit = () => {
-        if (busy || hidden || info.canEdit !== true) return
+        if (busy || info.canEdit !== true) return
         dialog.set({
           kind: 'edit',
           sessionId,
@@ -1186,9 +1180,7 @@ window.__ModuleLoader__.load({
       }
       const editDescription = info.canEdit !== true
         ? t('error.editUnavailable')
-        : hidden
-          ? t('error.hiddenEditQuestion')
-          : busy ? busyTitle : undefined
+        : busy ? busyTitle : undefined
       const branch1 = info.branch1
       return h(React.Fragment, null,
         branch1 !== undefined && branch1.total > 1
@@ -1198,7 +1190,7 @@ window.__ModuleLoader__.load({
           h(IconButton, {
             label: t('action.edit'),
             description: editDescription,
-            disabled: busy || hidden || info.canEdit !== true,
+            disabled: busy || info.canEdit !== true,
             onClick: startEdit,
           }, h(EditIcon)),
           hidden ? h(HiddenTag, { t }) : null,
@@ -1237,7 +1229,7 @@ window.__ModuleLoader__.load({
           .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
       }
       const startEdit = () => {
-        if (locked || hidden || info.canEdit !== true) return
+        if (locked || info.canEdit !== true) return
         dialog.set({
           kind: 'edit',
           sessionId,
@@ -1258,7 +1250,7 @@ window.__ModuleLoader__.load({
         })
       }
       const startRegenerate = () => {
-        if (locked || hidden || info.canRegenerate !== true) return
+        if (locked || info.canRegenerate !== true) return
         setRegenerating(true)
         controller.regenerate(messageId)
           .then((result) => {
@@ -1286,14 +1278,10 @@ window.__ModuleLoader__.load({
       }
       const editDescription = info.canEdit !== true
         ? t('error.editUnavailable')
-        : hidden
-          ? t('error.hiddenEditReply')
-          : locked ? busyTitle : undefined
+        : locked ? busyTitle : undefined
       const regenerateDescription = info.canRegenerate !== true
         ? t('error.regenerateUnavailable')
-        : hidden
-          ? t('error.hiddenRegenerate')
-          : locked ? busyTitle : undefined
+        : locked ? busyTitle : undefined
       const hideDescription = locked
         ? busyTitle
         : hidden
@@ -1320,13 +1308,13 @@ window.__ModuleLoader__.load({
           h(IconButton, {
             label: t('action.edit'),
             description: editDescription,
-            disabled: locked || hidden || info.canEdit !== true,
+            disabled: locked || info.canEdit !== true,
             onClick: startEdit,
           }, h(EditIcon)),
           h(IconButton, {
             label: t('action.regenerate'),
             description: regenerateDescription,
-            disabled: locked || hidden || info.canRegenerate !== true,
+            disabled: locked || info.canRegenerate !== true,
             ongoing: regenerating,
             onClick: startRegenerate,
           }, h(RegenerateIcon)),
@@ -1378,7 +1366,7 @@ window.__ModuleLoader__.load({
         void changeModelVisibility(controller, notice, turn, !hidden, t)
       }
       const startRegenerate = () => {
-        if (locked || hidden || info.unfinished !== true) return
+        if (locked || info.unfinished !== true) return
         setRegenerating(true)
         controller.regenerate(userMessageId)
           .then((result) => {
@@ -1419,9 +1407,7 @@ window.__ModuleLoader__.load({
       const hideDescription = locked
         ? busyTitle
         : hidden ? undefined : info.canHide === true ? undefined : t('error.unavailable')
-      const retryDescription = hidden
-        ? t('error.hiddenRegenerate')
-        : locked ? busyTitle : undefined
+      const retryDescription = locked ? busyTitle : undefined
       const deleteDescription = locked ? busyTitle : undefined
       return h(React.Fragment, null,
         info.branch2 !== undefined && info.branch2.total > 1
@@ -1443,7 +1429,7 @@ window.__ModuleLoader__.load({
             ? h(IconButton, {
               label: t('action.retry'),
               description: retryDescription,
-              disabled: locked || hidden,
+              disabled: locked,
               ongoing: regenerating,
               onClick: startRegenerate,
             }, h(RegenerateIcon))
