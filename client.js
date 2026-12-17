@@ -178,8 +178,10 @@ window.__ModuleLoader__.load({
 [class*="_actions"]:has(.dshcl-branch-group){opacity:1!important}
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-unfinished-tag){opacity:1!important}
+/* Host message actions are flex: lift the switcher left of copy/feedback, after the user clock. */
+[data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
 .dshcl-actions{display:inline-flex;align-items:center;gap:2px}
-.dshcl-branch-group{display:inline-flex;align-items:center;margin-right:2px}
+.dshcl-branch-group{display:inline-flex;align-items:center;order:-1}
 .dshcl-branch-label{font-size:12px;line-height:1;color:var(--dsw-alias-label-secondary);padding:0 2px;font-variant-numeric:tabular-nums;user-select:none;white-space:nowrap}
 .dshcl-hidden-tag,.dshcl-unfinished-tag{display:inline-flex;align-items:center;height:22px;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;white-space:nowrap;margin-right:2px;user-select:none}
 .dshcl-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
@@ -1119,27 +1121,29 @@ window.__ModuleLoader__.load({
           ? t('error.hiddenEditQuestion')
           : busy ? busyTitle : undefined
       const branch1 = info.branch1
-      return h('span', { className: 'dshcl-actions' },
+      return h(React.Fragment, null,
         branch1 !== undefined && branch1.total > 1
           ? h(BranchSwitcher, { info: branch1, onSwitch: switchBranch1, disabled: busy, t })
           : null,
-        h(IconButton, {
-          label: t('action.edit'),
-          description: editDescription,
-          disabled: busy || hidden || info.canEdit !== true,
-          onClick: startEdit,
-        }, h(EditIcon)),
-        hidden ? h(HiddenTag, { t }) : null,
-        info.text !== info.nativeText
-          ? h(VariantPatchBridge, {
-            sessionId,
-            role: 'user',
-            messageId,
-            activeText: info.text,
-            nativeText: info.nativeText,
-            useChat,
-          })
-          : null,
+        h('span', { className: 'dshcl-actions' },
+          h(IconButton, {
+            label: t('action.edit'),
+            description: editDescription,
+            disabled: busy || hidden || info.canEdit !== true,
+            onClick: startEdit,
+          }, h(EditIcon)),
+          hidden ? h(HiddenTag, { t }) : null,
+          info.text !== info.nativeText
+            ? h(VariantPatchBridge, {
+              sessionId,
+              role: 'user',
+              messageId,
+              activeText: info.text,
+              nativeText: info.nativeText,
+              useChat,
+            })
+            : null,
+        ),
       )
     }
 
@@ -1228,52 +1232,54 @@ window.__ModuleLoader__.load({
           : info.canHide === true ? undefined : t('error.unavailable')
       const deleteDescription = locked ? busyTitle : undefined
       const branch2 = info.branch2
-      return h('span', { className: 'dshcl-actions' },
+      return h(React.Fragment, null,
         branch2 !== undefined && branch2.total > 1
           ? h(BranchSwitcher, { info: branch2, onSwitch: switchBranch2, disabled: locked, t })
           : null,
-        hidden ? h(HiddenTag, { t }) : null,
-        info.unfinished === true ? h(UnfinishedTag, { t }) : null,
-        hidden || info.canHide === true
-          ? h(IconButton, {
-            label: hidden ? t('action.showTurn') : t('action.hideTurn'),
-            description: hideDescription,
-            disabled: locked || (!hidden && info.canHide !== true),
-            ongoing: hidden,
-            onClick: toggleHidden,
-          }, hidden ? h(EyeIcon) : h(EyeOffIcon))
-          : null,
-        h(IconButton, {
-          label: t('action.edit'),
-          description: editDescription,
-          disabled: locked || hidden || info.canEdit !== true,
-          onClick: startEdit,
-        }, h(EditIcon)),
-        h(IconButton, {
-          label: t('action.regenerate'),
-          description: regenerateDescription,
-          disabled: locked || hidden || info.canRegenerate !== true,
-          ongoing: regenerating,
-          onClick: startRegenerate,
-        }, h(RegenerateIcon)),
-        info.canDelete === true
-          ? h(IconButton, {
-            label: t('action.deleteTurn'),
-            description: deleteDescription,
-            disabled: locked,
-            onClick: startDelete,
-          }, h(TrashIcon))
-          : null,
-        info.text !== info.nativeText
-          ? h(VariantPatchBridge, {
-            sessionId,
-            role: 'assistant',
-            messageId,
-            activeText: info.text,
-            nativeText: info.nativeText,
-            useChat,
-          })
-          : null,
+        h('span', { className: 'dshcl-actions' },
+          hidden ? h(HiddenTag, { t }) : null,
+          info.unfinished === true ? h(UnfinishedTag, { t }) : null,
+          hidden || info.canHide === true
+            ? h(IconButton, {
+              label: hidden ? t('action.showTurn') : t('action.hideTurn'),
+              description: hideDescription,
+              disabled: locked || (!hidden && info.canHide !== true),
+              ongoing: hidden,
+              onClick: toggleHidden,
+            }, hidden ? h(EyeIcon) : h(EyeOffIcon))
+            : null,
+          h(IconButton, {
+            label: t('action.edit'),
+            description: editDescription,
+            disabled: locked || hidden || info.canEdit !== true,
+            onClick: startEdit,
+          }, h(EditIcon)),
+          h(IconButton, {
+            label: t('action.regenerate'),
+            description: regenerateDescription,
+            disabled: locked || hidden || info.canRegenerate !== true,
+            ongoing: regenerating,
+            onClick: startRegenerate,
+          }, h(RegenerateIcon)),
+          info.canDelete === true
+            ? h(IconButton, {
+              label: t('action.deleteTurn'),
+              description: deleteDescription,
+              disabled: locked,
+              onClick: startDelete,
+            }, h(TrashIcon))
+            : null,
+          info.text !== info.nativeText
+            ? h(VariantPatchBridge, {
+              sessionId,
+              role: 'assistant',
+              messageId,
+              activeText: info.text,
+              nativeText: info.nativeText,
+              useChat,
+            })
+            : null,
+        ),
       )
     }
 
@@ -1657,10 +1663,6 @@ window.__ModuleLoader__.load({
         setError(null)
         try {
           const result = await active.submit(text)
-          if (result?.unchanged === true) {
-            dialog.set(null)
-            return
-          }
           if (showResultWarnings(notice, result, t)) {
             // The saved branch is still usable; only durability was not confirmed.
           } else if (result?.kind === 'branch1' || result?.kind === 'branch2') {

@@ -2424,22 +2424,12 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         if (pairText.textBlocks !== 1 || pairText.text.trim() === '') {
           throw new HttpError(409, 'not-available', 'This prompt does not have a single editable text block.')
         }
-        const activeText = previous === undefined ? pairText.text : activeBranch1Of(previous).text
-        if (activeText === body.text) {
-          return { response: { ok: true, unchanged: true } }
-        }
       } else {
         if (answerText.textBlocks !== 1 || answerText.text.trim() === '') {
           throw new HttpError(409, 'not-available', 'This reply does not have a single editable text block.')
         }
         if (pairText.text.trim() === '') {
           throw new HttpError(409, 'not-available', 'This prompt has no text that can root a branch.')
-        }
-        const activeText = previous === undefined
-          ? answerText.text
-          : activeBranch2Of(activeBranch1Of(previous)).text
-        if (activeText === body.text) {
-          return { response: { ok: true, unchanged: true } }
         }
       }
       await ensureTreeLocked({ sessionId, table, index, messages })

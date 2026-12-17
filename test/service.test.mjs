@@ -1468,33 +1468,48 @@ test('branch1 switching swaps the whole descendant path of a turn', async () => 
   )), false)
 })
 
-test('branch1 edit and branch2 edit are no-ops for unchanged text', async () => {
-  const harness = createHarness()
-  const sameUser = await post(harness, 'edit', {
+test('unchanged text still creates new user and assistant versions', async () => {
+  const assistantHarness = createHarness()
+  const sameAssistant = await post(assistantHarness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a1',
+    text: 'first answer',
+  })
+  assert.equal(sameAssistant.status, 200)
+  assert.equal(sameAssistant.json.unchanged, undefined)
+  assert.equal(sameAssistant.json.kind, 'branch2')
+  const assistantRecord = [...assistantHarness.records.values()].find(entry => entry.userMessageId === 'u1')
+  assert.ok(assistantRecord)
+  assert.deepEqual(assistantRecord.branch1s[0].branch2s.map(entry => entry.text), ['first answer', 'first answer'])
+  assert.deepEqual(assistantRecord.branch1s[0].branch2s.map(entry => entry.kind), ['original', 'edit'])
+
+  const userHarness = createHarness()
+  const sameUser = await post(userHarness, 'edit', {
     sessionId: 's1',
     messageId: 'u1',
     text: 'first prompt',
     regenerate: true,
   })
   assert.equal(sameUser.status, 200)
-  assert.equal(sameUser.json.unchanged, true)
-  assert.equal(sameUser.json.autoRegenerate, undefined)
-  assert.equal(harness.llmCalls.length, 0)
-  assert.equal(harness.nativeRequests.length, 0)
-  assert.equal(harness.records.size, 2)
-  assert.equal(variantRecords(harness.sourceSession).length, 0)
-  const sameTurn = [...harness.records.values()].find(record => record.userMessageId === 'u1')
-  assert.equal(sameTurn.branch1s[0].branch2s.length, 1)
-
-  await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'temporary answer' })
-  const sameAssistant = await post(harness, 'edit', {
-    sessionId: 's1',
-    messageId: 'a1',
-    text: 'temporary answer',
-  })
-  assert.equal(sameAssistant.status, 200)
-  assert.equal(sameAssistant.json.unchanged, true)
-  assert.equal([...harness.records.values()][0].branch1s[0].branch2s.length, 2)
+  assert.equal(sameUser.json.unchanged, undefined)
+  assert.equal(sameUser.json.kind, 'branch1')
+  assert.equal(sameUser.json.autoRegenerate.started, true)
+  assert.equal(sameUser.json.autoRegenerate.native, undefined)
+  const finished = await waitForGeneration(userHarness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.generation.mode, 'direct')
+  assert.equal(finished.json.messages.u1.text, 'first prompt')
+  assert.equal(finished.json.messages.a1.text, 'regenerated answer')
+  assert.deepEqual(finished.json.messages.a1.branch2, { index: 1, total: 1 })
+  assert.equal(finished.json.messages.u2, undefined)
+  assert.equal(userHarness.llmCalls.length, 1)
+  const userRecord = [...userHarness.records.values()].find(entry => entry.userMessageId === 'u1')
+  assert.ok(userRecord)
+  assert.equal(userRecord.branch1s.length, 2)
+  assert.deepEqual(userRecord.branch1s.map(entry => entry.text), ['first prompt', 'first prompt'])
+  assert.deepEqual(userRecord.branch1s[0].branch2s.map(entry => entry.text), ['first answer'])
+  assert.deepEqual(userRecord.branch1s[1].branch2s.map(entry => entry.text), ['regenerated answer'])
 })
 
 test('regenerate uses the active prefix and adds a branch2 without a new session', async () => {

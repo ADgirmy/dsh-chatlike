@@ -21,13 +21,13 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 
 ## 使用
 
-- 悬停用户消息：提问版本切换器（有多个版本时出现）、编辑。用户消息下不提供隐藏/删除按钮，也没有重新生成按钮。
-- 悬停模型最终回复：回答版本切换器（有多个版本时出现）、编辑正文、重新生成、隐藏/恢复（眼睛按钮）、删除当前版本（会打开两种删除方式的选择）。当前版本隐藏后，用户和回答两侧仍显示“已对模型隐藏”标记，恢复按钮位于回答下方；界面仍显示原文。
+- 悬停用户消息：提问版本切换器（有多个版本时出现，位于操作按钮最左侧）、编辑。用户消息下不提供隐藏/删除按钮，也没有重新生成按钮。
+- 悬停模型最终回复：回答版本切换器（有多个版本时出现，位于操作按钮最左侧）、编辑正文、重新生成、隐藏/恢复（眼睛按钮）、删除当前版本（会打开两种删除方式的选择）。当前版本隐藏后，用户和回答两侧仍显示“已对模型隐藏”标记，恢复按钮位于回答下方；界面仍显示原文。
 - 没有产生可读最终回答的轮次（被停止、出错或没有文本输出）会显示“未完成”标记，用户提问仍可编辑。模型回答有可读正文时，操作按钮位于回答下方；没有可读最终正文时，重新生成、隐藏/恢复和删除会出现在该轮尾部。未完成版本会保留在分支历史中，重新生成成功后成为可切换的旧版本。
 - 如果分支重新生成被停止或出错，且这次尝试没有可读回答正文，旧的已完成回答版本会暂时不在当前视图；它们仍保存在分支历史中。先重新生成成功得到带正文的真实回答，回答版本切换器才会出现，才能切回旧版本。
 - 提问版本切换器会同时切换该分支1下的所有分支2及其全部后续子树；回答版本切换器会切换该回答版本自己的后续子树。
 - 新发送的用户消息会挂到当前选中的最后一个回答版本下面。切换分支之后再发送消息，新消息属于切换后选中的版本路径。
-- 编辑弹窗：Enter 保存，Shift+Enter 换行，Esc 取消；保存按钮显示“保存”。编辑用户消息时，弹窗只简短提示保存后会重新生成回答、可能调用工具。
+- 编辑弹窗：Enter 保存，Shift+Enter 换行，Esc 取消；保存按钮显示“保存”。即使正文没有改动，保存也会创建一个新版本。编辑用户消息时，弹窗只简短提示保存后会重新生成回答、可能调用工具。
 - 编辑用户气泡并保存后，会立即自动重新生成回答。旧提问版本及其全部下文、分支折叠为旧路径并隐藏；新提问版本没有旧下文。点击“重新生成”仍可在当前回答版本下再追加一个回答版本。
 - 编辑模型正文只创建新的回答版本，不自动重新生成；旧回答版本及其后续子树隐藏保留。
 - 删除当前版本时，可选择“删除当前消息”或“删除当前以及后续依赖消息”；弹窗不会预选删除方式，必须先明确选择后才能确认，确认按钮显示“删除”。同轮其它提问/回答版本会保留；当前提问版本下还有其它回答版本时，只删除当前回答版本，它是该提问版本唯一回答时，提问版本也会一起删除。
@@ -222,13 +222,13 @@ The 0.1.x design that created one separate session per branch has been removed.
 
 ## Usage
 
-- Hover a user message: Branch 1 switcher (when there are multiple versions) and edit. There are no hide/delete buttons under user messages, and no regenerate button.
-- Hover the final model reply: Branch 2 switcher (when there are multiple versions), edit body, Regenerate, hide/restore (eye button), and delete the current version (which opens a choice of two deletion modes). While the current version is hidden, both the user and reply rows still show a “Hidden from model” marker; the restore button is under the reply. The original text remains visible.
+- Hover a user message: Branch 1 switcher (when there are multiple versions, leftmost among the action buttons) and edit. There are no hide/delete buttons under user messages, and no regenerate button.
+- Hover the final model reply: Branch 2 switcher (when there are multiple versions, leftmost among the action buttons), edit body, Regenerate, hide/restore (eye button), and delete the current version (which opens a choice of two deletion modes). While the current version is hidden, both the user and reply rows still show a “Hidden from model” marker; the restore button is under the reply. The original text remains visible.
 - Turns without a readable final reply (stopped, errored, or no text output) show an “Unfinished” marker and keep the user prompt editable. When the reply has readable final text, its controls sit under the reply; when there is no readable final reply body, Regenerate, hide/restore, and delete appear at the turn tail. Unfinished versions stay in branch history and become switchable old versions after a later reply succeeds.
 - If a branch regeneration is stopped or errors and the attempt has no readable reply body, old completed reply versions temporarily fall out of the current view. They remain in branch history; the answer-version switcher appears after a successful regeneration produces a real text reply, and the old versions can then be selected.
 - Switching Branch 1 also switches every Branch 2 beneath it and all of their later subtrees; switching Branch 2 swaps that reply version's own descendant subtree.
 - A newly sent user message attaches under the currently selected last reply version. After switching branches, new messages belong to the newly selected path.
-- Editor: Enter saves, Shift+Enter inserts a newline, Esc cancels; the save button reads “Save”. Editing a user message shows only a brief note that saving regenerates the reply and may call tools.
+- Editor: Enter saves, Shift+Enter inserts a newline, Esc cancels; the save button reads “Save”. Saving always creates a new version, even if the text is unchanged. Editing a user message shows only a brief note that saving regenerates the reply and may call tools.
 - Saving an edited user bubble immediately regenerates the reply. The old question version with its entire subtree folds into the old path and hides; the new question version has no old descendants. Regenerate can still append another reply version under the current Branch 1.
 - Editing a reply body creates a new Branch 2 without regenerating; the old Branch 2 and its descendant subtree hide and remain stored.
 - Deleting offers “Delete this message” or “Delete this message and its dependent messages”; no mode is preselected, and Delete cannot be confirmed until one is chosen. The confirm button reads “Delete”. Other question/reply versions of the same turn are preserved. If the question version has other answer versions, only the current answer version is deleted; the question version is removed only when it was the last answer version.
