@@ -2,6 +2,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-chatlike',
   factory(require) {
     const React = require('react')
+    const { createPortal } = require('react-dom')
     const h = React.createElement
     const { useState, useEffect, useRef } = React
 
@@ -22,6 +23,8 @@ window.__ModuleLoader__.load({
       'branch.next': 'Next version',
       'branch.label': '{index}/{total}',
       'branch.current': 'Version {index} of {total}',
+      'rail.label': 'Turn navigation',
+      'rail.jump': 'Jump to turn {turn}',
       'clock.md': '{m}/{d}',
       'clock.ymd': '{y}/{m}/{d}',
       'edit.title.user': 'Edit user message',
@@ -102,6 +105,8 @@ window.__ModuleLoader__.load({
       'branch.next': '下一个版本',
       'branch.label': '{index}/{total}',
       'branch.current': '第 {index} 个版本，共 {total} 个',
+      'rail.label': '轮次导航',
+      'rail.jump': '跳转到第 {turn} 轮',
       'clock.md': '{m}月{d}日',
       'clock.ymd': '{y}年{m}月{d}日',
       'edit.title.user': '编辑用户消息',
@@ -177,6 +182,21 @@ window.__ModuleLoader__.load({
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-unfinished-tag){opacity:1!important}
 [data-dshcl-reveal="1"] [class*="_actions"]{opacity:1!important}
+/* The native rail counts every appended replay turn; Chatlike's visible rail is built from the current surface. */
+div:has(> [data-chat-aside] .dshcl-rail) > div:not([data-chat-aside]):has(> nav[aria-label]){display:none!important}
+.dshcl-rail{--turn-rail-band:calc(var(--dsh-conversation-viewport-height,100dvh) - var(--dsh-composer-height,152px));position:absolute;z-index:8;top:calc(var(--turn-rail-band) / 2);left:12px;width:28px;max-height:min(max(0px,calc(var(--turn-rail-band) - 64px)),420px);transform:translateY(-50%);pointer-events:auto}
+.dshcl-rail-list{display:flex;flex-direction:column;max-height:inherit;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:6px 0}
+.dshcl-rail-list::-webkit-scrollbar{display:none}
+.dshcl-rail-mark{position:relative;display:block;flex:none;width:28px;height:10px;padding:0;border:0;border-radius:8px;background:0 0;cursor:pointer}
+.dshcl-rail-mark::before{position:absolute;left:0;top:50%;width:20px;height:2px;border-radius:2px;background:var(--dsw-alias-border-l4);content:"";transform:translateY(-50%) scaleX(.6);transform-origin:0;transition:transform .14s,background-color .14s}
+.dshcl-rail-mark:hover::before{background:var(--dsw-alias-label-tertiary);transform:translateY(-50%) scaleX(.9)}
+.dshcl-rail-mark[aria-current="true"]::before{background:var(--dsw-alias-label-primary);transform:translateY(-50%) scaleX(1)}
+.dshcl-rail-mark:focus-visible{outline:none}
+.dshcl-rail-mark:focus-visible::before{background:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));transform:translateY(-50%) scaleX(1)}
+.dshcl-rail-mark:focus-visible::after{position:absolute;inset:0 auto 0 0;width:20px;border-radius:inherit;outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px;content:""}
+@media (prefers-reduced-motion:reduce){.dshcl-rail-mark::before{transition:none}}
+@container (width<48px){.dshcl-rail{display:none}}
+@container (width<74px){.dshcl-rail:is([data-conversation-variant=main] *){display:none}}
 /* Host message actions are flex: lift the switcher left of copy/feedback, after the user clock. */
 [data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
 .dshcl-actions{display:inline-flex;align-items:center;gap:2px}
@@ -1454,9 +1474,129 @@ window.__ModuleLoader__.load({
       return roots
     }
 
-    function TranscriptPatcher({ sessionId, controller, notice, useSession, t, getComposerBlocks }) {
+    function railItemsFromMessages(messages) {
+      const byTurn = new Map()
+      for (const message of Object.values(messages ?? {})) {
+        if (message === null || typeof message !== 'object' || !Number.isInteger(message.turn)) continue
+        let item = byTurn.get(message.turn)
+        if (item === undefined) {
+          item = { turn: message.turn, prompt: '', response: '' }
+          byTurn.set(message.turn, item)
+        }
+        if (typeof message.text !== 'string') continue
+        if (message.role === 'user') item.prompt = message.text
+        else if (message.role === 'assistant' && item.response === '') item.response = message.text
+      }
+      return [...byTurn.values()].sort((left, right) => left.turn - right.turn)
+    }
+
+    function railTitle(item) {
+      const prompt = String(item.prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, 300)
+      const response = String(item.response ?? '').replace(/\s+/g, ' ').trim().slice(0, 500)
+      return response === '' ? prompt : `${prompt}\n\n${response}`
+    }
+
+    function ConversationRail({ sessionId, controller, t }) {
+      const state = useStore(controller)
+      const hiddenTurns = Array.isArray(state.hiddenTurns) ? state.hiddenTurns : []
+      const items = railItemsFromMessages(state.messages)
+      const itemKey = items.map(item => item.turn).join(',')
+      const [activeTurn, setActiveTurn] = useState(null)
+      const listRef = useRef(null)
+
+      useEffect(() => {
+        if (typeof document === 'undefined' || hiddenTurns.length === 0 || items.length < 2) return undefined
+        const root = sessionRoots(sessionId)[0]
+        if (root === undefined) return undefined
+        const flow = root.querySelector('[data-chat-flow]')
+        const scroller = flow?.parentElement
+        if (scroller === null || scroller === undefined) return undefined
+        let frame = 0
+        const read = () => {
+          const top = scroller.getBoundingClientRect().top
+          let next = null
+          for (const row of root.querySelectorAll('[data-chat-turn]:not([data-chat-group-key])')) {
+            if (row.closest('[hidden]') !== null) continue
+            const rect = row.getBoundingClientRect()
+            if (rect.height <= 0 || rect.bottom <= top) continue
+            next = Number(row.getAttribute('data-chat-turn'))
+            break
+          }
+          setActiveTurn(previous => previous === next ? previous : next)
+        }
+        const schedule = () => {
+          if (frame !== 0) return
+          frame = requestAnimationFrame(() => {
+            frame = 0
+            read()
+          })
+        }
+        schedule()
+        scroller.addEventListener('scroll', schedule, { passive: true })
+        if (typeof window !== 'undefined') window.addEventListener('resize', schedule)
+        return () => {
+          scroller.removeEventListener('scroll', schedule)
+          if (typeof window !== 'undefined') window.removeEventListener('resize', schedule)
+          if (frame !== 0) cancelAnimationFrame(frame)
+        }
+      }, [sessionId, hiddenTurns.length, itemKey])
+
+      useEffect(() => {
+        if (activeTurn === null || listRef.current === null) return
+        const row = [...listRef.current.children].find(item => item.getAttribute('data-dshcl-turn') === String(activeTurn))
+        if (row === undefined || typeof row.scrollIntoView !== 'function') return
+        row.scrollIntoView({ block: 'nearest' })
+      }, [activeTurn])
+
+      if (hiddenTurns.length === 0 || items.length < 2) return null
+      const portalTarget = typeof document === 'undefined'
+        ? null
+        : sessionRoots(sessionId)[0]?.querySelector('[data-chat-aside]') ?? null
+      if (typeof document !== 'undefined' && portalTarget === null) return null
+      const goToTurn = (turn) => {
+        setActiveTurn(turn)
+        if (typeof document === 'undefined') return
+        const root = sessionRoots(sessionId)[0]
+        if (root === undefined) return
+        for (const row of root.querySelectorAll('[data-chat-turn]:not([data-chat-group-key])')) {
+          if (Number(row.getAttribute('data-chat-turn')) !== turn || row.closest('[hidden]') !== null) continue
+          if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' })
+          return
+        }
+      }
+      const nav = h('nav', {
+        className: 'dshcl-rail',
+        'data-dshcl-rail': '1',
+        'aria-label': t('rail.label'),
+      }, h('div', { className: 'dshcl-rail-list', ref: listRef },
+        items.map(item => h('button', {
+          key: item.turn,
+          type: 'button',
+          className: 'dshcl-rail-mark',
+          'data-dshcl-turn': String(item.turn),
+          'aria-label': t('rail.jump', { turn: item.turn }),
+          'aria-current': activeTurn === item.turn ? 'true' : undefined,
+          title: railTitle(item),
+          onClick: () => { goToTurn(item.turn) },
+        })),
+      ))
+      return portalTarget !== null && typeof createPortal === 'function'
+        ? createPortal(nav, portalTarget)
+        : nav
+    }
+
+    function TranscriptPatcher({ sessionId, controller, notice, useSession, t, getComposerBlocks, getSessionBinding }) {
       const state = useStore(controller)
       const running = useSession(snapshot => snapshot.running)
+      const historyOpenState = useSession(snapshot => snapshot.openState)
+      const historyHasMore = useSession(snapshot => snapshot.hasMore)
+      const historyLoadStatus = useSession(snapshot => snapshot.historyLoadStatus)
+      const visibleTurnNumbers = [...new Set(
+        Object.values(state.messages ?? {})
+          .filter(message => Number.isInteger(message?.turn))
+          .map(message => message.turn),
+      )].sort((left, right) => left - right)
+      const visibleTurnKey = visibleTurnNumbers.join(',')
       const lastError = useRef(null)
       const errorNoticeId = useRef(null)
       const lastGenerationError = useRef(null)
@@ -1476,6 +1616,25 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         void controller.load(true)
       }, [controller, running])
+
+      useEffect(() => {
+        if (typeof document === 'undefined' || visibleTurnNumbers.length === 0) return undefined
+        if (historyOpenState !== 'open' || historyHasMore !== true || historyLoadStatus !== 'idle') return undefined
+        if (typeof getSessionBinding !== 'function') return undefined
+        const binding = getSessionBinding(sessionId)
+        const session = binding?.session
+        if (session === undefined || typeof session.loadThrough !== 'function') return undefined
+        const outline = session.projections?.faceOf?.('turnOutline')?.getSnapshot?.()
+        if (!Array.isArray(outline)) return undefined
+        const firstVisible = visibleTurnNumbers[0]
+        const target = outline.find(entry => Number(entry?.turn) === firstVisible)
+        if (target === undefined || typeof target.seq !== 'number') return undefined
+        // Native history is a tail page. Branching appends many hidden replay
+        // turns, so the current visible path's first turn can be older than that
+        // page. Load only through that visible turn (turn/start is the jump
+        // anchor) instead of hiding the native "load earlier" control forever.
+        void Promise.resolve(session.loadThrough(target.seq)).catch(() => {})
+      }, [sessionId, visibleTurnKey, historyOpenState, historyHasMore, historyLoadStatus, getSessionBinding])
 
       useEffect(() => {
         const composerBlocks = typeof getComposerBlocks === 'function' ? getComposerBlocks() : undefined
@@ -1641,7 +1800,7 @@ window.__ModuleLoader__.load({
         }
       }, [sessionId, hiddenKey])
 
-      return null
+      return h(ConversationRail, { sessionId, controller, t })
     }
 
     function focusConversationFallback() {
@@ -2026,6 +2185,13 @@ window.__ModuleLoader__.load({
           return undefined
         }
       }
+      const getSessionBinding = (sessionId) => {
+        try {
+          return typeof ctx.get === 'function' ? ctx.get('sessions')?.binding(sessionId) : undefined
+        } catch {
+          return undefined
+        }
+      }
 
       const controllerFor = (sessionId) => {
         let controller = controllers.get(sessionId)
@@ -2057,6 +2223,7 @@ window.__ModuleLoader__.load({
         dialog: dialogStore,
         notice: noticeStore,
         getComposerBlocks,
+        getSessionBinding,
       })
 
       ctx.slots.inject('conversation.chat.user-actions', () =>

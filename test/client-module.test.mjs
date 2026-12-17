@@ -180,7 +180,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(sessionInject.controller.get().pending, null)
   assert.equal(sessionInject.controller.get().hiddenTurns.length, 0)
   assert.equal(sessionInject.controller.get().messages !== null, true)
-  const rootInject = registrations[4].value.options.inject()
+  const rootInject = registrations.find(item => item.key === 'shell.overlay').value.options.inject()
   assert.equal(typeof rootInject.dialog.get, 'function')
   assert.equal(typeof rootInject.notice.get, 'function')
 
@@ -265,6 +265,88 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.notEqual(byLabel(assistantButtons, 'action.edit').disabled, true)
   assert.notEqual(byLabel(assistantButtons, 'action.regenerate').disabled, true)
   assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry').disabled, true)
+})
+
+test('the filtered turn rail lists only current visible surface turns', () => {
+  let loaded
+  const react = {
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    createPortal(node, target) { return { type: 'portal', node, target } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+  const patcher = registrations.find(item => item.key === 'conversation.input.overlay').value.component
+  const snapshot = {
+    writable: true, busy: false, pending: null, generation: null, error: null,
+    hiddenTurns: [1, 2, 3, 9],
+    messages: {
+      u7: { role: 'user', turn: 7, text: 'visible seven prompt' },
+      a7: { role: 'assistant', turn: 7, text: 'visible seven answer' },
+      u8: { role: 'user', turn: 8, text: 'visible eight prompt' },
+    },
+  }
+  const controller = { get: () => snapshot, subscribe: () => () => {} }
+  const t = (key, values) => key === 'rail.jump' ? `Jump ${values.turn}` : key
+  const session = { running: false, openState: 'closed', hasMore: false, historyLoadStatus: 'idle' }
+  const patcherTree = patcher({
+    sessionId: 'session-x',
+    controller,
+    notice: { get: () => null, set() {} },
+    t,
+    useSession: selector => selector(session),
+    getComposerBlocks: undefined,
+    getSessionBinding: () => undefined,
+  })
+  const rail = patcherTree.type
+  const tree = rail({ sessionId: 'session-x', controller, t })
+  assert.equal(tree.type, 'nav')
+  assert.equal(tree.props.className, 'dshcl-rail')
+  const buttons = []
+  const visit = (node) => {
+    if (node === null || node === undefined) return
+    if (Array.isArray(node)) { for (const item of node) visit(item); return }
+    if (node.props?.className === 'dshcl-rail-mark') buttons.push(node)
+    if (node.children !== undefined) visit(node.children)
+  }
+  visit(tree)
+  assert.deepEqual(buttons.map(button => button.props['data-dshcl-turn']), ['7', '8'])
+  assert.equal(buttons[0].props['aria-label'], 'Jump 7')
+  assert.equal(buttons[0].props.title.includes('visible seven prompt'), true)
+  assert.equal(buttons[0].props.title.includes('visible seven answer'), true)
+  assert.equal(source.includes("div:has(> [data-chat-aside] .dshcl-rail) > div:not([data-chat-aside]):has(> nav[aria-label]){display:none!important}"), true)
+  const aside = { id: 'aside' }
+  sandbox.document = {
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-conversation-session]')
+      return [{
+        getAttribute: name => name === 'data-conversation-session' ? 'session-x' : null,
+        querySelector: selector => selector === '[data-chat-aside]' ? aside : null,
+      }]
+    },
+  }
+  const portalTree = rail({ sessionId: 'session-x', controller, t })
+  assert.equal(portalTree.type, 'portal')
+  assert.equal(portalTree.target, aside)
+  assert.equal(portalTree.node.type, 'nav')
+  snapshot.hiddenTurns = []
+  assert.equal(rail({ sessionId: 'session-x', controller, t }), null)
 })
 
 test('native regeneration does not block the DSH composer while direct or branch work still does', () => {
@@ -467,20 +549,40 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   const controller = {
     get: () => ({
       writable: true, busy: false, pending: null, generation: null, error: null,
-      hiddenTurns: [3, 4], messages: {},
+      hiddenTurns: [3, 4], messages: {
+        u1: { role: 'user', turn: 1, text: 'first prompt' },
+        a1: { role: 'assistant', turn: 1, text: 'first answer' },
+        u2: { role: 'user', turn: 2, text: 'second prompt' },
+      },
     }),
     subscribe: () => () => {},
     ensureLoaded() {},
     async load() {},
+  }
+  const loadThroughCalls = []
+  const sessionSnapshot = { running: false, openState: 'open', hasMore: true, historyLoadStatus: 'idle' }
+  const session = {
+    getSnapshot: () => sessionSnapshot,
+    projections: {
+      faceOf: key => key === 'turnOutline'
+        ? { getSnapshot: () => [{ turn: 1, seq: 101 }, { turn: 2, seq: 201 }] }
+        : { getSnapshot: () => undefined },
+    },
+    loadThrough(seq) {
+      loadThroughCalls.push(seq)
+      return Promise.resolve()
+    },
   }
   patcher({
     sessionId: 'session-x',
     controller,
     notice: { get: () => null, set() {} },
     t: key => key,
-    useSession: () => false,
+    useSession: selector => selector(sessionSnapshot),
     getComposerBlocks: undefined,
+    getSessionBinding: id => id === 'session-x' ? { session } : undefined,
   })
+  assert.deepEqual(loadThroughCalls, [101])
   const revealed = root.children.filter(child => child.hasAttribute('data-dshcl-reveal'))
     .map(child => `${child.getAttribute('data-chat-turn')}:${child.getAttribute('data-chat-flow-kind')}`)
   assert.deepEqual(revealed, ['2:user', '2:turn-tail'])
