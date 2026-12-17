@@ -177,7 +177,7 @@ window.__ModuleLoader__.load({
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-unfinished-tag){opacity:1!important}
 [data-dshcl-reveal="1"] [class*="_actions"]{opacity:1!important}
-[data-dshcl-deleted-turn="1"]{display:none!important}
+[data-dshcl-rail-hidden="1"]{display:none!important}
 /* Host message actions are flex: lift the switcher left of copy/feedback, after the user clock. */
 [data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
 .dshcl-actions{display:inline-flex;align-items:center;gap:2px}
@@ -1479,7 +1479,7 @@ window.__ModuleLoader__.load({
           .map(message => message.turn),
       )].sort((left, right) => left - right)
       const visibleTurnKey = visibleTurnNumbers.join(',')
-      const deletedKey = Array.isArray(state.deletedTurns) ? state.deletedTurns.join(',') : ''
+      const visibleTurnSet = new Set(visibleTurnNumbers)
       const lastError = useRef(null)
       const errorNoticeId = useRef(null)
       const lastGenerationError = useRef(null)
@@ -1584,7 +1584,6 @@ window.__ModuleLoader__.load({
         if (typeof document === 'undefined') return undefined
         if (state.hiddenTurns.length === 0) return undefined
         const hidden = new Set(state.hiddenTurns)
-        const deleted = new Set(state.deletedTurns)
         let frame = 0
 
         const markElement = (element, shouldHide) => {
@@ -1605,8 +1604,8 @@ window.__ModuleLoader__.load({
             for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
               marked.removeAttribute('data-dshcl-reveal')
             }
-            for (const marked of root.querySelectorAll('[data-dshcl-deleted-turn]')) {
-              marked.removeAttribute('data-dshcl-deleted-turn')
+            for (const marked of root.querySelectorAll('[data-dshcl-rail-hidden]')) {
+              marked.removeAttribute('data-dshcl-rail-hidden')
             }
             for (const row of root.querySelectorAll('[data-chat-turn]')) {
               if (row.hasAttribute('data-chat-group-key')) continue
@@ -1631,15 +1630,14 @@ window.__ModuleLoader__.load({
               }
               markElement(group, hasLeaf && !visibleLeaf)
             }
-            if (deleted.size > 0) {
-              // Keep DSH's native turn navigator, including its chronological
-              // branch-history entries. Only turns physically removed by a
-              // delete operation are removed from its rendered marks.
-              for (const mark of root.querySelectorAll('nav button[data-index]')) {
-                const label = mark.getAttribute('aria-label') ?? ''
-                const match = label.match(/\d+/)
-                if (match === null) continue
-                if (deleted.has(Number(match[0]))) mark.setAttribute('data-dshcl-deleted-turn', '1')
+            // Keep DSH's native turn navigator and its order/capacity, but
+            // filter its rendered marks to the current visible path. This also
+            // covers turns from hidden branch versions and deleted turns.
+            for (const mark of root.querySelectorAll('nav button[data-index]')) {
+              const label = mark.getAttribute('aria-label') ?? ''
+              const match = label.match(/\d+/)
+              if (match === null || !visibleTurnSet.has(Number(match[0]))) {
+                mark.setAttribute('data-dshcl-rail-hidden', '1')
               }
             }
             // DSH fades an action row when its message has another visible
@@ -1689,8 +1687,8 @@ window.__ModuleLoader__.load({
             for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
               marked.removeAttribute('data-dshcl-reveal')
             }
-            for (const marked of root.querySelectorAll('[data-dshcl-deleted-turn]')) {
-              marked.removeAttribute('data-dshcl-deleted-turn')
+            for (const marked of root.querySelectorAll('[data-dshcl-rail-hidden]')) {
+              marked.removeAttribute('data-dshcl-rail-hidden')
             }
             for (const marker of root.querySelectorAll('[data-dshcl-hidden]')) {
               marker.removeAttribute('data-dshcl-hidden')
@@ -1699,7 +1697,7 @@ window.__ModuleLoader__.load({
             }
           }
         }
-      }, [sessionId, hiddenKey, deletedKey])
+      }, [sessionId, hiddenKey, visibleTurnKey])
 
       return null
     }

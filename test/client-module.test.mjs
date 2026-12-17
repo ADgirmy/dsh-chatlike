@@ -398,7 +398,7 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
       if (selector === '[data-dshcl-reveal]') return this.children.filter(child => child.hasAttribute('data-dshcl-reveal'))
       if (selector === '[data-dshcl-hidden]') return this.children.filter(child => child.hasAttribute('data-dshcl-hidden'))
       if (selector === 'nav button[data-index]') return this.railButtons
-      if (selector === '[data-dshcl-deleted-turn]') return this.railButtons.filter(child => child.hasAttribute('data-dshcl-deleted-turn'))
+      if (selector === '[data-dshcl-rail-hidden]') return this.railButtons.filter(child => child.hasAttribute('data-dshcl-rail-hidden'))
       throw new Error(`unexpected selector: ${selector}`)
     },
   }
@@ -425,7 +425,8 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   root.railButtons.push(
     new FakeElement({ 'data-index': '0', 'aria-label': '跳转到第 1 轮' }),
     new FakeElement({ 'data-index': '1', 'aria-label': '跳转到第 2 轮' }),
-    new FakeElement({ 'data-index': '2', 'aria-label': '跳转到第 4 轮' }),
+    new FakeElement({ 'data-index': '2', 'aria-label': '跳转到第 3 轮' }),
+    new FakeElement({ 'data-index': '3', 'aria-label': '跳转到第 4 轮' }),
   )
   const document = {
     body: { nodeType: 1 },
@@ -514,13 +515,13 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   assert.deepEqual(revealed, ['2:user', '2:turn-tail'])
   assert.equal(root.children.find(child => child.getAttribute('data-chat-turn') === '3').hidden, true)
   assert.deepEqual(
-    root.railButtons.filter(button => button.hasAttribute('data-dshcl-deleted-turn')).map(button => button.getAttribute('aria-label')),
-    ['跳转到第 4 轮'],
+    root.railButtons.filter(button => button.hasAttribute('data-dshcl-rail-hidden')).map(button => button.getAttribute('aria-label')),
+    ['跳转到第 3 轮', '跳转到第 4 轮'],
   )
   for (const cleanup of cleanups.splice(0)) cleanup()
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-reveal')), false)
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-hidden')), false)
-  assert.equal(root.railButtons.some(button => button.hasAttribute('data-dshcl-deleted-turn')), false)
+  assert.equal(root.railButtons.some(button => button.hasAttribute('data-dshcl-rail-hidden')), false)
 })
 
 test('turn-tail fallback finds the numeric turn and switches unfinished reply versions', async () => {
