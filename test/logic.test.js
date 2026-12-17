@@ -537,6 +537,10 @@ test('merging exchange versions carries remaining versions and hidden pairs', ()
   assert.equal(merged.activeBranch1Id, 't-b1')
   assert.equal(activeBranch1Of(merged).activeBranch2Id, 't-b2')
   assert.deepEqual(hiddenPairsOf(merged), [{ branch1Id: 's-b1', branch2Id: 's-b2' }])
+  const placedAfterSource = mergeExchangeVersions(target, source, 302, 1)
+  assert.deepEqual(placedAfterSource.branch1s.map(branch1 => branch1.id), ['s-b1', 't-b1'])
+  assert.equal(placedAfterSource.activeBranch1Id, 't-b1')
+  assert.equal(activeBranch1Of(placedAfterSource).activeBranch2Id, 't-b2')
   const collision = structuredClone(target)
   collision.branch1s[0].id = 's-b1'
   assert.throws(

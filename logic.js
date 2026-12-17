@@ -1280,14 +1280,16 @@ export function removeActivePair(exchange, now = Date.now()) {
 
 /**
  * Merge the remaining question versions of one exchange into another. The
- * target's answer versions, active selections, and timing remain; the source's
- * branches are appended and their hidden-pair flags are carried over.
+ * target's answer versions, active selections, and timing remain, and its
+ * question-version group is placed at `sourceInsertAt` inside the source's
+ * branch1 order. The default 0 puts the target group first.
  */
-export function mergeExchangeVersions(target, source, now = Date.now()) {
+export function mergeExchangeVersions(target, source, now = Date.now(), sourceInsertAt = 0) {
   const next = structuredClone(target)
   const branch1Ids = new Set(next.branch1s.map(entry => entry.id))
   const branch2Ids = new Set(next.branch1s.flatMap(entry => entry.branch2s.map(branch2 => branch2.id)))
-  for (const branch1 of source.branch1s) {
+  const sourceBranch1s = source.branch1s.map(branch1 => structuredClone(branch1))
+  for (const branch1 of sourceBranch1s) {
     if (branch1Ids.has(branch1.id)) {
       throw new LogicError('invalid-branch', 'cannot merge two exchanges with the same question version')
     }
@@ -1296,10 +1298,15 @@ export function mergeExchangeVersions(target, source, now = Date.now()) {
         throw new LogicError('invalid-branch', 'cannot merge two exchanges with the same answer version')
       }
     }
-    next.branch1s.push(structuredClone(branch1))
     branch1Ids.add(branch1.id)
     for (const branch2 of branch1.branch2s) branch2Ids.add(branch2.id)
   }
+  const at = Math.max(0, Math.min(sourceInsertAt, sourceBranch1s.length))
+  next.branch1s = [
+    ...sourceBranch1s.slice(0, at),
+    ...next.branch1s,
+    ...sourceBranch1s.slice(at),
+  ]
   next.hiddenPairs = usableHiddenPairs(next, [...hiddenPairsOf(next), ...hiddenPairsOf(source)])
   next.updatedAt = now
   return next

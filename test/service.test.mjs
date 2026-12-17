@@ -3185,10 +3185,11 @@ test('deleting only a version with later messages promotes the child and merges 
   const moved = [...harness.records.values()].find(record => record.userMessageId === 'u4')
   assert.ok(moved)
   assert.equal(moved.parentBranch2Id, activeBranch1Of(first).activeBranch2Id)
-  assert.deepEqual(moved.branch1s.map(branch1 => branch1.text).sort(), [
-    'fourth prompt',
+  assert.deepEqual(moved.branch1s.map(branch1 => branch1.text), [
     'second prompt',
+    'fourth prompt',
   ])
+  assert.equal(moved.activeBranch1Id, moved.branch1s[1].id)
   const mergedQuestion = moved.branch1s.find(branch1 => branch1.text === 'second prompt')
   assert.deepEqual(mergedQuestion.branch2s.map(branch2 => branch2.text), ['second answer'])
   const originalChild = [...harness.records.values()].find(record => record.userMessageId === 'u3')
@@ -3196,6 +3197,7 @@ test('deleting only a version with later messages promotes the child and merges 
   assert.equal(originalChild.parentBranch2Id, originalAnswer)
   const state = await getState(harness, 's1')
   assert.deepEqual(Object.keys(state.json.messages).sort(), ['a1', 'a4', 'u1', 'u4'])
+  assert.deepEqual(state.json.messages.u4.branch1, { index: 2, total: 2 })
   assert.equal(state.json.hiddenTurns.includes(targetBefore.turn), true)
   const derived = JSON.stringify(harness.sourceSession.deriveMessages())
   assert.equal(derived.includes('fourth prompt'), true)
@@ -3262,6 +3264,42 @@ test('deleting the root with the subtree mode clears the whole branch tree', asy
   assert.equal(harness.records.size, 0)
   const state = await getState(harness, 's1')
   assert.deepEqual(state.json.messages, {})
+})
+
+test('deleting the second question version lets its first follow-up take that version slot', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'u2', text: 'edited second prompt' })
+  appendConversationTurn(harness.sourceSession, {
+    turn: 4,
+    userId: 'u4',
+    prompt: 'fourth prompt',
+    assistantId: 'a4',
+    answer: 'fourth answer',
+  })
+  await getState(harness, 's1')
+  const before = [...harness.records.values()]
+    .find(record => record.branch1s.some(branch1 => branch1.text === 'edited second prompt'))
+  const child = [...harness.records.values()].find(record => record.userMessageId === 'u4')
+  assert.ok(before)
+  assert.ok(child)
+  assert.equal(before.branch1s.length, 2)
+  assert.equal(before.branch1s[1].text, 'edited second prompt')
+  const deletedAnswer = before.branch1s[1].branch2s.find(branch2 => branch2.id === before.branch1s[1].activeBranch2Id)
+  assert.equal(child.parentBranch2Id, deletedAnswer.id)
+
+  const result = await post(harness, 'delete', { sessionId: 's1', turn: before.turn, mode: 'only' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.questionRemoved, true)
+  assert.equal(result.json.merged, true)
+  const moved = [...harness.records.values()].find(record => record.userMessageId === 'u4')
+  assert.ok(moved)
+  assert.deepEqual(moved.branch1s.map(branch1 => branch1.text), [
+    'second prompt',
+    'fourth prompt',
+  ])
+  assert.equal(moved.activeBranch1Id, moved.branch1s[1].id)
+  const state = await getState(harness, 's1')
+  assert.deepEqual(state.json.messages.u4.branch1, { index: 2, total: 2 })
 })
 
 test('deleting the active question version removes it only when it has no other answer version', async () => {

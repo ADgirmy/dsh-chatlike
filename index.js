@@ -3704,8 +3704,16 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           replacementSeq = appendDeleteCarrier(agent, plan).seq
           let movedChild = child.record
           if (surviving !== null) {
+            // Promoting the following exchange replaces the deleted version's
+            // slot instead of always prepending the child's branch1s. When a
+            // whole question version disappeared, its exact old index is used.
+            // When only an answer inside the question version disappeared, the
+            // following exchange goes directly after the surviving question.
+            const childInsertAt = removed.removedBranch1Id === undefined
+              ? branch1IndexOf(previous) + 1
+              : branch1IndexOf(previous)
             try {
-              movedChild = mergeExchangeVersions(child.record, surviving, now)
+              movedChild = mergeExchangeVersions(child.record, surviving, now, childInsertAt)
             } catch (error) {
               throw new HttpError(500, 'delete-failed', `Cannot merge remaining versions into the reattached turn: ${errorText(error)}`)
             }
