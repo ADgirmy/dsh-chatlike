@@ -33,6 +33,7 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 - 编辑模型正文只创建新的回答版本，不自动重新生成；旧回答版本及其后续子树隐藏保留。
 - 删除当前版本时，可选择“删除当前消息”或“删除当前以及后续依赖消息”；弹窗不会预选删除方式，必须先明确选择后才能确认，确认按钮显示“删除”。同轮其它提问/回答版本会保留；当前提问版本下还有其它回答版本时，只删除当前回答版本，它是该提问版本唯一回答时，提问版本也会一起删除。
 - 当前版本隐藏只影响模型后续读取“当前选中的提问+回答版本”，不会删除分支记录、界面文本或影响同轮其它版本/后续分支，也不会阻止继续切换版本或在该轮下面发送后续消息。隐藏状态下，“编辑提问”“编辑回答”和“重新生成回答”会禁用（它们会新建版本或把提问再次发给模型），先恢复即可再用。
+- 插件样式会隐藏 DSH 聊天页自带的“加载更早 / 已到会话开头”历史分页条；该分页与 Chatlike 物化后的路径状态一起使用可能导致显示异常。
 
 切换、编辑、删除或重新生成提交期间，当前页面输入框会临时禁用并显示原因；其他标签页、客户端或直接接口仍可能向同一会话追加消息，可能和正在复制的分支路径交错。
 
@@ -237,6 +238,7 @@ The 0.1.x design that created one separate session per branch has been removed.
 - Editing a reply body creates a new Branch 2 without regenerating; the old Branch 2 and its descendant subtree hide and remain stored.
 - Deleting offers “Delete this message” or “Delete this message and its dependent messages”; no mode is preselected, and Delete cannot be confirmed until one is chosen. The confirm button reads “Delete”. Other question/reply versions of the same turn are preserved. If the question version has other answer versions, only the current answer version is deleted; the question version is removed only when it was the last answer version.
 - Hiding the current version affects only what later model requests read for the selected question+answer version; it removes no branch records or transcript text and leaves sibling versions and later branches unaffected. While hidden, editing the question, editing the reply, and Regenerate are disabled because they would create new versions or send the question to the model again; restore the version first.
+- The plugin's stylesheet hides DSH's built-in “Load earlier / Start of conversation” history pager because using that pager with Chatlike's materialized path state can display the conversation incorrectly.
 
 While a switch, edit, delete, or regeneration request is in flight, this page's composer is temporarily blocked with a reason. Other tabs, clients, or APIs can still append messages to the same session and can interleave with the branch path being copied.
 

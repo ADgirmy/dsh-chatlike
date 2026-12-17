@@ -157,6 +157,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(source.includes('dshcl-delete-option-copy'), false)
   assert.ok(source.includes('[data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}'))
   assert.ok(source.includes('.dshcl-branch-group{display:inline-flex;align-items:center;order:-1}'))
+  assert.ok(source.includes('[data-chat-history]{display:none!important}'))
   assert.equal(source.includes('result?.unchanged'), false)
 
   assert.deepEqual(registrations.map(item => [item.key, item.value.options.id]), [

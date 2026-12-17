@@ -179,6 +179,8 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 [data-dshcl-hidden="1"]{display:none!important}
+/* DSH's built-in history pager can leave a materialized Chatlike path half reloaded. */
+[data-chat-history]{display:none!important}
 [class*="_actions"]:has(.dshcl-branch-group){opacity:1!important}
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-unfinished-tag){opacity:1!important}
