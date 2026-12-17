@@ -23,7 +23,9 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   LogicError,
+  ASSISTANT_IMAGE_MODEL_PLACEHOLDER,
   EXCHANGE_VERSION,
+  GOAL_REPLAY_SOURCE_KIND,
   OPERATION_RECORD_TYPE,
   OPERATION_VERSION,
   PLUGIN_ID,
@@ -34,6 +36,7 @@ import {
   addBranch2,
   answerAnchorOfTurn,
   applyVariantContent,
+  assistantEditableRegion,
   branch1IndexOf,
   branch2MessageId,
   branch2IndexOf,
@@ -60,9 +63,11 @@ import {
   parseExchangeRecord,
   planSingleTurnDelete,
   planSubtreeDelete,
+  projectAssistantImagesForModel,
   projectVariantData,
   removeActivePair,
   replaceBranch2,
+  replaceAssistantEditableBlocks,
   replaceTextContent,
   selectBranch1,
   selectBranch2,
@@ -82,9 +87,29 @@ import {
   syncAgentTurn,
 } from './native.js'
 import Schema from '@deepseek-ai/schemastery'
+import {
+  DEFAULT_GOAL_MESSAGE_POLICY,
+  goalMessageAllows,
+  goalMessageCapabilities,
+  goalMessageReason,
+  goalMessageReasonMessage,
+  goalMessageReasonKey,
+  normalizeGoalMessagePolicy,
+} from './goal-policy.js'
+
+export {
+  DEFAULT_GOAL_MESSAGE_POLICY,
+  GOAL_MESSAGE_CAPABILITY_NAMES,
+  GOAL_MESSAGE_CAPABILITIES_NONE,
+  GOAL_MESSAGE_POLICY_VERSION,
+  goalMessageCapabilities,
+  goalMessageAllows,
+  normalizeGoalMessagePolicy,
+} from './goal-policy.js'
 
 const ROUTE_BASE = '/dsh-chatlike'
 const MAX_BODY_BYTES = 4 * 1024 * 1024
+const MAX_EDIT_BODY_BYTES = 64 * 1024 * 1024
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const SESSION_STORE_SPECIFIER = '@deepseek-ai/dsh-session-store'
 const PROJECTION_KEY = '__DSH_CHATLIKE_VARIANT_PROJECTION__'
@@ -137,6 +162,8 @@ export const Config = Schema.object({
   boldUi: Schema.boolean().default(true).volatile(),
   chatModeOnly: Schema.boolean().default(false).volatile(),
   confirmRegenerate: Schema.boolean().default(false).volatile(),
+  assistantImageTextEnabled: Schema.boolean().default(true).volatile(),
+  assistantImageText: Schema.string().default('[image]').volatile(),
 })
 
 class HttpError extends Error {
@@ -566,6 +593,30 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   const sessionQueues = new Map()
   const generations = new Map()
   let exportInFlight = null
+  const ALL_GOAL_CAPABILITIES = Object.freeze({
+    edit: true, regenerate: true, hide: true, delete: true, branch: true,
+  })
+  const currentGoalMessagePolicy = () => {
+    try {
+      const candidate = runtime?.goalMessagePolicy
+        ?? (typeof ctx.get === 'function' ? ctx.get('chatlikeGoalMessagePolicy') : undefined)
+      return normalizeGoalMessagePolicy(candidate)
+    } catch {
+      return DEFAULT_GOAL_MESSAGE_POLICY
+    }
+  }
+  const goalContext = (item) => ({
+    messageId: item?.messageId,
+    role: item?.role,
+    turn: item?.turn,
+    goalLocked: item?.goalLocked === true,
+  })
+  const assertGoalActionAllowed = (item, action) => {
+    if (item?.goalLocked !== true) return
+    const policy = currentGoalMessagePolicy()
+    if (goalMessageAllows(policy, goalContext(item), action)) return
+    throw new HttpError(409, goalMessageReason(policy), goalMessageReasonMessage(policy))
+  }
 
   async function getExchangeTable() {
     if (exchangeTablePromise !== undefined) return exchangeTablePromise
@@ -1290,10 +1341,14 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const anchor = closed ? answerAnchorOfTurn(messages, turn, index) : primary
       const promptContent = messageContentOf(prompt)
       const promptText = extractText(promptContent)
+      const goalLocked = prompt.goalLocked === true
       const promptHasText = textBlockCount(promptContent) === 1 && promptText.trim() !== ''
       const assistantContent = primary === undefined ? undefined : messageContentOf(primary)
       const assistantText = assistantContent === undefined ? '' : extractText(assistantContent)
       const assistantHasText = assistantContent !== undefined
+        && assistantEditableRegion(assistantContent) !== undefined
+        && assistantText.trim() !== ''
+      const assistantHasRegenerableText = assistantContent !== undefined
         && textBlockCount(assistantContent) === 1
         && assistantText.trim() !== ''
       let exchange
@@ -1311,6 +1366,16 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
 
       const branch1 = exchange === undefined ? undefined : activeBranch1Of(exchange)
       const branch2 = branch1 === undefined ? undefined : activeBranch2Of(branch1)
+      const promptAttachments = branch1 !== undefined && Array.isArray(branch1.attachments)
+        ? branch1.attachments
+        : (Array.isArray(promptContent)
+          ? promptContent.filter(block => (block?.type === 'image' || block?.type === 'file') && block.attachment !== undefined)
+          : [])
+      const promptHasAttachments = promptAttachments.length > 0
+      const goalPolicy = currentGoalMessagePolicy()
+      const goalCaps = goalLocked
+        ? goalMessageCapabilities(goalPolicy, goalContext(prompt))
+        : ALL_GOAL_CAPABILITIES
       const hidden = exchange === undefined ? false : isActivePairHidden(exchange)
       const hasAnswer = anchor !== undefined
       const answerVersionCount = exchange !== undefined && branch1 !== undefined
@@ -1318,17 +1383,21 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         : (hasAnswer ? 1 : 0)
       const unfinished = branch2?.kind === 'unfinished'
         || (closed && primary === undefined && anchor !== undefined)
-      const userCanEdit = writable && closed && promptHasText
+      const userCanEdit = writable && closed && goalCaps.edit && textBlockCount(promptContent) <= 1
+        && (promptHasText || promptHasAttachments)
       messageMap[prompt.messageId] = {
         role: 'user',
         turn,
         createdAt: branch1?.createdAt ?? prompt.event?.time,
         nativeText: promptText,
         text: branch1?.text ?? promptText,
+        attachments: promptAttachments,
         canEdit: userCanEdit,
-        canHide: writable && closed,
-        canDelete: writable,
-        hostActions: primary !== undefined,
+        canHide: writable && closed && goalCaps.hide,
+        canDelete: writable && goalCaps.delete,
+        canBranch: goalCaps.branch,
+        goalLocked,
+        hostActions: primary !== undefined || goalLocked,
         hasAnswer,
         answerVersionCount,
         unfinished,
@@ -1343,23 +1412,29 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       }
 
       if (primary !== undefined) {
-        const assistantCanEdit = writable && closed && promptText.trim() !== '' && assistantHasText
+        const assistantCanEdit = writable && closed
+          && (promptText.trim() !== '' || promptHasAttachments) && assistantHasText
         messageMap[primary.messageId] = {
           role: 'assistant',
           turn,
           createdAt: branch2?.createdAt ?? primary.event?.time,
           nativeText: assistantText,
           text: branch2?.text ?? assistantText,
-          canEdit: assistantCanEdit,
-          canRegenerate: assistantCanEdit,
-          canHide: writable && closed,
-          canDelete: writable,
+          canEdit: assistantCanEdit && goalCaps.edit,
+          canRegenerate: assistantCanEdit && assistantHasRegenerableText && goalCaps.regenerate,
+          canHide: writable && closed && goalCaps.hide,
+          canDelete: writable && goalCaps.delete,
+          canBranch: goalCaps.branch,
+          goalLocked,
           hostActions: true,
           hasAnswer: true,
           answerVersionCount,
           unfinished,
           hidden,
           nonTextBlocks: nonTextCount(assistantContent),
+          ...(assistantContent === undefined
+            ? {}
+            : { content: structuredClone(branch2?.content ?? assistantContent) }),
           ...(exchange !== undefined && branch2 !== undefined
             ? { branch2: { index: branch2IndexOf(branch1) + 1, total: branch1.branch2s.length } }
             : {}),
@@ -1379,7 +1454,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     }
   }
 
-  function validatePair({ prompt, closing, closed, item, role }) {
+  function validatePair({ prompt, closing, closed, item, role, action = 'edit' }) {
     if (item === undefined) {
       throw new HttpError(404, 'not-on-surface', 'This message is no longer on the current model surface.')
     }
@@ -1389,12 +1464,15 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     if (prompt === undefined || closing === undefined) {
       throw new HttpError(409, 'not-available', 'This turn does not have a completed question and reply to branch.')
     }
+    if (prompt.goalLocked === true) assertGoalActionAllowed(prompt, action)
     if (role === 'user') {
       if (item.role !== 'user' || item.messageId !== prompt.messageId) {
         throw new HttpError(409, 'unsupported', 'Branches can only be created on the human prompt that opens a turn.')
       }
-    } else if (item.role !== 'assistant' || item.messageId !== closing.messageId) {
-      throw new HttpError(409, 'unsupported', 'Branches can only be created on the final reply of a turn.')
+    } else {
+      if (item.role !== 'assistant' || item.messageId !== closing.messageId) {
+        throw new HttpError(409, 'unsupported', 'Branches can only be created on the final reply of a turn.')
+      }
     }
   }
 
@@ -1421,7 +1499,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   }
 
   function newExchange({
-    key, sessionId, prompt, closing, userText, assistantText, branch2Kind = 'original', parentBranch2Id = null, usage,
+    key, sessionId, prompt, closing, userText, assistantText, assistantContent,
+    branch2Kind = 'original', parentBranch2Id = null, usage,
   }) {
     const now = Date.now()
     return createExchangeRecord({
@@ -1434,6 +1513,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       assistantMessageId: closing.messageId,
       userText,
       assistantText,
+      assistantContent,
       branch2Kind,
       branch1Id: randomUUID(),
       branch2Id: randomUUID(),
@@ -1543,6 +1623,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           closing,
           userText: contentForRole(prompt).text,
           assistantText: contentForRole(closing).text,
+          assistantContent: contentForRole(closing).content,
           branch2Kind,
           parentBranch2Id: expectedParent,
           usage,
@@ -1573,6 +1654,18 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       if (primary !== undefined) {
         const active1 = activeBranch1Of(record)
         const active2 = activeBranch2Of(active1)
+        const closingContent = contentForRole(closing).content
+        if (active2 !== undefined && active2.content === undefined
+          && active2.text === contentForRole(closing).text) {
+          // Older records only stored the rendered answer text. Materialize the
+          // complete block snapshot for the currently visible version so later
+          // switches can preserve its formatting and non-text blocks too.
+          const withContent = structuredClone(record)
+          activeBranch2Of(activeBranch1Of(withContent)).content = structuredClone(closingContent)
+          record = parseExchangeRecord(withContent)
+          byKey.set(key, { key, record })
+          updates.set(key, record)
+        }
         if (active2 !== undefined && active2.usage === undefined
           && (active2.kind === 'original' || active2.kind === 'regenerate' || active2.kind === 'copy')) {
           const usage = await turnUsageSummary(ctx, index, prompt.turn)
@@ -1646,7 +1739,6 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       chain.push(child.record)
       current = child.record
     }
-
     const replacedTurns = [...new Set(replacedSurface
       .map(seq => index.turnOf.get(seq))
       .filter(turn => typeof turn === 'number' && turn > 0))]
@@ -1731,6 +1823,25 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         write.data = { ...write.data, content: next }
       }
     }
+    const replacePromptWrite = (write, branch1) => {
+      if (!Array.isArray(branch1.attachments)) {
+        replaceWriteText(write, branch1.text)
+        return
+      }
+      const content = structuredClone(branch1.attachments)
+      if (branch1.text.trim() !== '') content.push({ type: 'text', text: branch1.text })
+      write.data = { ...write.data, content }
+    }
+    const replaceAnswerWrite = (write, branch2) => {
+      if (Array.isArray(branch2.content)) {
+        write.data = {
+          ...write.data,
+          message: { ...write.data.message, content: structuredClone(branch2.content) },
+        }
+        return
+      }
+      replaceWriteText(write, branch2.text)
+    }
     for (const { record, branch1, branch2, userSeq, assistantSeq, virtual } of sourceMeta) {
       const promptWrite = writes.find(write => write.type === 'user/message' && write.replayOf === userSeq)
       if (promptWrite === undefined) {
@@ -1741,7 +1852,19 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       // merge the new user bubble into that old context (and make it vanish),
       // so every prompt replay keeps the fresh UUID assigned by
       // buildReplayWrites. The active branch1 records that new id below.
-      replaceWriteText(promptWrite, branch1.text)
+      const sourcePrompt = bySeq.get(userSeq)
+      if (sourcePrompt?.type === 'user/message' && sourcePrompt.data?.source?.kind === 'goal'
+        && promptWrite.data?.source?.kind === 'goal') {
+        // DSH's goal fold validates every goal-sourced prompt in the whole log
+        // and only accepts the next sequential round. A historical goal round
+        // copied to a new branch must not be admitted as a new round; retain
+        // its provenance fields but mark the copy as replay history.
+        promptWrite.data = {
+          ...promptWrite.data,
+          source: { ...promptWrite.data.source, kind: GOAL_REPLAY_SOURCE_KIND },
+        }
+      }
+      replacePromptWrite(promptWrite, branch1)
       if (virtual) {
         if (branch2.text.trim() === '') continue
         const promptWriteIndex = writes.indexOf(promptWrite)
@@ -1776,7 +1899,9 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
             message: {
               id: branch2MessageId(branch2),
               role: 'assistant',
-              content: [{ type: 'text', text: branch2.text }],
+              content: Array.isArray(branch2.content)
+                ? structuredClone(branch2.content)
+                : [{ type: 'text', text: branch2.text }],
               source: { kind: 'model', provider: selection.provider, model: selection.model },
             },
             stream: [],
@@ -1801,7 +1926,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         ...answerWrite.data,
         message: { ...message, id: branch2MessageId(branch2) },
       }
-      replaceWriteText(answerWrite, branch2.text)
+      replaceAnswerWrite(answerWrite, branch2)
     }
     for (const write of writes) {
       if (write.type !== 'assistant/message' || typeof write.replayOf !== 'number') continue
@@ -1961,16 +2086,19 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
    * the edited prompt/closing reply is deliberately ignored: those two text
    * blocks are the parts a branch edit is allowed to change.
    */
-  function turnContentSignature(events, index, turn, ignoredTextSeqs) {
+  function turnContentSignature(events, index, turn, ignoredTextSeqs, ignoredPromptSeqs = new Set()) {
     const parts = []
     for (const event of events) {
       if (index.turnOf.get(event.seq) !== turn || isPluginCarrier(event)) continue
       if (event.type !== 'user/message' && event.type !== 'assistant/message' && event.type !== 'tool/result') continue
       const content = signatureContent(event)
       if (!Array.isArray(content)) continue
-      const blocks = ignoredTextSeqs.has(event.seq)
+      let blocks = ignoredTextSeqs.has(event.seq)
         ? content.filter(block => block?.type !== 'text')
         : content
+      if (event.type === 'user/message' && ignoredPromptSeqs.has(event.seq)) {
+        blocks = blocks.filter(block => block?.type !== 'image' && block?.type !== 'file')
+      }
       parts.push([event.type, blocks])
     }
     return JSON.stringify(parts)
@@ -1986,12 +2114,14 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       index,
       template.sourceTurn,
       new Set([template.userSeq, template.assistantSeq]),
+      new Set([template.userSeq]),
     )
     const currentSignature = turnContentSignature(
       events,
       index,
       currentTurn,
       new Set([record.userSeq, record.assistantSeq]),
+      new Set([record.userSeq]),
     )
     return currentSignature !== originalSignature
   }
@@ -2112,17 +2242,70 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   }
 
   /**
-   * The official prompt accepts text and encoded images. Re-admit images from
-   * the target prompt so a regenerated turn has the same attachments; prompts
-   * with file or unknown blocks keep the old direct path.
+   * Rebuild a prompt for the official native path. Newly edited question
+   * versions carry their own durable attachment list; older versions keep the
+   * original prompt's attachment order. File attachments get a fresh upload
+   * receipt, because the native prompt API accepts durable images by value but
+   * files only through an upload receipt.
    */
-  async function nativePromptContent(promptEvent, branch1Text) {
+  async function nativePromptContent(promptEvent, branch1Text, sessionId, explicitAttachments) {
+    if (branch1Text.trim() === '' && !(Array.isArray(explicitAttachments) && explicitAttachments.length > 0)) return undefined
+    const attachments = ctx.get('attachments')
+    if (Array.isArray(explicitAttachments)) {
+      const parts = []
+      for (const block of explicitAttachments) {
+        if (block?.type === 'image') {
+          const ref = block.attachment
+          if (ref === undefined || typeof attachments?.readImage !== 'function') {
+            throw new HttpError(409, 'attachment-failed', 'The edited message image could not be read for regeneration.')
+          }
+          try {
+            const stored = await attachments.readImage(ref)
+            parts.push({
+              type: 'image',
+              mediaType: ref.mediaType,
+              data: Buffer.from(stored.data).toString('base64'),
+              ...(ref.name === undefined ? {} : { name: ref.name }),
+            })
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not re-admit an edited prompt image for native regeneration: ${errorText(error)}`)
+            throw new HttpError(409, 'attachment-failed', 'The edited message image could not be read for regeneration.')
+          }
+          continue
+        }
+        if (block?.type === 'file') {
+          const ref = block.attachment
+          const uploads = ctx.get('fileUploads')
+          if (ref === undefined || typeof attachments?.readFileStream !== 'function'
+            || typeof uploads?.uploadStream !== 'function') {
+            throw new HttpError(409, 'attachment-failed', 'The edited message file could not be re-uploaded for regeneration.')
+          }
+          try {
+            const uploaded = await uploads.uploadStream({
+              sessionId,
+              name: ref.name,
+              data: attachments.readFileStream(ref),
+            })
+            if (typeof uploaded?.receiptId !== 'string') {
+              throw new Error('file upload returned no receipt')
+            }
+            parts.push({ type: 'file', receiptId: uploaded.receiptId })
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not re-upload an edited prompt file for native regeneration: ${errorText(error)}`)
+            throw new HttpError(409, 'attachment-failed', 'The edited message file could not be re-uploaded for regeneration.')
+          }
+          continue
+        }
+        throw new HttpError(409, 'attachment-failed', 'The edited message has an unsupported attachment block.')
+      }
+      if (branch1Text.trim() !== '') parts.push({ type: 'text', text: branch1Text })
+      return parts
+    }
     const content = promptEvent?.data?.content
-    if (!Array.isArray(content) || branch1Text.trim() === '') return undefined
+    if (!Array.isArray(content)) return undefined
     if (!content.every(block => block?.type === 'text' || block?.type === 'image')) return undefined
     const parts = []
     let textPlaced = false
-    const attachments = ctx.get('attachments')
     for (const block of content) {
       if (block.type === 'text') {
         if (!textPlaced) {
@@ -2407,6 +2590,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           text: closingText,
           kind: 'regenerate',
           usage,
+          content: structuredClone(closingContent),
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, closing, now)
@@ -2416,6 +2600,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           text: closingText,
           kind: 'regenerate',
           usage,
+          content: structuredClone(closingContent),
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, closing, now)
@@ -2439,6 +2624,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           text: closingText,
           kind: 'regenerate',
           usage,
+          content: structuredClone(closingContent),
           now,
         })
       }
@@ -2516,6 +2702,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           text: partialText,
           kind: 'unfinished',
           usage,
+          content: structuredClone(messageContentOf(anchor)),
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, anchor, now)
@@ -2525,6 +2712,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           text: partialText,
           kind: 'unfinished',
           usage,
+          content: structuredClone(messageContentOf(anchor)),
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, anchor, now)
@@ -2548,6 +2736,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           text: partialText,
           kind: 'unfinished',
           usage,
+          content: structuredClone(messageContentOf(anchor)),
           now,
         })
       }
@@ -2767,13 +2956,220 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     return { item, prompt, closing, answer, closed }
   }
 
+  /**
+   * Turn the native composer's attachment payload into durable prompt blocks.
+   * Images arrive as encoded bytes (or an image upload receipt); generic files
+   * cite an opaque upload receipt owned by this exact Session/agent.
+   */
+  async function durableEditAttachments(agent, value) {
+    if (!Array.isArray(value)) throw new HttpError(400, 'invalid', 'attachments must be an array')
+    if (value.length === 0) return []
+    const uploads = ctx.get('fileUploads')
+    const parts = []
+    for (let index = 0; index < value.length; index += 1) {
+      const item = value[index]
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+        throw new HttpError(400, 'invalid', `attachments[${index}] must be an object`)
+      }
+      if (item.type === 'image') {
+        if (typeof item.mediaType !== 'string' || typeof item.data !== 'string'
+          || (item.name !== undefined && typeof item.name !== 'string')) {
+          throw new HttpError(400, 'invalid', `attachments[${index}] is not a valid encoded image`)
+        }
+        parts.push({
+          type: 'image',
+          mediaType: item.mediaType,
+          data: item.data,
+          ...(typeof item.name === 'string' && item.name !== '' ? { name: item.name } : {}),
+        })
+        continue
+      }
+      if (item.type === 'file') {
+        if (typeof item.receiptId !== 'string' || item.receiptId === '') {
+          throw new HttpError(400, 'invalid', `attachments[${index}] needs an upload receipt`)
+        }
+        if (typeof uploads?.resolve !== 'function') {
+          throw new HttpError(503, 'service-unavailable', 'The DSH file upload service is unavailable.')
+        }
+        const staged = uploads.resolve(agent, item.receiptId)
+        if (staged === undefined) {
+          throw new HttpError(400, 'invalid', `attachments[${index}] references an unknown or expired upload receipt`)
+        }
+        if (staged.type === 'file') {
+          parts.push({ type: 'file', attachment: structuredClone(staged.attachment) })
+        } else if (staged.type === 'image') {
+          parts.push({
+            type: 'image',
+            attachment: structuredClone(staged.attachment),
+            encodedBytes: staged.encodedBytes,
+          })
+        } else {
+          throw new HttpError(400, 'invalid', `attachments[${index}] has an unsupported upload receipt`)
+        }
+        continue
+      }
+      throw new HttpError(400, 'invalid', `attachments[${index}] has an unsupported type`)
+    }
+    const attachments = ctx.get('attachments')
+    if (typeof attachments?.admitPromptContent !== 'function') {
+      throw new HttpError(503, 'service-unavailable', 'The DSH attachment service is unavailable.')
+    }
+    let admitted
+    try {
+      admitted = await attachments.admitPromptContent(parts)
+    } catch (error) {
+      throw new HttpError(400, 'invalid', `The edited message attachments were refused: ${errorText(error)}`)
+    }
+    const blocks = admitted.filter(block => block?.type === 'image' || block?.type === 'file')
+    if (blocks.length !== parts.length) {
+      throw new HttpError(500, 'attachment-failed', 'The edited message attachments could not be admitted.')
+    }
+    return blocks.map(block => structuredClone(block))
+  }
+
+  /**
+   * Rebuild assistant content for an image edit. Existing image blocks are
+   * accepted only by an attachment id already present on this reply; new
+   * images go through DSH's normal admission service. Text, reasoning and
+   * tool blocks keep their order; the selected images follow them.
+   */
+  async function assistantContentWithImages(agent, content, desired) {
+    if (!Array.isArray(desired)) throw new HttpError(400, 'invalid', 'images must be an array')
+    const existing = new Map()
+    for (const block of Array.isArray(content) ? content : []) {
+      if (block?.type !== 'image' || typeof block.attachment?.attachmentId !== 'string') continue
+      if (!existing.has(block.attachment.attachmentId)) existing.set(block.attachment.attachmentId, block)
+    }
+    const planned = []
+    const newParts = []
+    for (let index = 0; index < desired.length; index += 1) {
+      const item = desired[index]
+      if (item === null || typeof item !== 'object' || Array.isArray(item) || item.type !== 'image') {
+        throw new HttpError(400, 'invalid', `images[${index}] must be an image block`)
+      }
+      if (typeof item.attachment?.attachmentId === 'string') {
+        const original = existing.get(item.attachment.attachmentId)
+        if (original === undefined) {
+          throw new HttpError(400, 'invalid', `images[${index}] does not name an image on this reply`)
+        }
+        planned.push({ existing: structuredClone(original) })
+        continue
+      }
+      if (typeof item.mediaType !== 'string' || typeof item.data !== 'string'
+        || (item.name !== undefined && typeof item.name !== 'string')) {
+        throw new HttpError(400, 'invalid', `images[${index}] is not an image reference or encoded image`)
+      }
+      const part = {
+        type: 'image', mediaType: item.mediaType, data: item.data,
+        ...(typeof item.name === 'string' && item.name !== '' ? { name: item.name } : {}),
+      }
+      newParts.push({ plannedIndex: planned.length, part })
+      planned.push({ pending: true })
+    }
+    let admitted = []
+    if (newParts.length > 0) {
+      admitted = await durableEditAttachments(agent, newParts.map(entry => entry.part))
+    }
+    for (let index = 0; index < newParts.length; index += 1) {
+      const block = admitted[index]
+      if (block?.type !== 'image' || block.attachment === undefined) {
+        throw new HttpError(500, 'attachment-failed', `images[${newParts[index].plannedIndex}] could not be admitted.`)
+      }
+      planned[newParts[index].plannedIndex] = { existing: structuredClone(block) }
+    }
+    const images = planned.map(entry => entry.existing)
+    const otherBlocks = (Array.isArray(content) ? content : []).filter(block => block?.type !== 'image')
+    return [...otherBlocks, ...images]
+  }
+
+  /**
+   * Rebuild assistant content from an ordered list of text and image blocks
+   * emitted by the inline editor. Image blocks may reference an attachment
+   * already on this reply or carry newly selected bytes; text/image order is
+   * preserved exactly in the editable region while reasoning and tool blocks
+   * outside that region stay untouched.
+   */
+  async function assistantContentWithBlocks(agent, content, blocks) {
+    if (!Array.isArray(blocks)) throw new HttpError(400, 'invalid', 'blocks must be an array')
+    if (assistantEditableRegion(content) === undefined) {
+      throw new HttpError(409, 'not-available', 'This reply has no editable text/image region.')
+    }
+    const existing = new Map()
+    for (const block of Array.isArray(content) ? content : []) {
+      if (block?.type !== 'image' || typeof block.attachment?.attachmentId !== 'string') continue
+      if (!existing.has(block.attachment.attachmentId)) existing.set(block.attachment.attachmentId, block)
+    }
+    const planned = []
+    const newParts = []
+    for (let index = 0; index < blocks.length; index += 1) {
+      const item = blocks[index]
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+        throw new HttpError(400, 'invalid', `blocks[${index}] must be a text or image block`)
+      }
+      if (item.type === 'text') {
+        if (typeof item.text !== 'string') {
+          throw new HttpError(400, 'invalid', `blocks[${index}].text must be a string`)
+        }
+        planned.push({ kind: 'text', text: item.text })
+        continue
+      }
+      if (item.type !== 'image') {
+        throw new HttpError(400, 'invalid', `blocks[${index}] must be a text or image block`)
+      }
+      if (typeof item.attachment?.attachmentId === 'string') {
+        const original = existing.get(item.attachment.attachmentId)
+        if (original === undefined) {
+          throw new HttpError(400, 'invalid', `blocks[${index}] does not name an image on this reply`)
+        }
+        planned.push({ existing: structuredClone(original) })
+        continue
+      }
+      if (typeof item.mediaType !== 'string' || typeof item.data !== 'string'
+        || (item.name !== undefined && typeof item.name !== 'string')) {
+        throw new HttpError(400, 'invalid', `blocks[${index}] is not an image reference or encoded image`)
+      }
+      newParts.push({
+        plannedIndex: planned.length,
+        part: {
+          type: 'image', mediaType: item.mediaType, data: item.data,
+          ...(typeof item.name === 'string' && item.name !== '' ? { name: item.name } : {}),
+        },
+      })
+      planned.push({ pending: true })
+    }
+    let admitted = []
+    if (newParts.length > 0) admitted = await durableEditAttachments(agent, newParts.map(entry => entry.part))
+    for (let index = 0; index < newParts.length; index += 1) {
+      const block = admitted[index]
+      if (block?.type !== 'image' || block.attachment === undefined) {
+        throw new HttpError(500, 'attachment-failed', `blocks[${newParts[index].plannedIndex}] could not be admitted.`)
+      }
+      planned[newParts[index].plannedIndex] = { existing: structuredClone(block) }
+    }
+    const ordered = planned.map(entry => (
+      entry.kind === 'text' ? { type: 'text', text: entry.text } : entry.existing
+    ))
+    return replaceAssistantEditableBlocks(content, ordered)
+  }
+
   async function edit(body) {
     const sessionId = requireSessionId(body.sessionId)
     const messageId = requireBodyString(body.messageId, 'messageId')
     if (typeof body.text !== 'string') throw new HttpError(400, 'invalid', 'text must be a string')
-    if (body.text.trim() === '') throw new HttpError(400, 'empty', 'The message body cannot be empty.')
     if (body.regenerate !== undefined && typeof body.regenerate !== 'boolean') {
       throw new HttpError(400, 'invalid', 'regenerate must be a boolean')
+    }
+    if (body.attachments !== undefined && !Array.isArray(body.attachments)) {
+      throw new HttpError(400, 'invalid', 'attachments must be an array')
+    }
+    if (body.images !== undefined && !Array.isArray(body.images)) {
+      throw new HttpError(400, 'invalid', 'images must be an array')
+    }
+    if (body.blocks !== undefined && !Array.isArray(body.blocks)) {
+      throw new HttpError(400, 'invalid', 'blocks must be an array')
+    }
+    if (body.blocks !== undefined && body.images !== undefined) {
+      throw new HttpError(400, 'invalid', 'blocks and images cannot be sent together')
     }
     const shouldRegenerate = body.regenerate === true
     await ensureReady()
@@ -2790,28 +3186,65 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const { item, prompt, closing: primaryClosing, answer, closed } = await resolveLivePair({
         sessionId, messageId, events, nodes, index, messages,
       })
-      validatePair({ prompt, closing: answer, closed, item, role: item.role === 'assistant' ? 'assistant' : 'user' })
+        validatePair({ prompt, closing: answer, closed, item, role: item.role === 'assistant' ? 'assistant' : 'user', action: 'edit' })
       const pairText = contentForRole(prompt)
       const answerText = contentForRole(answer)
+      const promptHasAttachments = Array.isArray(pairText.content)
+        && pairText.content.some(block => (block?.type === 'image' || block?.type === 'file')
+          && block.attachment !== undefined)
       let { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing: answer })
       if (item.role === 'user') {
-        if (pairText.textBlocks !== 1 || pairText.text.trim() === '') {
+        if (pairText.textBlocks > 1) {
           throw new HttpError(409, 'not-available', 'This prompt does not have a single editable text block.')
         }
       } else {
-        if (answerText.textBlocks !== 1 || answerText.text.trim() === '') {
+        if (body.text.trim() === '') throw new HttpError(400, 'empty', 'The message body cannot be empty.')
+        if (body.blocks !== undefined) {
+          if (answerText.textBlocks < 1 || answerText.text.trim() === '') {
+            throw new HttpError(409, 'not-available', 'This reply does not have an editable text/image region.')
+          }
+        } else if (answerText.textBlocks !== 1 || answerText.text.trim() === '') {
           throw new HttpError(409, 'not-available', 'This reply does not have a single editable text block.')
         }
-        if (pairText.text.trim() === '') {
+        if (pairText.text.trim() === '' && !promptHasAttachments) {
           throw new HttpError(409, 'not-available', 'This prompt has no text that can root a branch.')
         }
       }
       await ensureTreeLocked({ sessionId, table, index, messages })
+      let editedAttachments
+      if (body.attachments !== undefined) {
+        if (item.role !== 'user') {
+          throw new HttpError(400, 'invalid', 'Only a user message can replace its prompt attachments.')
+        }
+        if (typeof ctx.get('sessionController')?.prompt !== 'function') {
+          throw new HttpError(409, 'native-required', 'Editing message attachments needs the native prompt path.')
+        }
+        editedAttachments = await durableEditAttachments(agent, body.attachments)
+      }
+      if (item.role === 'user' && body.text.trim() === ''
+        && (body.attachments === undefined || editedAttachments.length === 0)) {
+        throw new HttpError(400, 'empty', 'The message body and attachments cannot both be empty.')
+      }
+      let editedAssistantContent
+      if (body.blocks !== undefined) {
+        if (item.role !== 'assistant') {
+          throw new HttpError(400, 'invalid', 'Only a model reply can edit ordered text/image blocks.')
+        }
+        editedAssistantContent = await assistantContentWithBlocks(agent, answerText.content, body.blocks)
+      } else if (body.images !== undefined) {
+        if (item.role !== 'assistant') {
+          throw new HttpError(400, 'invalid', 'Only a model reply can edit image blocks.')
+        }
+        editedAssistantContent = await assistantContentWithImages(
+          agent, replaceTextContent(answerText.content, body.text), body.images,
+        )
+      }
       const treePair = await exchangeForPair({ table, sessionId, prompt, closing: answer })
       key = treePair.key
       previous = treePair.previous
       const base = previous ?? newExchange({
         key, sessionId, prompt, closing: answer, userText: pairText.text, assistantText: answerText.text,
+        assistantContent: answerText.content,
       })
       const now = Date.now()
       let next
@@ -2824,12 +3257,19 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           branch2Id: randomUUID(),
           text: body.text,
           now,
+          ...(editedAttachments === undefined ? {} : { attachments: editedAttachments }),
         })
         kind = 'branch1'
         indexInLevel = branch1IndexOf(next) + 1
         total = next.branch1s.length
       } else {
-        next = addBranch2(base, { id: randomUUID(), text: body.text, kind: 'edit', now })
+        next = addBranch2(base, {
+          id: randomUUID(),
+          text: body.text,
+          kind: 'edit',
+          now,
+          content: editedAssistantContent ?? replaceTextContent(answerText.content, body.text),
+        })
         kind = 'branch2'
         const branch1 = activeBranch1Of(next)
         indexInLevel = branch2IndexOf(branch1) + 1
@@ -2898,6 +3338,58 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     }
   }
 
+  /**
+   * Read the durable bytes behind one prompt attachment so the client can
+   * recreate a File and preload the native composer when entering edit mode.
+   */
+  async function readPromptAttachment(body) {
+    requireSessionId(body.sessionId)
+    const block = body.block
+    if (block === null || typeof block !== 'object' || Array.isArray(block)
+      || (block.type !== 'image' && block.type !== 'file')
+      || block.attachment === null || typeof block.attachment !== 'object') {
+      throw new HttpError(400, 'invalid', 'block must be an image or file attachment block.')
+    }
+    const attachments = ctx.get('attachments')
+    if (block.type === 'image') {
+      if (typeof attachments?.readImage !== 'function') {
+        throw new HttpError(503, 'service-unavailable', 'The DSH attachment service is unavailable.')
+      }
+      try {
+        const stored = await attachments.readImage(block.attachment)
+        return {
+          ok: true,
+          kind: 'image',
+          mediaType: typeof block.attachment.mediaType === 'string'
+            ? block.attachment.mediaType
+            : 'application/octet-stream',
+          name: typeof block.attachment.name === 'string' ? block.attachment.name : '',
+          data: Buffer.from(stored.data).toString('base64'),
+        }
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not read a prompt image for editing: ${errorText(error)}`)
+        throw new HttpError(404, 'attachment-unavailable', 'The message attachment could not be read.')
+      }
+    }
+    if (typeof attachments?.readFileStream !== 'function') {
+      throw new HttpError(503, 'service-unavailable', 'The DSH attachment service is unavailable.')
+    }
+    try {
+      const chunks = []
+      for await (const chunk of attachments.readFileStream(block.attachment)) chunks.push(Buffer.from(chunk))
+      return {
+        ok: true,
+        kind: 'file',
+        mediaType: 'application/octet-stream',
+        name: typeof block.attachment.name === 'string' ? block.attachment.name : '',
+        data: Buffer.concat(chunks).toString('base64'),
+      }
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] could not read a prompt file for editing: ${errorText(error)}`)
+      throw new HttpError(404, 'attachment-unavailable', 'The message attachment could not be read.')
+    }
+  }
+
   async function selectBranch(body, level) {
     const sessionId = requireSessionId(body.sessionId)
     const messageId = requireBodyString(body.messageId, 'messageId')
@@ -2920,13 +3412,14 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const { item, prompt, closing, answer, closed } = await resolveLivePair({
         sessionId, messageId, events, nodes, index: indexEventsResult, messages,
       })
+      if (prompt?.goalLocked === true) assertGoalActionAllowed(prompt, 'branch')
       const branch2FromPrompt = level === 'branch2' && item.role === 'user'
       if (branch2FromPrompt) {
         if (!closed || prompt === undefined || answer === undefined || item.messageId !== prompt.messageId) {
           throw new HttpError(409, 'not-available', 'This prompt does not have a completed question and reply to branch.')
         }
       } else {
-        validatePair({ prompt, closing: answer, closed, item, role: level === 'branch2' ? 'assistant' : 'user' })
+        validatePair({ prompt, closing: answer, closed, item, role: level === 'branch2' ? 'assistant' : 'user', action: 'branch' })
       }
       const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing: answer })
       if (previous === undefined) {
@@ -3111,9 +3604,10 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         return { preserved: false, reason: 'branch-changed' }
       }
       const promptText = contentForRole(prompt).text
+      const closingContent = contentForRole(closing).content
       const assistantText = contentForRole(closing).text
       const base = previous ?? newExchange({
-        key, sessionId, prompt, closing, userText: promptText, assistantText,
+        key, sessionId, prompt, closing, userText: promptText, assistantText, assistantContent: closingContent,
       })
       let next
       if (plan.replaceBranch2 !== undefined) {
@@ -3125,6 +3619,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
+          content: replaceTextContent(closingContent, partialText),
           now: Date.now(),
         })
       } else {
@@ -3132,6 +3627,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
+          content: replaceTextContent(closingContent, partialText),
           now: Date.now(),
         })
       }
@@ -3201,9 +3697,10 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           throw new HttpError(409, 'target-gone', 'The branch history disappeared while the reply was being generated.')
         }
         const promptText = contentForRole(prompt).text
+        const closingContent = contentForRole(closing).content
         const assistantText = contentForRole(closing).text
         const base = previous ?? newExchange({
-          key, sessionId, prompt, closing, userText: promptText, assistantText,
+          key, sessionId, prompt, closing, userText: promptText, assistantText, assistantContent: closingContent,
         })
         let next
         if (plan.replaceBranch2 !== undefined) {
@@ -3215,6 +3712,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
             id: randomUUID(),
             text: answer,
             kind: 'regenerate',
+            content: replaceTextContent(closingContent, answer),
             now: Date.now(),
           })
         } else {
@@ -3222,6 +3720,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
             id: randomUUID(),
             text: answer,
             kind: 'regenerate',
+            content: replaceTextContent(closingContent, answer),
             now: Date.now(),
           })
         }
@@ -3293,9 +3792,9 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         if (primaryClosing !== undefined) {
           throw new HttpError(409, 'unsupported', 'Only a reply without final text can be regenerated from its prompt.')
         }
-        validatePair({ prompt, closing, closed, item, role: 'user' })
+        validatePair({ prompt, closing, closed, item, role: 'user', action: 'regenerate' })
       } else {
-        validatePair({ prompt, closing, closed, item, role: 'assistant' })
+        validatePair({ prompt, closing, closed, item, role: 'assistant', action: 'regenerate' })
         const text = contentForRole(closing)
         if (text.textBlocks !== 1 || text.text.trim() === '') {
           throw new HttpError(409, 'not-available', 'This reply does not have a single regenerable text block.')
@@ -3306,7 +3805,10 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         throw new HttpError(409, 'not-available', 'This reply does not have a single regenerable text block.')
       }
       const promptText = contentForRole(prompt)
-      if (promptText.text.trim() === '') {
+      const promptHasAttachments = Array.isArray(promptText.content)
+        && promptText.content.some(block => (block?.type === 'image' || block?.type === 'file')
+          && block.attachment !== undefined)
+      if (promptText.text.trim() === '' && !promptHasAttachments) {
         throw new HttpError(409, 'not-available', 'This prompt has no text that can root a branch.')
       }
       const selection = sourceSelection(ctx, agent, events)
@@ -3314,7 +3816,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         throw new HttpError(409, 'model-unavailable', 'The session has no model selection for a new reply.')
       }
       const { key: previousKey, previous } = await exchangeForPair({ table, sessionId, prompt, closing })
-      const branch1Text = previous === undefined ? promptText.text : activeBranch1Of(previous).text
+      const branch1 = previous === undefined ? undefined : activeBranch1Of(previous)
+      const branch1Text = branch1 === undefined ? promptText.text : branch1.text
       const replaceBranch2Target = options.replaceFirstBranch2 === true
         ? (() => {
             const active = previous === undefined ? undefined : activeBranch1Of(previous)
@@ -3327,8 +3830,11 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         : undefined
       const sessionController = ctx.get('sessionController')
       const nativeContent = typeof sessionController?.prompt === 'function'
-        ? await nativePromptContent(prompt.event, branch1Text)
+        ? await nativePromptContent(prompt.event, branch1Text, sessionId, branch1?.attachments)
         : undefined
+      if (nativeContent === undefined && Array.isArray(branch1?.attachments)) {
+        throw new HttpError(409, 'attachment-failed', 'The edited prompt attachments could not be re-admitted for native regeneration.')
+      }
       if (retryFromPrompt && nativeContent === undefined) {
         throw new HttpError(409, 'native-required', 'This unfinished reply can only be regenerated through the native streaming path.')
       }
@@ -3492,6 +3998,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const table = await getExchangeTable()
       await ensureTreeLocked({ sessionId, table, index, messages })
       const prompt = messages.find(message => message.role === 'user' && message.turn === turn)
+      if (prompt?.goalLocked === true) assertGoalActionAllowed(prompt, 'hide')
       const closed = prompt !== undefined && bracketFor(index, prompt.seq, turn)?.endSeq !== undefined
       const answer = closed ? answerAnchorOfTurn(messages, turn, index) : undefined
       if (prompt === undefined || answer === undefined) {
@@ -3626,6 +4133,12 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const prompt = messages.find(message => message.role === 'user' && message.turn === turn)
       if (prompt === undefined) {
         throw new HttpError(409, 'not-available', 'This turn has no prompt on the current model surface.')
+      }
+      if (prompt.goalLocked === true) assertGoalActionAllowed(prompt, 'delete')
+      if (mode === 'subtree') {
+        for (const message of messages) {
+          if (message.goalLocked === true && message.turn >= turn) assertGoalActionAllowed(message, 'delete')
+        }
       }
       const closed = bracketFor(index, prompt.seq, turn)?.endSeq !== undefined
       const answer = closed ? answerAnchorOfTurn(messages, turn, index) : undefined
@@ -3980,6 +4493,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   return {
     state,
     edit,
+    readPromptAttachment,
     selectBranch,
     regenerate,
     setVisibility,
@@ -4062,13 +4576,13 @@ function guard(req, res) {
   return true
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
     req.on('data', (chunk) => {
       size += chunk.length
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         reject(new HttpError(413, 'too-large', 'The request body is too large.'))
         req.destroy()
         return
@@ -4127,9 +4641,10 @@ function route(ctx, service, kind) {
         sendJson(res, 405, { ok: false, code: 'method', error: 'POST only' })
         return
       }
-      const body = await readJsonBody(req)
+      const body = await readJsonBody(req, kind === 'edit' ? MAX_EDIT_BODY_BYTES : MAX_BODY_BYTES)
       let result
       if (kind === 'edit') result = await service.edit(body)
+      else if (kind === 'attachment') result = await service.readPromptAttachment(body)
       else if (kind === 'branch1') result = await service.selectBranch(body, 'branch1')
       else if (kind === 'branch2') result = await service.selectBranch(body, 'branch2')
       else if (kind === 'regenerate') result = await service.regenerate(body)
@@ -4144,7 +4659,7 @@ function route(ctx, service, kind) {
   }
 }
 
-export function apply(ctx) {
+export function apply(ctx, config) {
   const runtime = ctx.get('chatlikeRuntime') ?? createHostRuntime(ctx)
   try {
     runtime.installProjection?.()
@@ -4158,12 +4673,42 @@ export function apply(ctx) {
   }
   const service = createService(ctx, runtime)
   ctx.effect(() => () => service.dispose(), `${PLUGIN_ID}: branch state`)
+  // DeepSeek's Messages adapter accepts images only in user/tool content.
+  // Assistant images are still useful in the transcript, so for DeepSeek
+  // requests only we replace them with the fixed text placeholder while
+  // preserving every block position (and replay-signature index). Loop-built
+  // requests are deep-frozen and llm/stream's next() carries no replacement
+  // arguments; dispatch a request-only copy through the same public runtime.
+  const llm = ctx.get('llm')
+  if (llm !== undefined && llm !== null && typeof llm.stream === 'function') {
+    const configService = ctx.get('config')
+    const liveConfig = config ?? configService?.resolveConfigByPackage?.(PLUGIN_ID)
+    const readSetting = (field) => {
+      const value = liveConfig?.[field]
+      try {
+        return value !== undefined && value !== null && typeof value.get === 'function' ? value.get() : value
+      } catch {
+        return undefined
+      }
+    }
+    ctx.on('llm/stream', (options, next) => {
+      if (typeof options?.provider !== 'string' || !/deepseek/iu.test(options.provider)) return next()
+      if (readSetting('assistantImageTextEnabled') === false) return next()
+      const configured = readSetting('assistantImageText')
+      const placeholder = typeof configured === 'string' && configured !== ''
+        ? configured
+        : ASSISTANT_IMAGE_MODEL_PLACEHOLDER
+      const messages = projectAssistantImagesForModel(options.messages, placeholder)
+      if (messages === options.messages) return next()
+      return llm.stream({ ...options, messages })
+    }, { global: true, prepend: true })
+  }
   const webServer = ctx.get('webServer')
   if (webServer === undefined || webServer === null) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'edit', 'branch1', 'branch2', 'regenerate', 'visibility', 'delete', 'export-versions']) {
+  for (const kind of ['state', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'visibility', 'delete', 'export-versions']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,

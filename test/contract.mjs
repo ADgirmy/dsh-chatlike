@@ -709,6 +709,22 @@ testContract('a leaf snapshot rebuilds into a clean standalone conversation log'
   assert.equal(log.filter(item => item.type === 'turn/end').length, 2)
 })
 
+testContract('the DSH session surface accepts an assistant image content block', () => {
+  const events = fixture()
+  events.find(item => item.seq === 4).data.message.content.push({
+    type: 'image',
+    attachment: {
+      attachmentId: 'assistant-image-contract',
+      mediaType: 'image/png',
+      bytes: 3,
+      width: 1,
+      height: 1,
+      name: 'diagram.png',
+    },
+  })
+  validateSessionLog(header('assistant-image-contract'), events, undefined, undefined, [])
+})
+
 function testContract(name, fn) {
   try {
     fn()

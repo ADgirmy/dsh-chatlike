@@ -676,7 +676,7 @@ function createHarness(options = {}) {
     },
     logger: { warn() {}, error() {} },
   }
-  apply(ctx)
+  apply(ctx, options.config)
 
   return {
     ctx,
@@ -686,6 +686,7 @@ function createHarness(options = {}) {
     records,
     recordAliases,
     recordKeyHistory,
+    operationListeners,
     llmCalls,
     nativeRequests,
     createdSessions,
@@ -1216,7 +1217,7 @@ test('an interrupted reply without final text is preserved as an unfinished vers
   assert.equal(hidden.json.state.messages.u3.hidden, true)
   const record = harness.records.get('s1:15')
   assert.equal(record.assistantMessageId, 'a3')
-  assert.equal(record.version, 4)
+  assert.equal(record.version, 5)
   assert.equal(record.branch1s[0].branch2s.length, 1)
   assert.equal(record.branch1s[0].branch2s[0].text, '')
 })
@@ -1449,6 +1450,11 @@ test('editing a user prompt creates branch1 and keeps the reply as branch2', asy
   assert.equal(record.branch1s.length, 2)
   assert.equal(record.branch1s[1].branch2s.length, 1)
   assert.equal(record.branch1s[1].branch2s[0].kind, 'copy')
+  assert.deepEqual(record.branch1s[1].branch2s[0].content, record.branch1s[0].branch2s[0].content)
+  assert.deepEqual(record.branch1s[1].branch2s[0].content, [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'first answer' },
+  ])
   const turn2 = harness.records.get('s1:9')
   assert.equal(turn2.parentBranch2Id, record.branch1s[0].activeBranch2Id)
 })
@@ -1479,6 +1485,89 @@ test('editing an assistant reply creates branch2 under the active branch1', asyn
   const record = harness.records.get('s1:3')
   assert.equal(record.branch1s[0].branch2s.length, 2)
   assert.equal(record.branch1s[0].branch2s[1].kind, 'edit')
+})
+
+test('assistant content snapshots preserve full blocks and Markdown verbatim across edits and switches', async () => {
+  const events = fixtureEvents()
+  events.find(item => item.seq === 4).data.message.content.push({
+    type: 'custom-card', payload: { links: ['archive'], nested: { keep: true } },
+  })
+  const harness = createHarness({ events })
+  const initial = await getState(harness, 's1')
+  assert.equal(initial.status, 200)
+  const originalContent = [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'first answer' },
+    { type: 'custom-card', payload: { links: ['archive'], nested: { keep: true } } },
+  ]
+  const record = harness.records.get('s1:3')
+  assert.deepEqual(record.branch1s[0].branch2s[0].content, originalContent)
+
+  const markdown = [
+    '## 标题',
+    '',
+    '- **粗体** 与 `inline`',
+    '- 第二项',
+    '',
+    '> 引用',
+    '>',
+    '> > 嵌套引用',
+    '',
+    '```js',
+    'const answer = "<&>"',
+    '  return answer',
+    '```',
+    '',
+    '[链接](https://example.com/a?b=1&c=2)  ',
+    '下一行',
+  ].join('\n')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: markdown,
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(edited.json.state.messages.a1.text, markdown)
+  const branch1 = [...harness.records.values()]
+    .flatMap(candidate => candidate.branch1s)
+    .find(candidate => candidate.branch2s.some(branch2 => branch2.text === markdown))
+  assert.ok(branch1)
+  assert.equal(branch1.branch2s.length, 2)
+  assert.deepEqual(branch1.branch2s[0].content, originalContent)
+  assert.deepEqual(branch1.branch2s[1].content, [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: markdown },
+    { type: 'custom-card', payload: { links: ['archive'], nested: { keep: true } } },
+  ])
+  assert.equal(branch1.branch2s[1].text, markdown)
+  assert.deepEqual(
+    harness.sourceSession.deriveMessages().find(message => message.role === 'assistant').content,
+    branch1.branch2s[1].content,
+  )
+
+  const editedAssistantId = Object.entries(edited.json.state.messages)
+    .find(([, message]) => message.role === 'assistant')?.[0]
+  assert.ok(editedAssistantId)
+  const restoredOriginal = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: editedAssistantId, index: 1,
+  })
+  assert.equal(restoredOriginal.status, 200)
+  assert.equal(restoredOriginal.json.state.messages.a1.text, 'first answer')
+  assert.deepEqual(
+    harness.sourceSession.deriveMessages().find(message => message.role === 'assistant').content,
+    originalContent,
+  )
+
+  const originalAssistantId = Object.entries(restoredOriginal.json.state.messages)
+    .find(([, message]) => message.role === 'assistant')?.[0]
+  assert.ok(originalAssistantId)
+  const restoredMarkdown = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: originalAssistantId, index: 2,
+  })
+  assert.equal(restoredMarkdown.status, 200)
+  assert.equal(restoredMarkdown.json.state.messages.a1.text, markdown)
+  assert.deepEqual(
+    harness.sourceSession.deriveMessages().find(message => message.role === 'assistant').content,
+    branch1.branch2s[1].content,
+  )
 })
 
 test('editing a user prompt can immediately regenerate through the native agent loop', async () => {
@@ -1546,6 +1635,250 @@ test('editing a user prompt can immediately regenerate through the native agent 
   assert.equal(currentBranch1.json.state.messages['a-native-1'].text, 'native regenerated answer')
   assert.deepEqual(currentBranch1.json.state.messages['a-native-1'].branch2, { index: 1, total: 1 })
   assert.equal(Object.values(currentBranch1.json.state.messages).some(message => message.text === 'second prompt'), false)
+})
+
+test('editing a prompt with attachments stores them per question version and replays them natively', async () => {
+  const harness = createHarness({ native: true })
+  const attachments = harness.ctx.get('attachments')
+  const admitted = []
+  attachments.admitPromptContent = async (parts) => {
+    assert.equal(parts.length, 1)
+    admitted.push(structuredClone(parts[0]))
+    return [{
+      type: 'image',
+      attachment: {
+        attachmentId: 'edited-image-1',
+        mediaType: parts[0].mediaType,
+        bytes: 3,
+        width: 1,
+        height: 1,
+        ...(parts[0].name === undefined ? {} : { name: parts[0].name }),
+      },
+    }]
+  }
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'edited prompt with a diagram',
+    regenerate: true,
+    attachments: [{ type: 'image', mediaType: 'image/png', data: 'AQID', name: 'diagram.png' }],
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.autoRegenerate.started, true)
+  assert.deepEqual(admitted, [{ type: 'image', mediaType: 'image/png', data: 'AQID', name: 'diagram.png' }])
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  const expectedBlock = {
+    type: 'image',
+    attachment: {
+      attachmentId: 'edited-image-1',
+      mediaType: 'image/png',
+      bytes: 3,
+      width: 1,
+      height: 1,
+      name: 'diagram.png',
+    },
+  }
+  assert.deepEqual(finished.json.messages['u-native-1'].attachments, [expectedBlock])
+  assert.deepEqual(harness.nativeRequests[0].content, [
+    { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'diagram.png' },
+    { type: 'text', text: 'edited prompt with a diagram' },
+  ])
+  const record = [...harness.records.values()]
+    .find(entry => entry.userMessageId === 'u-native-1')
+  assert.ok(record)
+  assert.equal(record.branch1s[0].attachments, undefined)
+  assert.deepEqual(record.branch1s[1].attachments, [expectedBlock])
+
+  const previous = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u-native-1', index: 1,
+  })
+  assert.equal(previous.status, 200)
+  assert.deepEqual(previous.json.state.messages['u-native-1'].attachments, [])
+  assert.equal(previous.json.state.messages['u-native-1'].text, 'first prompt')
+  const next = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u-native-1', index: 2,
+  })
+  assert.equal(next.status, 200)
+  assert.deepEqual(next.json.state.messages['u-native-1'].attachments, [expectedBlock])
+  assert.equal(next.json.state.messages['u-native-1'].text, 'edited prompt with a diagram')
+})
+
+test('an image-only prompt is editable and can regenerate an image-only new question version', async () => {
+  const events = fixtureEvents()
+  const originalImage = {
+    attachmentId: 'original-only-image',
+    mediaType: 'image/png',
+    bytes: 3,
+    width: 1,
+    height: 1,
+    name: 'only.png',
+  }
+  events.find(item => item.type === 'user/message' && item.data.id === 'u1').data.content = [
+    { type: 'image', attachment: originalImage },
+  ]
+  const harness = createHarness({ native: true, events })
+  const attachments = harness.ctx.get('attachments')
+  attachments.admitPromptContent = async parts => {
+    assert.equal(parts.length, 1)
+    assert.deepEqual(parts[0], { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'only.png' })
+    return [{
+      type: 'image',
+      attachment: {
+        attachmentId: 'edited-only-image',
+        mediaType: 'image/png',
+        bytes: 3,
+        width: 1,
+        height: 1,
+        name: 'only.png',
+      },
+    }]
+  }
+
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.u1.text, '')
+  assert.equal(before.json.messages.u1.canEdit, true)
+  assert.deepEqual(before.json.messages.u1.attachments, [{ type: 'image', attachment: originalImage }])
+
+  const trulyEmpty = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: '', attachments: [],
+  })
+  assert.equal(trulyEmpty.status, 400)
+  assert.equal(trulyEmpty.json.code, 'empty')
+
+  const result = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: '', regenerate: true,
+    attachments: [{ type: 'image', mediaType: 'image/png', data: 'AQID', name: 'only.png' }],
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.kind, 'branch1')
+  assert.equal(result.json.autoRegenerate.started, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages['u-native-1'].text, '')
+  assert.equal(finished.json.messages['u-native-1'].canEdit, true)
+  assert.deepEqual(finished.json.messages['u-native-1'].attachments, [{
+    type: 'image',
+    attachment: {
+      attachmentId: 'edited-only-image',
+      mediaType: 'image/png',
+      bytes: 3,
+      width: 1,
+      height: 1,
+      name: 'only.png',
+    },
+  }])
+  assert.deepEqual(harness.nativeRequests[0].content, [
+    { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'only.png' },
+  ])
+  assert.equal(finished.json.messages['a-native-1'].canEdit, true)
+  assert.equal(finished.json.messages['a-native-1'].canRegenerate, true)
+
+  const editedReply = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a-native-1', text: 'edited reply to an image-only prompt',
+  })
+  assert.equal(editedReply.status, 200)
+  assert.equal(editedReply.json.state.messages['a-native-1'].text, 'edited reply to an image-only prompt')
+  assert.equal(editedReply.json.state.messages['u-native-1'].text, '')
+
+  const regenerated = await post(harness, 'regenerate', {
+    sessionId: 's1', messageId: 'a-native-1',
+  })
+  assert.equal(regenerated.status, 200)
+  const regeneratedFinished = await waitForGeneration(harness, 's1')
+  assert.equal(regeneratedFinished.json.generation.error, undefined)
+  assert.equal(regeneratedFinished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.equal(regeneratedFinished.json.messages['u-native-1'].text, '')
+})
+
+test('editing a prompt with a file attachment resolves its receipt and re-uploads it for native regeneration', async () => {
+  const harness = createHarness({ native: true })
+  const attachments = harness.ctx.get('attachments')
+  const getService = harness.ctx.get
+  const fileRef = { attachmentId: 'file-edit-1', name: 'notes.txt', bytes: 3 }
+  let uploads = 0
+  const uploadsService = {
+    resolve(_agent, receiptId) {
+      return receiptId === 'receipt-edit-1' ? { type: 'file', attachment: fileRef } : undefined
+    },
+    async uploadStream(request) {
+      assert.equal(request.sessionId, 's1')
+      assert.equal(request.name, 'notes.txt')
+      let size = 0
+      for await (const chunk of request.data) size += chunk.length
+      assert.equal(size, 3)
+      uploads += 1
+      return { receiptId: `receipt-native-${uploads}`, file: fileRef }
+    },
+  }
+  harness.ctx.get = name => name === 'fileUploads' ? uploadsService : getService(name)
+  attachments.admitPromptContent = async parts => parts
+  attachments.readFileStream = async function* (ref) {
+    assert.equal(ref.attachmentId, 'file-edit-1')
+    yield new Uint8Array([9, 8, 7])
+  }
+  const result = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited prompt with a file',
+    regenerate: true, attachments: [{ type: 'file', receiptId: 'receipt-edit-1' }],
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.autoRegenerate.started, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.deepEqual(finished.json.messages['u-native-1'].attachments, [{
+    type: 'file', attachment: fileRef,
+  }])
+  assert.deepEqual(harness.nativeRequests[0].content, [
+    { type: 'file', receiptId: 'receipt-native-1' },
+    { type: 'text', text: 'edited prompt with a file' },
+  ])
+  const record = [...harness.records.values()]
+    .find(entry => entry.userMessageId === 'u-native-1')
+  assert.deepEqual(record.branch1s[1].attachments, [{ type: 'file', attachment: fileRef }])
+})
+
+test('an explicit empty composer attachment list removes inherited attachments from only the new question version', async () => {
+  const events = fixtureEvents()
+  const originalImage = {
+    attachmentId: 'original-image',
+    mediaType: 'image/png',
+    bytes: 3,
+    width: 1,
+    height: 1,
+    name: 'original.png',
+  }
+  events.find(item => item.type === 'user/message' && item.data.id === 'u1').data.content = [
+    { type: 'image', attachment: originalImage },
+    { type: 'text', text: 'first prompt' },
+  ]
+  const harness = createHarness({ native: true, events })
+  const before = await getState(harness, 's1')
+  assert.deepEqual(before.json.messages.u1.attachments, [{ type: 'image', attachment: originalImage }])
+  const result = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited without attachment',
+    regenerate: true, attachments: [],
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.autoRegenerate.started, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.deepEqual(finished.json.messages['u-native-1'].attachments, [])
+  assert.deepEqual(harness.nativeRequests[0].content, [
+    { type: 'text', text: 'edited without attachment' },
+  ])
+  const previous = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u-native-1', index: 1,
+  })
+  assert.equal(previous.status, 200)
+  assert.deepEqual(previous.json.state.messages['u-native-1'].attachments, [
+    { type: 'image', attachment: originalImage },
+  ])
+  const next = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u-native-1', index: 2,
+  })
+  assert.equal(next.status, 200)
+  assert.deepEqual(next.json.state.messages['u-native-1'].attachments, [])
 })
 
 test('a failed automatic regeneration still keeps the new question version', async () => {
@@ -1653,11 +1986,133 @@ test('branch1 switches update the user prompt and the active branch2 list', asyn
   assert.equal(activeReply.content[1].text, 'first answer')
 })
 
+test('goal rounds are read-only while neighboring ordinary turns remain operable', async () => {
+  const events = fixtureEvents()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+    content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
+  }
+  const harness = createHarness({ events })
+  const initial = await getState(harness, 's1');
+  assert.equal(initial.json.messages.u2.text.startsWith('<goal_round>'), true)
+  assert.equal(initial.json.messages.a2.text, 'second answer')
+  assert.equal(initial.json.messages.u2.goalLocked, true)
+  assert.equal(initial.json.messages.a2.goalLocked, true)
+  assert.equal(initial.json.messages.u1.goalLocked, false)
+  assert.equal(initial.json.messages.a1.goalLocked, false)
+  assert.equal(initial.json.messages.u1.canEdit, true)
+  assert.equal(initial.json.messages.a1.canEdit, true)
+  for (const id of ['u2', 'a2']) {
+    const message = initial.json.messages[id]
+    assert.equal(message.canEdit, false)
+    assert.equal(message.canHide, false)
+    assert.equal(message.canDelete, false)
+  }
+  assert.equal(initial.json.messages.a2.canRegenerate, false)
+  assert.equal(harness.records.size, 2)
+  const turn1 = harness.records.get('s1:3')
+  const goalRecord = [...harness.records.values()].find(record => record.userMessageId === 'u2')
+  assert.ok(goalRecord)
+  assert.equal(goalRecord.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
+  assert.equal(goalRecord.branch1s[0].text.startsWith('<goal_round>'), true)
+
+  const beforeEvents = harness.sourceSession.events.length
+  const attempts = [
+    ['edit', { sessionId: 's1', messageId: 'u2', text: 'cannot rewrite the goal round prompt' }],
+    ['regenerate', { sessionId: 's1', messageId: 'a2' }],
+    ['visibility', { sessionId: 's1', turn: 2, hidden: true }],
+    ['delete', { sessionId: 's1', turn: 2 }],
+    ['branch1', { sessionId: 's1', messageId: 'u2', index: 1 }],
+    ['branch2', { sessionId: 's1', messageId: 'a2', index: 1 }],
+  ]
+  for (const [kind, body] of attempts) {
+    const result = await post(harness, kind, body)
+    assert.equal(result.status, 409, `${kind} must reject a goal message`)
+    assert.equal(result.json.code, 'goal-locked')
+  }
+  assert.equal(harness.sourceSession.events.length, beforeEvents)
+
+  // A neighbor before the goal stays editable and switchable. Restoring the
+  // old path replays the goal round as marked replay history so DSH's goal
+  // fold does not mistake the copy for a new admitted round.
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
+  });
+  assert.equal(edited.status, 200)
+  assert.equal(Object.values(edited.json.state.messages)
+    .some(message => message.text.startsWith('<goal_round>')), false)
+  const back = await post(harness, 'branch1', {
+    sessionId: 's1', messageId: 'u1', index: 1,
+  });
+  assert.equal(back.status, 200)
+  const restoredEntries = Object.entries(back.json.state.messages)
+  const restoredMessages = restoredEntries.map(([, message]) => message)
+  const restoredGoalEntry = restoredEntries.find(([, message]) => message.role === 'user' && message.text.startsWith('<goal_round>'))
+  assert.ok(restoredGoalEntry)
+  const restoredGoalId = restoredGoalEntry[0]
+  const restoredGoal = restoredGoalEntry[1]
+  assert.equal(restoredGoal.goalLocked, true)
+  assert.equal(restoredGoal.canEdit, false)
+  assert.equal(restoredMessages.some(message => message.role === 'assistant' && message.text === 'second answer'), true)
+  const replayedGoal = [...harness.sourceSession.events].reverse()
+    .find(item => item.type === 'user/message' && item.data.source?.kind === 'dsh-chatlike:goal-replay')
+  assert.ok(replayedGoal)
+  assert.equal(replayedGoal.data.source.goalId, 'goal-test')
+  assert.equal(replayedGoal.data.source.revision, 1)
+  assert.equal(replayedGoal.data.source.round, 1)
+  const forbiddenReplayEdit = await post(harness, 'edit', {
+    sessionId: 's1', messageId: restoredGoalId, text: 'still read-only after replay',
+  })
+  assert.equal(forbiddenReplayEdit.status, 409, JSON.stringify(forbiddenReplayEdit.json))
+  assert.equal(forbiddenReplayEdit.json.code, 'goal-locked')
+  assert.equal(harness.records.size, 2)
+
+  // The policy is an interface, not a hard-coded denial: a future policy can
+  // opt a specific capability in while the default stays read-only.
+  harness.runtime.goalMessagePolicy = {
+    version: 1,
+    id: 'future-edit-test',
+    capabilities: () => ({ edit: true }),
+  }
+  const withPolicy = await getState(harness, 's1')
+  const policyGoalAssistant = Object.values(withPolicy.json.messages)
+    .find(message => message.role === 'assistant' && message.text === 'second answer')
+  assert.ok(policyGoalAssistant)
+  assert.equal(policyGoalAssistant.canEdit, true)
+  assert.equal(policyGoalAssistant.canRegenerate, false)
+  assert.equal(policyGoalAssistant.goalLocked, true)
+})
+
+test('a human turn with a goal-mutating tool call is recorded but read-only', async () => {
+  const events = fixtureEvents()
+  events.push(event(13, 'tool/call', {
+    turn: 2, step: 1, callId: 'goal-update-1', name: 'update_goal', arguments: '{}',
+  }, { surfaceOp: 'append' }))
+  const harness = createHarness({ events })
+  const state = await getState(harness, 's1')
+  assert.equal(state.json.messages.u1.goalLocked, false)
+  assert.equal(state.json.messages.u1.canEdit, true)
+  assert.equal(state.json.messages.u2.goalLocked, true)
+  assert.equal(state.json.messages.a2.goalLocked, true)
+  assert.equal(state.json.messages.a2.canEdit, false)
+  assert.equal(state.json.messages.a2.canRegenerate, false)
+  const edit = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'cannot edit a goal-operation turn',
+  })
+  assert.equal(edit.status, 409)
+  assert.equal(edit.json.code, 'goal-locked')
+  const deleteTurn = await post(harness, 'delete', { sessionId: 's1', turn: 2 })
+  assert.equal(deleteTurn.status, 409)
+  assert.equal(deleteTurn.json.code, 'goal-locked')
+})
+
 test('branch1 switching swaps the whole descendant path of a turn', async () => {
   const harness = createHarness()
   const edited = await post(harness, 'edit', {
     sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
-  })
+  });
   assert.equal(edited.status, 200)
   assert.equal(edited.json.kind, 'branch1')
   assert.equal(edited.json.state.messages.u2, undefined)
@@ -1671,7 +2126,7 @@ test('branch1 switching swaps the whole descendant path of a turn', async () => 
 
   const back = await post(harness, 'branch1', {
     sessionId: 's1', messageId: 'u1', index: 1,
-  })
+  });
   assert.equal(back.status, 200)
   const restored = Object.values(back.json.state.messages)
   assert.equal(restored.some(message => message.role === 'user' && message.text === 'second prompt'), true)
@@ -1849,7 +2304,7 @@ test('a later message attaches to the branch selected when it was sent', async (
   const harness = createHarness()
   const edited = await post(harness, 'edit', {
     sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
-  })
+  });
   assert.equal(edited.status, 200)
   const root = harness.records.get('s1:3')
   const originalRoot = root.branch1s[0]
@@ -1903,7 +2358,7 @@ test('legacy branchless turns are linked in their visible order', async () => {
   const harness = createHarness({ events: fixtureEventsWithTail() })
   const edited = await post(harness, 'edit', {
     sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
-  })
+  });
   assert.equal(edited.status, 200)
   assert.equal(harness.records.size, 3)
   const turn1 = harness.records.get('s1:3')
@@ -1912,7 +2367,7 @@ test('legacy branchless turns are linked in their visible order', async () => {
   assert.equal(turn1.parentBranch2Id, null)
   assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
   assert.equal(turn3.parentBranch2Id, turn2.branch1s[0].activeBranch2Id)
-  assert.equal(turn1.version, 4)
+  assert.equal(turn1.version, 5)
   assert.deepEqual(turn1.hiddenPairs, [])
   assert.equal(edited.json.state.messages.u2, undefined)
   assert.equal(edited.json.state.messages.u3, undefined)
@@ -1948,7 +2403,7 @@ test('a legacy v1 exchange is upgraded and attached to its current parent', asyn
   assert.equal(harness.records.size, 2)
   const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
   const turn2 = harness.records.get('s1:9')
-  assert.equal(turn2.version, 4)
+  assert.equal(turn2.version, 5)
   assert.deepEqual(turn2.hiddenPairs, [])
   assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
   assert.equal(turn2.branch1s[0].id, 'legacy-b1')
@@ -1974,7 +2429,7 @@ test('a legacy hidden exchange upgrades its hidden flag to the selected version 
   const noop = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a2', index: 2 })
   assert.equal(noop.status, 200)
   const migrated = harness.records.get(target.id)
-  assert.equal(migrated.version, 4)
+  assert.equal(migrated.version, 5)
   assert.deepEqual(hiddenPairsOf(migrated), [{
     branch1Id: activeQuestion.id,
     branch2Id: activeAnswer.id,
@@ -2710,6 +3165,14 @@ test('switching away and back restores the reply version’s own reasoning and t
   const nativeAssistantId = Object.entries(finished.json.messages)
     .find(([, item]) => item.role === 'assistant' && item.text === 'native regenerated answer')?.[0]
   assert.ok(nativeAssistantId)
+  const regeneratedVersion = [...harness.records.values()]
+    .filter(item => item.sessionId === 's1')
+    .flatMap(item => item.branch1s.flatMap(branch1 => branch1.branch2s))
+    .find(branch2 => branch2.text === 'native regenerated answer')
+  assert.ok(regeneratedVersion)
+  assert.equal(regeneratedVersion.content.some(block => (
+    block.type === 'reasoning' && block.text === 'native reasoning'
+  )), true)
   const afterRegen = JSON.stringify(harness.sourceSession.deriveMessages())
   assert.equal(afterRegen.includes('native reasoning'), true)
   assert.equal(afterRegen.includes('tool secret'), false)
@@ -3438,6 +3901,7 @@ test('busy, empty, side-session, and cross-origin requests are refused', async (
 test('the plugin exposes its loopback route family and validates queries', async () => {
   const harness = createHarness()
   assert.deepEqual([...harness.routes.keys()].sort(), [
+    '/dsh-chatlike/attachment',
     '/dsh-chatlike/branch1',
     '/dsh-chatlike/branch2',
     '/dsh-chatlike/delete',
@@ -4249,7 +4713,7 @@ test('a crash midway through a root rollback replay keeps the old root versions'
 
 test('a reply switch materializes the selected text, id, usage and branch timestamp', async () => {
   const harness = createHarness()
-  const initial = await getState(harness, 's1')
+  const initial = await getState(harness, 's1');
   assert.equal(initial.json.messages.a2.createdAt, 10)
   const record = harness.records.get('s1:9')
   const summary = { uncachedInputTokens: 100, outputTokens: 20, totalTokens: 120 }
@@ -4298,7 +4762,7 @@ test('a reply switch materializes the selected text, id, usage and branch timest
 
 test('replaying a branch gives every visible prompt a fresh host message id', async () => {
   const harness = createHarness()
-  const initial = await getState(harness, 's1')
+  const initial = await getState(harness, 's1');
   const firstUserId = Object.keys(initial.json.messages)
     .find(id => initial.json.messages[id].role === 'user' && initial.json.messages[id].turn === 1)
   assert.equal(firstUserId, 'u1')
@@ -4430,7 +4894,7 @@ test('manual export reports an empty result when no version history exists', asy
   assert.equal(harness.createdSessions.length, 0)
 })
 
-test('Chatlike UI preferences are validated volatile boolean settings', () => {
+test('Chatlike settings are validated volatile values with safe image-mapping defaults', () => {
   const selected = Config({})
   assert.equal(typeof selected.boldUi.get, 'function')
   assert.equal(selected.boldUi.get(), true)
@@ -4444,4 +4908,256 @@ test('Chatlike UI preferences are validated volatile boolean settings', () => {
   assert.equal(selected.confirmRegenerate.get(), false)
   assert.equal(Config({ confirmRegenerate: true }).confirmRegenerate.get(), true)
   assert.throws(() => Config({ confirmRegenerate: 'yes' }))
+  assert.equal(typeof selected.assistantImageTextEnabled.get, 'function')
+  assert.equal(selected.assistantImageTextEnabled.get(), true)
+  assert.equal(Config({ assistantImageTextEnabled: false }).assistantImageTextEnabled.get(), false)
+  assert.throws(() => Config({ assistantImageTextEnabled: 'yes' }))
+  assert.equal(typeof selected.assistantImageText.get, 'function')
+  assert.equal(selected.assistantImageText.get(), '[image]')
+  assert.equal(Config({ assistantImageText: '[图片]' }).assistantImageText.get(), '[图片]')
+  assert.throws(() => Config({ assistantImageText: 1 }))
+})
+
+test('assistant image blocks can be added, restored, reused by reference, validated, and removed', async () => {
+  const harness = createHarness()
+  const attachments = harness.ctx.get('attachments')
+  const admissions = []
+  attachments.admitPromptContent = async (parts) => {
+    admissions.push(structuredClone(parts))
+    return parts.map((part, index) => ({
+      type: 'image',
+      attachment: {
+        attachmentId: `assistant-image-${admissions.length}-${index}`,
+        mediaType: part.mediaType,
+        bytes: 3,
+        width: 1,
+        height: 1,
+        ...(part.name === undefined ? {} : { name: part.name }),
+      },
+    }))
+  }
+  await getState(harness, 's1')
+  const assistantIdOf = messages => Object.entries(messages)
+    .find(([, message]) => message.role === 'assistant')?.[0]
+  const admitted = [{
+    type: 'image',
+    mediaType: 'image/png',
+    data: 'AQID',
+    name: 'diagram.png',
+  }]
+  const added = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: 'with a picture', images: admitted,
+  })
+  assert.equal(added.status, 200)
+  assert.deepEqual(admissions, [admitted])
+  const imageAttachment = {
+    attachmentId: 'assistant-image-1-0',
+    mediaType: 'image/png',
+    bytes: 3,
+    width: 1,
+    height: 1,
+    name: 'diagram.png',
+  }
+  const withImage = [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'with a picture' },
+    { type: 'image', attachment: imageAttachment },
+  ]
+  assert.deepEqual(added.json.state.messages.a1.content, withImage)
+  const stored = [...harness.records.values()]
+    .flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+    .find(branch2 => branch2.text === 'with a picture')
+  assert.deepEqual(stored.content, withImage)
+  assert.deepEqual(
+    harness.sourceSession.deriveMessages().find(message => message.role === 'assistant').content,
+    withImage,
+  )
+
+  const original = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: assistantIdOf(added.json.state.messages), index: 1,
+  })
+  assert.equal(original.status, 200)
+  assert.equal(original.json.state.messages.a1.content.some(block => block.type === 'image'), false)
+  const restored = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: assistantIdOf(original.json.state.messages), index: 2,
+  })
+  assert.equal(restored.status, 200)
+  assert.deepEqual(restored.json.state.messages.a1.content, withImage)
+
+  const reused = await post(harness, 'edit', {
+    sessionId: 's1', messageId: assistantIdOf(restored.json.state.messages), text: 'caption changed',
+    images: [{ type: 'image', attachment: imageAttachment }],
+  })
+  assert.equal(reused.status, 200)
+  assert.equal(admissions.length, 1)
+  const captionContent = [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'caption changed' },
+    { type: 'image', attachment: imageAttachment },
+  ]
+  assert.deepEqual(reused.json.state.messages.a1.content, captionContent)
+
+  const beforeRejected = harness.sourceSession.events.length
+  const forged = await post(harness, 'edit', {
+    sessionId: 's1', messageId: assistantIdOf(reused.json.state.messages), text: 'must stay unchanged',
+    images: [{ type: 'image', attachment: { ...imageAttachment, attachmentId: 'not-on-this-reply' } }],
+  })
+  assert.equal(forged.status, 400)
+  assert.equal(forged.json.code, 'invalid')
+  assert.equal(harness.sourceSession.events.length, beforeRejected)
+
+  const removed = await post(harness, 'edit', {
+    sessionId: 's1', messageId: assistantIdOf(reused.json.state.messages), text: 'caption changed', images: [],
+  })
+  assert.equal(removed.status, 200)
+  assert.deepEqual(removed.json.state.messages.a1.content, [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'caption changed' },
+  ])
+  assert.equal(harness.sourceSession.deriveMessages().find(message => message.role === 'assistant')
+    .content.some(block => block.type === 'image'), false)
+})
+
+test('ordered assistant blocks can place a new image between text and remain editable', async () => {
+  const harness = createHarness()
+  const attachments = harness.ctx.get('attachments')
+  let admissions = 0
+  attachments.admitPromptContent = async (parts) => {
+    admissions += 1
+    return parts.map((part, index) => ({
+      type: 'image',
+      attachment: {
+        attachmentId: `ordered-image-${admissions}-${index}`, mediaType: part.mediaType,
+        bytes: 3, width: 1, height: 1, ...(part.name === undefined ? {} : { name: part.name }),
+      },
+    }))
+  }
+  await getState(harness, 's1')
+  const assistantIdOf = messages => Object.entries(messages)
+    .find(([, message]) => message.role === 'assistant')?.[0]
+  const first = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: 'before\n\nafter',
+    blocks: [
+      { type: 'text', text: 'before' },
+      { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'middle.png' },
+      { type: 'text', text: 'after' },
+    ],
+  })
+  assert.equal(first.status, 200)
+  assert.equal(admissions, 1)
+  const firstContent = first.json.state.messages.a1.content
+  assert.deepEqual(firstContent.map(block => block.type), ['reasoning', 'text', 'image', 'text'])
+  assert.equal(firstContent[1].text, 'before')
+  assert.equal(firstContent[2].attachment.name, 'middle.png')
+  assert.equal(firstContent[3].text, 'after')
+  assert.equal(first.json.state.messages.a1.canEdit, true)
+  assert.equal(first.json.state.messages.a1.canRegenerate, false)
+
+  const id = assistantIdOf(first.json.state.messages)
+  const attachment = firstContent[2].attachment
+  const moved = await post(harness, 'edit', {
+    sessionId: 's1', messageId: id, text: 'after\n\nbefore',
+    blocks: [
+      { type: 'text', text: 'after' },
+      { type: 'image', attachment },
+      { type: 'text', text: 'before' },
+    ],
+  })
+  assert.equal(moved.status, 200)
+  assert.equal(admissions, 1)
+  assert.deepEqual(moved.json.state.messages.a1.content.map(block => block.type),
+    ['reasoning', 'text', 'image', 'text'])
+  assert.deepEqual(moved.json.state.messages.a1.content[1], { type: 'text', text: 'after' })
+  assert.deepEqual(moved.json.state.messages.a1.content[3], { type: 'text', text: 'before' })
+
+  const before = harness.sourceSession.events.length
+  const forged = await post(harness, 'edit', {
+    sessionId: 's1', messageId: id, text: 'nope',
+    blocks: [{ type: 'text', text: 'nope' }, { type: 'image', attachment: { attachmentId: 'missing' } }],
+  })
+  assert.equal(forged.status, 400)
+  assert.equal(forged.json.code, 'invalid')
+  assert.equal(harness.sourceSession.events.length, before)
+  const both = await post(harness, 'edit', {
+    sessionId: 's1', messageId: id, text: 'nope', blocks: [{ type: 'text', text: 'nope' }], images: [],
+  })
+  assert.equal(both.status, 400)
+  assert.equal(harness.sourceSession.events.length, before)
+  const imageOnly = await post(harness, 'edit', {
+    sessionId: 's1', messageId: id, text: '',
+    blocks: [{ type: 'image', attachment }],
+  })
+  assert.equal(imageOnly.status, 400)
+  assert.equal(imageOnly.json.code, 'empty')
+  assert.equal(harness.sourceSession.events.length, before)
+})
+
+test('DeepSeek model requests map assistant image blocks to [image] text without mutating history', () => {
+  const harness = createHarness()
+  const listeners = harness.operationListeners.get('llm/stream')
+  assert.ok(Array.isArray(listeners) && listeners.length === 1)
+  const userImage = { type: 'image', attachment: { attachmentId: 'user-image' } }
+  const assistantImage = { type: 'image', attachment: { attachmentId: 'assistant-image' } }
+  const messages = [
+    { role: 'user', content: [{ type: 'text', text: 'question' }, userImage] },
+    {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'before' }, assistantImage, { type: 'text', text: 'after' }],
+    },
+  ]
+  const before = structuredClone(messages)
+  let nextCalls = 0
+  const next = () => { nextCalls += 1; return (async function* () {})() }
+  listeners[0]({ provider: 'deepseek-account', model: 'deepseek-flash', messages }, next)
+  assert.equal(nextCalls, 0)
+  assert.equal(harness.llmCalls.length, 1)
+  const forwarded = harness.llmCalls[0]
+  assert.equal(forwarded.provider, 'deepseek-account')
+  assert.deepEqual(forwarded.messages[0], messages[0])
+  assert.deepEqual(forwarded.messages[1].content, [
+    { type: 'text', text: 'before' },
+    { type: 'text', text: '[image]' },
+    { type: 'text', text: 'after' },
+  ])
+  assert.deepEqual(messages, before)
+  // Sanitized and non-DeepSeek requests pass straight through.
+  let sanitizedNext = 0
+  listeners[0](forwarded, () => { sanitizedNext += 1; return next() })
+  assert.equal(sanitizedNext, 1)
+  assert.equal(harness.llmCalls.length, 1)
+  let otherNext = 0
+  listeners[0]({ provider: 'other-provider', messages }, () => { otherNext += 1; return next() })
+  assert.equal(otherNext, 1)
+  assert.equal(harness.llmCalls.length, 1)
+})
+
+test('assistant image mapping follows the live Chatlike settings and custom placeholder', () => {
+  let enabled = true
+  let placeholder = '[图片]'
+  const harness = createHarness({
+    config: {
+      assistantImageTextEnabled: { get: () => enabled },
+      assistantImageText: { get: () => placeholder },
+    },
+  })
+  const listener = harness.operationListeners.get('llm/stream')[0]
+  const messages = [{
+    role: 'assistant',
+    content: [{ type: 'text', text: 'before' }, { type: 'image', attachment: { attachmentId: 'a' } }],
+  }]
+  let nextCalls = 0
+  const next = () => { nextCalls += 1; return (async function* () {})() }
+  listener({ provider: 'deepseek-account', model: 'deepseek-flash', messages }, next)
+  assert.equal(harness.llmCalls.length, 1)
+  assert.deepEqual(harness.llmCalls[0].messages[0].content,
+    [{ type: 'text', text: 'before' }, { type: 'text', text: '[图片]' }])
+  enabled = false
+  listener({ provider: 'deepseek-account', model: 'deepseek-flash', messages }, next)
+  assert.equal(nextCalls, 1)
+  assert.equal(harness.llmCalls.length, 1)
+  enabled = true
+  placeholder = ''
+  listener({ provider: 'deepseek-account', model: 'deepseek-flash', messages }, next)
+  assert.equal(harness.llmCalls.length, 2)
+  assert.deepEqual(harness.llmCalls[1].messages[0].content[1], { type: 'text', text: '[image]' })
 })

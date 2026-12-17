@@ -8,6 +8,8 @@ import {
   addBranch1,
   addBranch2,
   answerAnchorOfTurn,
+  ASSISTANT_IMAGE_MODEL_PLACEHOLDER,
+  assistantEditableRegion,
   bracketFor,
   buildVariantRecordData,
   buildVisibilityRecordData,
@@ -32,9 +34,11 @@ import {
   parseExchangeRecord,
   planSubtreeDelete,
   planSingleTurnDelete,
+  projectAssistantImagesForModel,
   projectVariantData,
   removeActivePair,
   replaceBranch2,
+  replaceAssistantEditableBlocks,
   replaceSingleTextBlock,
   replaceTextContent,
   selectBranch1,
@@ -253,6 +257,74 @@ test('extracts text and only replaces a single text block in place', () => {
   assert.equal(replaceSingleTextBlock([{ type: 'image' }], 'only text'), undefined)
 })
 
+test('the assistant editor owns one contiguous text/image region and replaces only that region', () => {
+  const content = [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'first' },
+    { type: 'image', attachment: { attachmentId: 'one' } },
+    { type: 'text', text: 'second' },
+    { type: 'tool-call', id: 'tail' },
+  ]
+  assert.deepEqual(assistantEditableRegion(content), { start: 1, end: 4 })
+  const replacement = [
+    { type: 'text', text: 'edited' },
+    { type: 'image', attachment: { attachmentId: 'two' } },
+  ]
+  assert.deepEqual(replaceAssistantEditableBlocks(content, replacement), [
+    { type: 'reasoning', text: 'think' },
+    ...replacement,
+    { type: 'tool-call', id: 'tail' },
+  ])
+  // A text block after another block kind cannot be reordered by one region.
+  assert.equal(assistantEditableRegion([
+    { type: 'text', text: 'one' },
+    { type: 'reasoning', text: 'middle' },
+    { type: 'text', text: 'two' },
+  ]), undefined)
+  assert.equal(replaceAssistantEditableBlocks([{ type: 'reasoning', text: 'only' }], replacement), undefined)
+  assert.equal(assistantEditableRegion([
+    { type: 'reasoning', text: 'think' },
+    { type: 'image', attachment: { attachmentId: 'only' } },
+  ]), undefined)
+})
+
+test('assistant image blocks are projected to [image] text only for model requests', () => {
+  const userImage = { type: 'image', attachment: { attachmentId: 'user-image' } }
+  const assistantImageA = { type: 'image', attachment: { attachmentId: 'assistant-a' } }
+  const assistantImageB = { type: 'image', attachment: { attachmentId: 'assistant-b' } }
+  const messages = [
+    { role: 'user', content: [{ type: 'text', text: 'question' }, userImage] },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'thinking' },
+        { type: 'text', text: 'before' },
+        assistantImageA,
+        { type: 'text', text: 'after' },
+        assistantImageB,
+      ],
+    },
+    { role: 'tool', toolCallId: 'call', content: [userImage] },
+  ]
+  const projected = projectAssistantImagesForModel(messages)
+  assert.notEqual(projected, messages)
+  assert.equal(projected[0], messages[0])
+  assert.equal(projected[2], messages[2])
+  assert.equal(projected[1].role, 'assistant')
+  assert.equal(projected[1].content.length, messages[1].content.length)
+  assert.deepEqual(projected[1].content, [
+    { type: 'reasoning', text: 'thinking' },
+    { type: 'text', text: 'before' },
+    { type: 'text', text: ASSISTANT_IMAGE_MODEL_PLACEHOLDER },
+    { type: 'text', text: 'after' },
+    { type: 'text', text: ASSISTANT_IMAGE_MODEL_PLACEHOLDER },
+  ])
+  assert.equal(ASSISTANT_IMAGE_MODEL_PLACEHOLDER, '[image]')
+  assert.equal(messages[1].content[2], assistantImageA)
+  const userOnly = [messages[0]]
+  assert.equal(projectAssistantImagesForModel(userOnly), userOnly)
+})
+
 test('variant records replace text on the active user and assistant messages', () => {
   const events = fixture()
   const original = JSON.stringify(events)
@@ -353,7 +425,7 @@ test('exchange records contain branch1s and their branch2 variants', () => {
     now: 100,
   })
   assert.equal(exchange.branch1s.length, 1)
-  assert.equal(exchange.version, 4)
+  assert.equal(exchange.version, 5)
   assert.deepEqual(exchange.hiddenPairs, [])
   assert.equal(exchange.parentBranch2Id, null)
   assert.equal(activeBranch1Of(exchange).text, 'first prompt')
@@ -408,6 +480,52 @@ test('exchange records contain branch1s and their branch2 variants', () => {
   }), error => error.code === 'invalid-branch')
   assert.deepEqual(parseExchangeRecord(JSON.parse(JSON.stringify(secondPrompt))), secondPrompt)
   assert.throws(() => parseExchangeRecord({ ...exchange, activeBranch1Id: 'missing' }), error => error.code === 'invalid-exchange-record')
+})
+
+test('exchange records keep deep full-content snapshots and stay readable at version 4', () => {
+  const content = [
+    { type: 'reasoning', text: 'reason' },
+    { type: 'text', text: '## heading\n\n- **bold**' },
+    { type: 'custom-card', payload: { nested: [1, 2, 3] } },
+  ]
+  const exchange = createExchangeRecord({
+    id: 's1:3', sessionId: 's1', turn: 1, userSeq: 3, userMessageId: 'u1',
+    assistantSeq: 4, assistantMessageId: 'a1', userText: 'prompt', assistantText: 'answer',
+    assistantContent: content, branch1Id: 'b1-a', branch2Id: 'b2-a', now: 100,
+  })
+  const snapshot = activeBranch2Of(activeBranch1Of(exchange)).content
+  assert.deepEqual(snapshot, content)
+  content[1].text = 'changed after storing'
+  assert.equal(activeBranch2Of(activeBranch1Of(exchange)).content[1].text, '## heading\n\n- **bold**')
+
+  const changedContent = [...snapshot, { type: 'text', text: 'another block' }]
+  const second = addBranch2(exchange, {
+    id: 'b2-b', text: 'second answer', kind: 'edit', now: 110, content: changedContent,
+  })
+  assert.deepEqual(activeBranch2Of(activeBranch1Of(second)).content, changedContent)
+  const copiedPrompt = addBranch1(second, {
+    id: 'b1-b', branch2Id: 'b2-c', text: 'second prompt', now: 120,
+  })
+  const copied = activeBranch2Of(activeBranch1Of(copiedPrompt))
+  assert.equal(copied.kind, 'copy')
+  assert.deepEqual(copied.content, changedContent)
+  const replaced = replaceBranch2(copiedPrompt, {
+    branch1Id: 'b1-b', branch2Id: 'b2-c', id: 'b2-d', text: 'regenerated',
+    kind: 'regenerate', now: 130, content: [{ type: 'reasoning', text: 'new' }, { type: 'text', text: 'regenerated' }],
+  })
+  assert.deepEqual(activeBranch2Of(activeBranch1Of(replaced)).content, [
+    { type: 'reasoning', text: 'new' }, { type: 'text', text: 'regenerated' },
+  ])
+
+  const legacy = structuredClone(exchange)
+  legacy.version = 4
+  delete legacy.branch1s[0].branch2s[0].content
+  const parsedLegacy = parseExchangeRecord(legacy)
+  assert.equal(parsedLegacy.version, 4)
+  assert.equal(parsedLegacy.branch1s[0].branch2s[0].content, undefined)
+  const invalid = structuredClone(exchange)
+  invalid.branch1s[0].branch2s[0].content = 'not an array'
+  assert.throws(() => parseExchangeRecord(invalid), error => error.code === 'invalid-exchange-record')
 })
 
 test('hidden state belongs to the selected question+answer pair', () => {

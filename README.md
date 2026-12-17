@@ -37,13 +37,15 @@ dsh plugin --profile web remove dsh-chatlike
 git clone https://github.com/ADgirmy/dsh-chatlike.git
 ```
 
-插件不需要构建。克隆后，在 **添加插件** 里填入克隆目录的绝对路径；或者在管理 CLI profile 时运行：
+安装不需要构建——插件自带的 `client.js` 已包含打包好的 Tiptap 运行时。克隆后，在 **添加插件** 里填入克隆目录的绝对路径；或者在管理 CLI profile 时运行：
 
 ```sh
 dsh plugin --profile web add /绝对路径/dsh-chatlike
 ```
 
 也可以先在源码目录运行 `npm pack`，再把生成的 `.tgz` 绝对路径填进安装器。
+
+修改可视编辑器源码时，先运行 `npm install`，再运行 `npm run build:editor-runtime` 重新生成 `client.js` 顶部的 Tiptap 运行时块。
 
 ## 界面在哪里
 
@@ -58,21 +60,53 @@ Chatlike 的操作都放在 DSH 的消息操作栏里。**将鼠标悬停在用�
 - 只有 **一个版本** 时不会出现版本切换器。按钮不可用时会变淡，并在鼠标悬停的提示中说明原因。
 - 没有可读最终正文的中断或错误回复，会在轮次末尾显示 **未完成** 标记；重新生成、隐藏和删除入口也位于那里。当前版本被隐藏时，会出现 **已对模型隐藏** 标记。
 
+### 编辑用户消息：在原生输入框中
+
+点击用户消息下方的铅笔后，不打开单独的编辑弹窗，而是进入 DSH 原生输入框的**编辑模式**。输入框的上下文区域会与“目标”“进行中的任务”等条并排显示一条“正在编辑消息”，默认排在最下面，带 **×** 退出按钮；右侧还有定位按钮，点击后会把对话平滑滚动到被编辑消息并居中显示其上下文；原生发送按钮的位置会显示一个相同大小的圆形铅笔按钮。被编辑的消息下方显示 **正在编辑**，编辑期间该会话的编辑、重新生成、删除、隐藏等消息操作会暂时失效。
+
+- 进入编辑模式会先把输入框当前的普通草稿暂存起来，再在输入框中显示这条消息自己的编辑草稿：每个用户消息单独保存一份。没有草稿（或草稿为空）时载入原消息的文字、引用和附件；已有草稿时载入该草稿。普通草稿与编辑草稿互相独立。
+- 原消息里的 `@` 文件／文件夹引用、`@[标题](dsh-session:…)` 会话引用和 Markdown 引用块会先按 DSH 的文字识别规则还原成编辑器里的引用，而不是退化成普通文本。
+- 附件也是有效内容：没有文字、只有图片或文件的草稿可以保存并重新生成；原消息只有图片而没有文字时也能进入编辑模式，其模型回复的“编辑回答”和“重新生成”也同样可用。
+- 可以用 DSH 原生的加号、粘贴或拖入调整附件；保存时使用输入框当前的文字和附件作为这条提问的新版本。编辑时仍可切换模型、推理等级和权限；这些选择会改变当前会话，保存后也对后续消息有效，不会随版本切换回退。
+- 点 **×** 会保存当前消息的编辑草稿并退出编辑模式：不发送消息，也不调用模型；同时恢复进入编辑模式之前的普通草稿。再次点这条消息的铅笔会重新载入刚才保存的草稿。
+- 点圆形铅笔按钮或按 DSH 的发送键（默认 Enter；也可用 Ctrl+Enter）会保存修改并立即重新生成回复；Shift+Enter 仍是换行。编辑模式下原生发送按钮暂时隐藏，避免把它作为一条新消息发到对话末尾。保存成功后，这条消息的编辑草稿会被清除，并恢复进入编辑前的普通草稿。
+
+### 目标（`/goal`）自动轮次
+
+`/goal` 的指令输入本身是 DSH 的 `command-input` 投影，不是普通消息；goal round driver 自动生成的轮次则是 `source.kind = "goal"` 的 `user/message`。Chatlike 会把这些 goal 轮记录进版本树（`goalLocked: true`），但它们只用于保存和展示，不会作为可写分支参与操作。
+
+只有 goal 轮提示、它的模型回复，以及带 `tool-goal` 通知或 `create_goal`／`update_goal` 工具调用的轮次会标记为 `goalLocked` 并变成只读：这些消息的编辑、重新生成、隐藏／显示、删除和版本切换按钮全部禁用，宿主也会以 `goal-locked` 拒绝；相邻的普通消息仍可正常操作。为让普通消息切回包含 goal 轮的分支时不被 DSH 的严格重放误判，重放副本的 `source.kind` 会改成 `dsh-chatlike:goal-replay` 并保留 `goalId/revision/round`，不再被当成新的 goal round；原始 goal 来源事件仍完整保留。只读规则由 `goal-policy.js` 的可替换策略接口提供（默认策略为只读），未来可以注入新实现而不用改 goal 轮检测或按钮结构；启用能力前仍需解决 DSH 的目标轮次严格重放限制。
+
+### 编辑模型回复：会话内可视化编辑器
+
+点击模型回复的铅笔后，Chatlike 会把该回复当前渲染的正文原地切换为可编辑的富文本区域，不再打开弹窗。工具栏提供加粗、斜体、删除线、行内代码、链接，以及 H1–H6、正文、无序／有序／任务列表、引用块、代码块、行内／块级公式和表格；另有撤销／重做、分隔线、换行、清除格式，以及进入表格后的行列增删、整列左中右对齐和代码块语言设置。Ctrl/Cmd+Enter 保存（代码块内先退出代码块），Esc 取消。也可以切到 Markdown 源码编辑。正文未改、图片也未改时，保存只退出编辑，不产生新版本。
+
+可视模式现在使用随客户端打包的 **Tiptap 3／ProseMirror** 富文本编辑器（不再克隆或改写 DSH 自己渲染的正文 DOM）：原正文节点仍由 DSH 管理，只暂时隐藏，保存／取消时销毁编辑器并恢复。编辑期间原生复制、分支以及 Chatlike 的重新生成等原操作按钮会隐藏，编辑器工具栏显示在消息下方并占据文档流。加粗、斜体、删除线、行内代码和链接可以独立叠加；块类型由 Tiptap 对当前选区的真实状态计算，撤销／重做和列表行为也是编辑器内置的。按钮的选中状态不是静态装饰。
+
+- 可视编辑器编辑回答里连续的 text／image 区段：按钮调用 Tiptap/ProseMirror 的结构化命令，保存时用 `editor.getHTML()` 转回 Markdown，并把 Tiptap 文档拆成有序的 text／image blocks 交给后端，只替换可编辑区段。标题、强调、删除线、行内代码、链接、段落、无序／有序／任务列表、引用块、围栏代码块、GFM 表格（含列对齐）、行内 `$…$` 与块级 `$$…$$` 数学公式可来回转换（`math` 语言围栏会转换为 `$$` 形式）；可视模式下的代码块使用 DSH 原生 CodeBlock 样式的语言标题栏（就是围栏 info string，例如 `text`）和复制按钮，表格使用 DSH 原生表格的字号、分隔线与宽表滚动排版，保存后仍由 DSH 自己渲染。Markdown 图片语法、嵌套列表、缩进代码、HTML 块等不在这个子集内，会退回源码模式，不会冒险改写。
+- 回答里的 assistant image 块成为 Tiptap 官方 Image 扩展的 block node（带 attachmentId 属性）；已有的图片按原顺序显示，可以用 `uiConversation.imageUrl` 解析预览。图片大小沿用 DSH `MessageImage` 的原生 `singleFit`：单张最长边最多 240px、保持宽高比、小图不放大；连续多张按原生图库显示为 64px 方形瓦片。把光标放在顶层段落，工具栏的「添加图片」按钮会通过 FileReader 取得 PNG／JPEG／WebP／GIF 的 data-URL 预览，并把新图片节点插在光标位置（不是追加到末尾）；可在任意段落之间这样插入，列表／引用／表格／代码块内不行。工具栏下方的图片索引按文档顺序列出当前图片并可逐张移除。保存发送有序 `blocks`：旧图按 attachmentId 引用、新图走 DSH attachment admission；完整的版本 content 快照继续保存结果。
+- **图片编辑目前是试验性能力，并带 DeepSeek 请求兼容。** assistant 的 image 块会保存在回答里并继续在编辑器和 DSH 画布中显示；发往名称含 `deepseek` 的 provider 时，Chatlike 在请求侧把 assistant 消息中的每个 image 原位投影成 `[image]` 文本（保留块位置与回放索引，不修改日志、UI 或其他 provider）。这样不会再触发 `UNSUPPORTED_CONTENT`，但模型只看到 `[image]` 占位，看不到原图内容。存在图片时编辑器显示 `editor.imageWarning` 提示。
+
+### 设置：模型消息中的图片映射
+
+**插件 → 已安装插件 → Chatlike** 的详情页有 **“将模型消息中的图片映射成文本”**，默认开启。开启后，请求侧会把 assistant 消息里的每个图片块原位替换成下方 **“替换文本”** 输入框的值（默认 `[image]`），只对名称含 `deepseek` 的 provider 生效，从而避免后续轮次报 `UNSUPPORTED_CONTENT`。聊天记录、编辑器和其他 provider 不受影响；模型只看到占位文本，看不到图片内容。修改文本后点 **“保存文本”** 或按 Enter 生效。关闭该选项后，包含 assistant 图片历史的 DeepSeek 请求会再次报错。
+
 ### 设置：加粗 Chatlike 的图标
 
 打开 DSH 的 **插件 → 已安装插件 → Chatlike** 详情页，在设置中找到 **“加粗 Chatlike 的按钮图标”**。该选项默认开启，对应原来的粗线图标；更醒目的轮廓有助于辨认按钮、提醒防误触。关闭后图标的大小、间距和排列不变，只换回普通线宽，并立即生效。
 
 同一个详情页还有 **“仅在聊天模式中显示 Chatlike UI”**。它默认关闭；开启后，只有聊天模式（Chat mode）的对话显示 Chatlike 的消息按钮、版本切换器和隐藏标记，标准模式、创造模式等其他模式不显示这些 UI，使用 DSH 原生界面。切换会话模式后会立即生效。
 
-同一个详情页还有 **“重新生成前确认”**，默认关闭。开启后，点击消息操作栏的“重新生成”或未完成回答的“重试”会先出现确认窗口；确认后才发送模型请求。编辑提问并保存时已有自己的编辑确认，不会再次弹窗。
+同一个详情页还有 **“重新生成前确认”**，默认关闭。开启后，点击消息操作栏的“重新生成”或未完成回答的“重试”会先出现确认窗口；确认后才发送模型请求。编辑提问后用输入框的圆形铅笔按钮直接保存并重新生成，不会再经过这个确认窗口。
 
-详情页底部的 **“恢复默认设置”** 会一次清除上述设置的自定义值，恢复为：加粗图标开启、仅聊天模式关闭、重新生成前确认关闭。它不会改动对话内容或分支历史。
+详情页底部的 **“恢复默认设置”** 会一次清除上述设置的自定义值，恢复为：加粗图标开启、仅聊天模式关闭、重新生成前确认关闭、图片映射开启、替换文本为 `[image]`。它不会改动对话内容或分支历史。
 
-编辑弹窗的保存、换行提示直接引用 DSH 当前的固定发送／换行快捷键（`fixed.send` 与 `fixed.newline`），默认显示为 Enter 保存、Shift+Enter 换行；提示与实际按键判断会随 DSH 的这两个快捷键对象更新。
+模型回复使用上面的会话内编辑器，保存快捷键是 Ctrl/Cmd+Enter，Esc 取消；用户消息的编辑直接沿用 DSH 输入框的原生发送和换行行为。
 
 ## 功能
 
 - 在同一个会话内编辑提问或回答、重新生成回答，并切换不同版本。
+- 在编辑提问时可以像发送普通消息一样使用原生输入框的附件、模型、推理等级和权限控件。
 - 版本形成嵌套的对话树：切换提问版本时，会连同它的所有回答版本和后续分支一起切换；切换回答版本时，只切换该回答版本自己的后续分支。旧路径会保留。
 - 把当前选中的提问＋回答版本对模型隐藏，或随时恢复；不影响同轮其它版本。
 - 删除当前版本并保留后续消息，或连同所有后续依赖消息一起删除。
@@ -84,6 +118,7 @@ Chatlike 的操作都放在 DSH 的消息操作栏里。**将鼠标悬停在用�
 - **隐藏不是删除，也不是保密处理。** 隐藏只让当前选中的提问＋回答版本不再被后续模型请求读取；同轮其它版本、后续分支和界面原文都不受影响，可以通过“显示”恢复。原文仍在本地会话日志中，搜索或原始日志读取器仍可能看到它。
 - **提问版本和回答版本不是一回事。** `‹ 1/N ›` 在用户消息上时切换的是提问版本，会同时切换该提问下的回答版本及全部后续子树；在模型回复上时切换的是回答版本，只切换该回答版本自己的后续子树。
 - **编辑和重新生成不是同一件事。** 编辑模型回复只保存一个新的回答版本，不会调用模型。编辑提问并保存后，会立即用新提问自动重新生成回答。重新生成会走真实模型回合，可能请求审批、调用工具并产生副作用。新版本默认从空的后代开始，旧版本的后续消息只留在旧版本下。
+- **回答版本保存完整 content 快照。** 每个回答版本记录该 assistant message 的全部内容块：Markdown 源码位于 `text` 块中，标题、列表、代码块、链接、引用块和原始空白按原文保存；`reasoning`、工具调用、图片引用和未知／自定义块也随版本保留。编辑正文只替换唯一的文本块，切换版本时恢复整份快照，不会重新排版 Markdown 或借用其他分支的块。
 - **删除有两种范围。** “删除当前消息”只删除当前选中的回答版本；如果它是该提问版本唯一的回答，提问版本也会一并删除。同轮其它版本和后续消息会尽量保留并重新接续，但在同轮仍有多版本且被删版本有后续消息时，会发生版本合并、层级和分组改变，这种变化直接体现在消息位置和分组上。“删除当前以及后续依赖消息”会删除当前版本和它的所有后续依赖消息。正常清理后，被删版本不能再通过切换恢复；原始日志仍保留。
 - **新发送的消息属于当前选中的版本路径。** 切换到哪个版本后再发消息，新消息就成为那个版本的后代；想回到原来的分支，请在消息下方的版本切换器里切回，而不是继续在当前分支发送。
 - **“未完成”也可以是版本。** 被停止、出错或没有生成可读正文的尝试会作为未完成回答版本保留。即使当前没有可读回答，也可能仍能在轮次尾部切换旧回答版本，或重新生成、隐藏、删除它。
@@ -142,13 +177,15 @@ The `desktop` profile belongs to DSH Desktop and cannot be managed with `dsh plu
 git clone https://github.com/ADgirmy/dsh-chatlike.git
 ```
 
-There is no build step. For a local install, enter the cloned directory’s absolute path in **Add plugin**, or run:
+Installing requires no build step — the shipped `client.js` already contains the bundled Tiptap runtime. For a local install, enter the cloned directory’s absolute path in **Add plugin**, or run:
 
 ```sh
 dsh plugin --profile web add /absolute/path/to/dsh-chatlike
 ```
 
 You can also run `npm pack` in the checkout and provide the resulting `.tgz` path to the installer.
+
+When changing the visual editor source, run `npm install` and then `npm run build:editor-runtime` to regenerate the Tiptap runtime block at the top of `client.js`.
 
 ## Where the controls are
 
@@ -163,21 +200,53 @@ Chatlike adds controls to DSH’s message action rows. Hover or focus a user mes
 - A version switcher only appears when there is more than one version. Unavailable buttons fade and explain why in their tooltip.
 - A stopped or errored reply with no readable final body shows an **Unfinished** marker at the turn tail, with regenerate, hide, and delete controls there. A hidden current version shows a **Hidden from model** marker.
 
+### Editing a user message: in the native composer
+
+Clicking the pencil under a user message no longer opens a separate edit dialog. It puts the composer into an **edit mode**: an **Editing message** strip sits in the same context-dock stack as **Goal** and **Ongoing tasks**, last by default, with an **×** to leave; a locate button to its right scrolls the conversation smoothly to the edited message and centers it with its surrounding context. The native send button is replaced by a same-sized round pencil button. The edited message shows an **Editing** badge below it, and that session’s edit, regenerate, delete, hide, and version-switch actions are temporarily disabled.
+
+- Entering edit mode stashes the composer’s ordinary draft and shows that message’s own edit draft in the composer. Each user message has a separate saved draft. With no saved draft (or an empty one), the original message text, references, and attachments are loaded; otherwise the saved draft is loaded. Ordinary and edit drafts stay independent.
+- `@` file/folder mentions, canonical `@[title](dsh-session:…)` session mentions, and Markdown quoted blocks from the original message are restored as composer references using DSH’s own text-recognition rules instead of remaining plain text.
+- Attachments count as content: an edit with images/files but no text can be saved and regenerated, and an image-only prompt can enter edit mode; Edit reply and Regenerate remain available on its model reply too.
+- The native plus button, paste, and drop still manage attachments. Saving uses the composer’s current text and attachments as the new question version. Model, reasoning effort, and permission controls also stay available; changing them changes the current Session immediately and keeps applying to later messages (switching versions does not restore an earlier choice).
+- **×** saves this message’s edit draft and leaves edit mode: nothing is sent and no model is called; the ordinary draft from before edit mode is restored. Clicking that message’s pencil again reloads the saved edit draft.
+- The round pencil button (or DSH’s normal send gesture, Enter by default; Ctrl+Enter also works) saves the edit and immediately regenerates the reply. Shift+Enter still inserts a new line. The native send button is temporarily hidden so the edited text is not sent as a new message at the end. After a successful save, that message’s edit draft is removed and the ordinary draft from before edit mode is restored.
+
+### Goal (`/goal`) automatic rounds
+
+The `/goal` command input itself is a DSH `command-input` projection, not an ordinary message. Rounds created by the goal round driver are `user/message` events with `source.kind = "goal"`. Chatlike records them in the version tree with `goalLocked: true`, but they are preserved as read-only history, not writable branches.
+
+Only goal-round prompts, their model replies, and turns with `tool-goal` notices or `create_goal` / `update_goal` tool calls are marked `goalLocked` and read-only: edit, regenerate, hide/show, delete, and version switching are disabled, and the host rejects them with `goal-locked`; neighboring ordinary messages remain fully operable. So ordinary messages can still switch back to a branch that contains a goal round without triggering DSH’s strict replay check, replay copies change their `source.kind` to `dsh-chatlike:goal-replay` while keeping `goalId/revision/round`; they are no longer counted as new goal rounds. The original goal-sourced events stay intact. The read-only rule comes from the replaceable policy interface in `goal-policy.js` (read-only by default), so a future implementation can be injected without changing goal-round detection or the button structure; any provider enabling a capability must first address DSH’s strict goal-round replay validation.
+
+### Editing model replies: an in-place visual editor
+
+Clicking a reply’s pencil now replaces that reply’s rendered body in place with an editable rich-text region instead of opening a dialog. The toolbar provides bold, italic, strikethrough, inline code and links, plus H1–H6 headings, paragraphs, bulleted/numbered/task lists, block quotes, code blocks, inline/display math and tables; it also has undo/redo, horizontal rule, line break, clear formatting, table row/column tools, whole-column alignment while in a table, and a code-block language field. Ctrl/Cmd+Enter saves (inside a code block it exits the code block first) and Esc cancels; a Markdown source mode is also available. Saving with neither text nor images changed only leaves editing and does not create a new version.
+
+Visual mode now uses a bundled **Tiptap 3 / ProseMirror** rich-text editor instead of cloning or mutating DSH’s rendered Markdown DOM. The original body node stays under DSH’s control and is only hidden; saving or cancelling destroys the editor and restores it. While editing, the original copy/branch and Chatlike regenerate controls are hidden and the editor toolbar occupies the message footer in normal flow. Bold, italic, strikethrough, inline code and link can combine. Block state comes from Tiptap’s live selection, and undo/redo and list behavior come from the editor itself. Button pressed state is never static decoration.
+
+- The visual editor edits the reply’s contiguous text/image region: toolbar buttons invoke Tiptap/ProseMirror structured commands, and save converts `editor.getHTML()` back to Markdown while splitting the Tiptap document into ordered text/image blocks for the host, replacing only the editable region. Headings, emphasis, strikethrough, inline code, links, paragraphs, bulleted/ordered/task lists, block quotes, fenced code blocks, GFM table column alignment, inline `$…$` / display `$$…$$` math (a `math` fence is canonicalized to `$$` on save) round-trip. Code blocks use a DSH-native CodeBlock-style language banner (the fence info string, for example `text`) and copy button, and tables use DSH’s native type, separators and wide-table scrolling while remaining editable; saved replies are rendered by DSH itself. Markdown image syntax, nested lists, indented code, HTML blocks and other syntax outside this small subset fall back to source mode rather than being rewritten blindly.
+- Assistant image blocks are Tiptap official Image-extension block nodes carrying an attachmentId attribute. Existing images render in their original order and use `uiConversation.imageUrl` for preview resolution. Their size follows DSH `MessageImage`’s native `singleFit`: a lone image’s long edge is capped at 240px, its aspect ratio clamps to [0.25, 4], and small images are never upscaled; consecutive images use the native 64px gallery tiles. With the cursor in a top-level paragraph, Add images reads PNG/JPEG/WebP/GIF files into data-URL previews and inserts image nodes at that cursor instead of appending them at the end; images can be placed between any top-level text blocks (not inside lists, blockquotes, tables or code blocks). An image index below the toolbar follows document order and can remove individual images. Saving sends ordered `blocks`: old images stay attachment references and new images go through DSH attachment admission; the full reply-version content snapshot remains the source of truth.
+- **Image editing is experimental and now has a DeepSeek request compatibility path.** Assistant image blocks stay in the reply and remain visible in the editor and DSH canvas. For providers whose name contains `deepseek`, Chatlike projects each assistant image block in place to configurable text on the request side only (default `[image]`; keeping block positions and replay indexes, without modifying the log, UI or other providers). This avoids `UNSUPPORTED_CONTENT`, but the model sees only the placeholder and not the original picture. The editor shows `editor.imageWarning` whenever images are present.
+
+### Setting: images in model messages
+
+**Plugins → Installed plugins → Chatlike** has **Map images in model messages to text**, on by default. When on, DeepSeek requests replace each image block in assistant messages in place with the value of the **Replacement text** field (default `[image]`), avoiding `UNSUPPORTED_CONTENT` on later turns. This applies only to providers whose name contains `deepseek`; the transcript, editor and other providers are unchanged, and the model sees only the placeholder rather than the image content. Edit the text and click **Save text** or press Enter. Turning the option off makes DeepSeek requests with assistant-image history fail again.
+
 ### Setting: bold Chatlike icons
 
 Open **Plugins → Installed plugins → Chatlike** to see Chatlike’s settings on its detail page. **Bold Chatlike icons** is on by default and uses the original heavier strokes; the stronger outline makes the buttons easier to notice and helps remind you to avoid accidental clicks. Turning it off keeps the same icon sizes, spacing, and layout while using regular-weight strokes. The change applies immediately.
 
 The same detail page has **Show Chatlike only in Chat mode**. It is off by default. When on, only conversations using Chat mode show Chatlike’s message buttons, version switchers, and hidden markers; Standard, Creator, and other modes show no Chatlike UI and keep the native DSH interface. Switching a conversation’s mode applies the choice immediately.
 
-The same detail page also has **Confirm before regenerating**, off by default. When on, clicking Regenerate on a message action row or Retry on an unfinished reply opens a confirmation dialog first. Saving an edited prompt already has its own edit confirmation and is not asked again.
+The same detail page also has **Confirm before regenerating**, off by default. When on, clicking Regenerate on a message action row or Retry on an unfinished reply opens a confirmation dialog first. Saving an edited prompt with the composer’s round pencil button goes straight into the edit flow without this confirmation.
 
-**Restore default settings** at the bottom of the detail page clears the overrides for these settings: bold icons on, Chat-mode-only off, and confirm-before-regenerating off. It does not change conversation content or branch history.
+**Restore default settings** at the bottom of the detail page clears the overrides for these settings: bold icons on, Chat-mode-only off, confirm-before-regenerating off, image mapping on, and replacement text `[image]`. It does not change conversation content or branch history.
 
-The edit dialog’s save and newline hint and key handling follow DSH’s current fixed send/newline shortcut objects (`fixed.send` and `fixed.newline`). By default these show Enter to save and Shift+Enter for a new line; both the label and the actual key matching update when those DSH shortcut objects change.
+Model replies use the in-place editor above: Ctrl/Cmd+Enter saves and Esc cancels. Editing a user message instead uses the native composer’s own send and newline behavior.
 
 ## What it does
 
 - Edit prompts or replies, regenerate replies, and switch between versions without leaving the conversation.
+- Edit prompts with the native composer’s attachments, model, reasoning-effort, and permission controls.
 - Versions form a nested conversation tree: switching a prompt version also switches all of its reply versions and descendant branches; switching a reply version switches only that reply’s descendants. Old paths remain stored.
 - Hide or restore the currently selected prompt+reply pair from the model’s future context without affecting sibling versions.
 - Delete the current version while keeping later messages, or delete it together with its dependent messages.
@@ -189,6 +258,7 @@ The edit dialog’s save and newline hint and key handling follow DSH’s curren
 - **Hide is not delete, and it is not a privacy guarantee.** It removes only the selected prompt+reply version from future model context. Sibling versions, descendants, and visible transcript text are unaffected, and you can restore it with Show. The original text remains in the local session log and may still appear in search or other raw-log readers.
 - **Prompt versions and reply versions are different.** A `‹ 1/N ›` switcher on a user message switches the prompt version and its whole tree of replies and descendants. One on a model reply switches only that reply’s own descendant subtree.
 - **Edit is not regenerate.** Editing a reply only saves a new reply version and does not call the model. Saving an edited prompt immediately regenerates a reply from that new prompt. Regenerate runs a real model turn and may request approvals, call tools, and have side effects. New versions start with no descendants; later messages from the old version stay with the old version.
+- **Reply versions store a full content snapshot.** Each reply version records every content block of its assistant message: Markdown source lives in the `text` block, and headings, lists, code fences, links, block quotes, and original whitespace are preserved verbatim; `reasoning`, tool calls, image references, and unknown/custom blocks remain with that version too. Editing the body replaces only the single text block, and switching versions restores the whole snapshot without reflowing Markdown or borrowing blocks from another branch.
 - **There are two delete scopes.** “Delete this message” removes the selected reply version (and its prompt version if that was the only reply). Sibling versions and later messages are preserved and reattached, but when siblings remain and the deleted version had later messages, versions are structurally merged and levels/grouping change; the change is shown directly in the message positions and grouping. “Delete this message and its dependent messages” removes the selected version and all of its dependent messages. After normal cleanup a deleted version cannot be recovered with the switcher; the raw log is still append-only.
 - **New messages belong to the selected path.** After switching versions, a new message becomes a descendant of the selected version. To return to an old branch, switch back with the version switcher before sending.
 - **Unfinished is still a version.** A stopped, errored, or no-readable-text attempt is kept as an unfinished reply version. Even without readable reply text, the turn tail may still let you switch back to an older answer version, regenerate, hide, or delete it.

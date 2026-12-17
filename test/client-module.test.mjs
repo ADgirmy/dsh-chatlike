@@ -179,18 +179,35 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes("agentPreset === 'chat'"))
   assert.ok(enKeys.includes('settings.confirmRegenerate.title'))
   assert.ok(zh['settings.confirmRegenerate.title'].includes('重新生成前确认'))
+  assert.equal(zh['settings.assistantImageTextEnabled.title'], '将模型消息中的图片映射成文本')
+  assert.ok(enKeys.includes('settings.assistantImageTextEnabled.description'))
+  assert.ok(en['settings.assistantImageTextEnabled.description'].includes('Default: on'))
+  assert.equal(zh['settings.assistantImageText.description'].includes('默认：[image]'), true)
+  assert.ok(source.includes('configForm.set(ASSISTANT_IMAGE_TEXT_FIELD, next)'))
   assert.ok(enKeys.includes('settings.reset.label'))
   assert.ok(enKeys.includes('regenerateConfirm.title'))
   assert.ok(source.includes("kind: 'regenerateConfirm'"))
   assert.equal(zh['exportVersions.label'], '导出各版本会话')
   assert.ok(enKeys.includes('exportVersions.description'))
   assert.equal(Object.hasOwn(en, 'uninstallExport.label'), false)
+  assert.equal(zh['edit.mode.title'], '正在编辑消息')
+  assert.equal(zh['edit.mode.editing'], '正在编辑')
+  assert.ok(enKeys.includes('edit.mode.editing'))
+  assert.ok(enKeys.includes('error.editingLocked'))
+  assert.ok(enKeys.includes('error.goalLocked'))
+  assert.ok(zh['error.goalLocked'].includes('只读'))
+  assert.ok(source.includes("'goal-locked': 'error.goalLocked'"))
+  assert.ok(enKeys.includes('edit.mode.send'))
+  assert.ok(enKeys.includes('edit.mode.attachmentsFailed'))
+  assert.ok(source.includes('button[class$="_primary"]'))
 
   assert.deepEqual(registrations.map(item => [item.key, item.value.options.id]), [
     ['conversation.chat.user-actions', 'chatlike'],
     ['conversation.chat.assistant-actions', 'chatlike'],
     ['conversation.chat.turnTail', 'chatlike-turn-tail'],
     ['conversation.input.overlay', 'chatlike-hidden-rows'],
+    ['conversation.input.right', 'chatlike-edit-mode'],
+    ['conversation.input.dock', 'chatlike-edit-mode'],
     ['shell.overlay', 'chatlike-dialog'],
     ['plugins.detail.actions', 'chatlike-export-versions'],
   ])
@@ -209,7 +226,16 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(sessionInject.controller.get().pending, null)
   assert.equal(sessionInject.controller.get().hiddenTurns.length, 0)
   assert.equal(sessionInject.controller.get().messages !== null, true)
-  const rootInject = registrations[4].value.options.inject()
+  assert.equal(typeof sessionInject.editing.get, 'function')
+  assert.equal(typeof sessionInject.setEditing, 'function')
+  assert.equal(typeof sessionInject.editStatus.get, 'function')
+  assert.equal(typeof sessionInject.setEditDraft, 'function')
+  assert.equal(typeof sessionInject.getEditDraft, 'function')
+  assert.equal(typeof sessionInject.readCurrentDraftSnapshot, 'function')
+  assert.equal(typeof sessionInject.editActions.get, 'function')
+  assert.equal(typeof sessionInject.editActions.set, 'function')
+  assert.equal(typeof sessionInject.getConversation, 'function')
+  const rootInject = registrations.find(item => item.key === 'shell.overlay').value.options.inject()
   assert.equal(typeof rootInject.dialog.get, 'function')
   assert.equal(typeof rootInject.notice.get, 'function')
 
@@ -294,6 +320,42 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.notEqual(byLabel(assistantButtons, 'action.edit').disabled, true)
   assert.notEqual(byLabel(assistantButtons, 'action.regenerate').disabled, true)
   assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry').disabled, true)
+
+  const injected = registrations.find(item => item.key === 'conversation.chat.user-actions').value.options.inject('session-x')
+  injected.setEditing('session-x', { messageId: 'u1', seeded: true })
+  const lockedUser = userActions({ ...props, messageId: 'u1', editing: injected.editing })
+  const lockedAssistant = buttons(assistantActions, { messageId: 'a1', editing: injected.editing })
+  const lockedTail = buttons(turnTail, { turn: { turn: 2 }, editing: injected.editing })
+  assert.equal(byLabel(buttons(userActions, { messageId: 'u1', editing: injected.editing }), 'action.edit').disabled, true)
+  assert.equal(byLabel(lockedAssistant, 'action.edit').disabled, true)
+  assert.equal(byLabel(lockedAssistant, 'action.regenerate').disabled, true)
+  assert.equal(byLabel(lockedAssistant, 'action.showTurn').disabled, true)
+  assert.equal(byLabel(lockedAssistant, 'action.deleteTurn').disabled, true)
+  assert.equal(byLabel(lockedTail, 'action.retry').disabled, true)
+  assert.equal(byLabel(lockedTail, 'action.showTurn').disabled, true)
+  assert.equal(byLabel(lockedTail, 'action.deleteTurn').disabled, true)
+  const lockedTree = JSON.stringify(lockedUser)
+  assert.ok(lockedTree.includes('dshcl-editing-badge'))
+  assert.ok(lockedTree.includes('edit.mode.editing'))
+  assert.equal(JSON.stringify(userActions({ ...props, messageId: 'a1', editing: injected.editing })).includes('dshcl-editing-badge'), false)
+
+  injected.setEditing('session-x', null)
+  snapshot.messages.u1.goalLocked = true
+  snapshot.messages.u1.canEdit = false
+  snapshot.messages.a1.goalLocked = true
+  snapshot.messages.a1.canEdit = false
+  snapshot.messages.a1.canRegenerate = false
+  snapshot.messages.a1.canHide = false
+  snapshot.messages.a1.canDelete = false
+  const goalAssistant = buttons(assistantActions, { messageId: 'a1', editing: injected.editing })
+  assert.equal(byLabel(goalAssistant, 'action.edit').disabled, true)
+  assert.equal(byLabel(goalAssistant, 'action.regenerate').disabled, true)
+  assert.equal(byLabel(goalAssistant, 'action.edit').description, 'error.goalLocked')
+  assert.equal(byLabel(goalAssistant, 'action.regenerate').description, 'error.goalLocked')
+  assert.equal(byLabel(goalAssistant, 'action.deleteTurn'), undefined)
+  const goalUser = buttons(userActions, { messageId: 'u1', editing: injected.editing })
+  assert.equal(byLabel(goalUser, 'action.edit').disabled, true)
+  assert.equal(byLabel(goalUser, 'action.edit').description, 'error.goalLocked')
 })
 
 test('routine successful actions do not raise a notice', async () => {
@@ -538,6 +600,7 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   add(4, 'user')
   add(4, 'turn-tail')
   const document = {
+    documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
     body: { nodeType: 1 },
     querySelectorAll(selector) {
       assert.equal(selector, '[data-conversation-session]')
@@ -940,6 +1003,13 @@ test('client edits can request automatic regeneration and expose start failures'
   assert.equal(autoRequest.body.text, 'edited prompt')
   assert.equal(autoRequest.body.regenerate, true)
 
+  const editedAttachments = [{ type: 'file', receiptId: 'receipt-1' }]
+  await controller.applyEdit('u1', 'prompt with upload', {
+    regenerate: true, attachments: editedAttachments,
+  })
+  assert.deepEqual(requests.at(-1).body.attachments, editedAttachments)
+  assert.equal(requests.at(-1).body.regenerate, true)
+
   await controller.applyEdit('u1', 'other prompt')
   assert.equal(Object.prototype.hasOwnProperty.call(requests.at(-1).body, 'regenerate'), false)
 
@@ -1138,6 +1208,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   let loaded
   const attributeChanges = []
   const root = {
+    style: {},
     attrs: new Map(),
     setAttribute(name, value) { this.attrs.set(name, value); attributeChanges.push([name, value]) },
     removeAttribute(name) { this.attrs.delete(name); attributeChanges.push([name, null]) },
@@ -1153,11 +1224,17 @@ test('bold Chatlike icons default on and follow the live config form setting', a
 
   let snapshot = {
     status: 'ready',
-    value: { boldUi: true, chatModeOnly: false, confirmRegenerate: false },
+    value: {
+      boldUi: true, chatModeOnly: false, confirmRegenerate: false,
+      assistantImageTextEnabled: true, assistantImageText: '[image]',
+    },
     writable: true,
     revision: 1,
   }
-  const defaults = { boldUi: true, chatModeOnly: false, confirmRegenerate: false }
+  const defaults = {
+    boldUi: true, chatModeOnly: false, confirmRegenerate: false,
+    assistantImageTextEnabled: true, assistantImageText: '[image]',
+  }
   const listeners = new Set()
   const writes = []
   const configForm = {
@@ -1234,13 +1311,27 @@ test('bold Chatlike icons default on and follow the live config form setting', a
     visit(row)
     return found
   }
+  const inputsOf = (row) => {
+    const found = []
+    const visit = node => {
+      if (node === null || node === undefined || typeof node !== 'object') return
+      if (Array.isArray(node)) { for (const child of node) visit(child); return }
+      if (node.type === 'input') found.push(node)
+      if (node.children !== undefined) visit(node.children)
+    }
+    visit(row)
+    return found
+  }
   const switchWithLabel = (row, label) => switchesOf(row).find(item => item.props['aria-label'] === label)
 
   const row = renderRow()
-  assert.equal(switchesOf(row).length, 3)
+  assert.equal(switchesOf(row).length, 4)
   assert.equal(switchWithLabel(row, 'settings.boldUi.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(row, 'settings.assistantImageTextEnabled.title').props['aria-checked'], 'true')
+  assert.equal(inputsOf(row)[0].props['aria-label'], 'settings.assistantImageText.title')
+  assert.equal(inputsOf(row)[0].props.value, '[image]')
   assert.equal(setting.value.component({ configForm, view: 'summary', t: key => key }), null)
   switchWithLabel(row, 'settings.boldUi.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -1258,6 +1349,15 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true], ['confirmRegenerate', true]])
   assert.equal(switchWithLabel(renderRow(), 'settings.confirmRegenerate.title').props['aria-checked'], 'true')
 
+  switchWithLabel(renderRow(), 'settings.assistantImageTextEnabled.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes.at(-1), ['assistantImageTextEnabled', false])
+  assert.equal(inputsOf(renderRow()).length, 0)
+  switchWithLabel(renderRow(), 'settings.assistantImageTextEnabled.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes.at(-1), ['assistantImageTextEnabled', true])
+  assert.equal(inputsOf(renderRow()).length, 1)
+
   const buttonWithText = (node, text) => {
     if (node === null || node === undefined || typeof node !== 'object') return undefined
     if (Array.isArray(node)) {
@@ -1272,16 +1372,22 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   buttonWithText(renderRow(), 'settings.reset.label').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes.slice(-3), [['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate']])
+  assert.deepEqual(writes.slice(-5), [
+    ['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate'],
+    ['unset', 'assistantImageTextEnabled'], ['unset', 'assistantImageText'],
+  ])
   const resetRow = renderRow()
   assert.equal(switchesOf(resetRow).some(item => item.props['aria-checked'] === 'true' && item.props['aria-label'] === 'settings.boldUi.title'), true)
   assert.equal(switchWithLabel(resetRow, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(resetRow, 'settings.assistantImageTextEnabled.title').props['aria-checked'], 'true')
+  assert.equal(inputsOf(resetRow)[0].props.value, '[image]')
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
 
   snapshot = { ...snapshot, writable: false }
   const readOnlyRow = renderRow()
   assert.equal(switchesOf(readOnlyRow).every(item => item.props.disabled === true), true)
+  assert.equal(inputsOf(readOnlyRow)[0].props.disabled, true)
   assert.equal(buttonWithText(readOnlyRow, 'settings.reset.label').props.disabled, true)
 
   for (const cleanup of effects.reverse()) cleanup()
@@ -1793,4 +1899,1078 @@ test('plugin detail action is a manual export button with inline export results'
   assert.equal(status(tree).children[0], 'exportVersions.error')
   assert.equal(String(status(tree).props.className).includes('dshcl-export-error'), true)
   assert.equal(requests.length, 4)
+})
+
+test('editing a user message can save an image-only composer draft through the pencil send mode', async () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+  const registration = key => registrations.find(item => item.key === key)
+  const userActions = registration('conversation.chat.user-actions').value.component
+  const composerEdit = registration('conversation.input.right').value.component
+  const injected = registration('conversation.chat.user-actions').value.options.inject('session-x')
+  const applied = []
+  const controller = {
+    get: () => ({
+      loaded: true,
+      writable: true,
+      busy: false,
+      pending: null,
+      generation: null,
+      messages: {
+        u1: {
+          role: 'user', turn: 1, text: 'original prompt', attachments: [],
+          canEdit: true, canHide: true, canDelete: true,
+        },
+      },
+    }),
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    applyEdit: async (messageId, text, options) => {
+      applied.push({ messageId, text, options })
+      return { ok: true, warnings: [] }
+    },
+  }
+  const notice = { get: () => null, set() {} }
+  const t = (key, params) => params === undefined ? key : `${key}:${JSON.stringify(params)}`
+  const findAll = (tree, predicate, found = []) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return found
+    if (Array.isArray(tree)) {
+      for (const child of tree) findAll(child, predicate, found)
+      return found
+    }
+    if (predicate(tree)) found.push(tree)
+    if (tree.children !== undefined) findAll(tree.children, predicate, found)
+    return found
+  }
+  const userProps = {
+    sessionId: 'session-x', messageId: 'u1', controller, notice, t,
+    setEditing: injected.setEditing, useProjection: () => undefined,
+  }
+  const editButton = findAll(userActions(userProps), node => node.props?.label === 'action.edit')[0]
+  assert.equal(typeof editButton.props.onClick, 'function')
+  editButton.props.onClick()
+  assert.deepEqual(JSON.parse(JSON.stringify(injected.editing.get()['session-x'])), {
+    messageId: 'u1', seeded: false, turn: 1, preview: 'original prompt',
+  })
+  assert.equal(registrations.some(item => item.key === 'conversation.chat.user-actions'
+    && item.value.options.id !== 'chatlike'), false)
+
+  injected.setEditing('session-x', {
+    ...injected.editing.get()['session-x'],
+    seeded: true,
+    normalSnapshot: { text: 'ordinary draft', references: [] },
+    normalAttachmentIds: [],
+  })
+  const editDock = registration('conversation.input.dock').value.component
+  const dock = editDock({
+    sessionId: 'session-x', editing: injected.editing, editStatus: injected.editStatus,
+    editActions: injected.editActions, t,
+  })
+  assert.equal(findAll(dock, node => node.props?.className === 'dshcl-edit-dock-title')[0].children[0], 'edit.mode.title')
+  const dockLocate = findAll(dock, node => node.props?.className === 'dshcl-edit-dock-locate')[0]
+  assert.equal(dockLocate.props['aria-label'], 'edit.mode.locate')
+  const dockClose = findAll(dock, node => node.props?.className === 'dshcl-edit-dock-close')[0]
+  assert.equal(dockClose.props['aria-label'], 'edit.mode.exit')
+  assert.equal(registration('conversation.input.dock').value.options.order, 100)
+  let inputState = { draft: '', attachmentIds: ['draft-file'], phase: 'plain' }
+  const draftCalls = []
+  const removed = []
+  const released = []
+  const inputActions = {
+    setDraft(text) { draftCalls.push(text); inputState = { ...inputState, draft: text } },
+    addAttachments() { return true },
+    removeAttachment(id) { removed.push(id) },
+    submit() { throw new Error('native submit must not run in edit mode') },
+  }
+  const conversation = {
+    serializeDraftAttachments: async ids => {
+      assert.equal(JSON.stringify(ids), JSON.stringify(['draft-file']))
+      return { attachments: [{ type: 'file', receiptId: 'receipt-1' }] }
+    },
+    releaseDraftAttachment(id) { released.push(id) },
+  }
+  const tree = composerEdit({
+    ...injected,
+    sessionId: 'session-x', controller, notice, t,
+    getConversation: () => conversation,
+    useInput: selector => selector(inputState),
+    inputActions,
+  })
+  const send = findAll(tree, node => node.props?.className === 'dshcl-edit-submit')[0]
+  assert.equal(findAll(tree, node => node.props?.className === 'dshcl-edit-banner').length, 0)
+  assert.equal(send.props['aria-label'], 'edit.mode.send')
+  assert.equal(send.props.disabled, false)
+
+  send.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(applied.length, 1)
+  assert.equal(applied[0].messageId, 'u1')
+  assert.equal(applied[0].text, '')
+  assert.equal(applied[0].options.regenerate, true)
+  assert.deepEqual(applied[0].options.attachments, [{ type: 'file', receiptId: 'receipt-1' }])
+  assert.deepEqual(draftCalls, [{ text: 'ordinary draft', references: [] }])
+  assert.deepEqual(removed, ['draft-file'])
+  assert.deepEqual(released, ['draft-file'])
+  assert.equal(injected.editing.get()['session-x'], undefined)
+})
+
+test('entering edit mode overrides the ordinary draft, keeps per-message drafts, and restores the ordinary draft on exit', async () => {
+  const effects = []
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect(fn) { effects.push(fn) },
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const requests = []
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(entry) { loaded = entry } },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    fetch: async (url, init) => {
+      requests.push({ url, body: init?.body })
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true, kind: 'image', mediaType: 'image/png', name: 'diagram.png', data: 'AQID',
+        }),
+      }
+    },
+    atob,
+    File,
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+  const registration = key => registrations.find(item => item.key === key)
+  const composerEdit = registration('conversation.input.right').value.component
+  const injected = registration('conversation.input.right').value.options.inject('session-x')
+  const imageBlock = {
+    type: 'image',
+    attachment: {
+      attachmentId: 'saved-image', mediaType: 'image/png', bytes: 3, width: 1, height: 1, name: 'diagram.png',
+    },
+  }
+  let controllerState = {
+    loaded: true,
+    writable: true,
+    busy: false,
+    pending: null,
+    generation: null,
+    messages: {
+      u1: {
+        role: 'user', turn: 1, text: 'original prompt', attachments: [imageBlock],
+        canEdit: true, canHide: true, canDelete: true,
+      },
+      u2: {
+        role: 'user', turn: 2, text: 'second prompt', attachments: [],
+        canEdit: true, canHide: true, canDelete: true,
+      },
+    },
+  }
+  const controller = {
+    get: () => controllerState,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    applyEdit: async () => ({ ok: true, warnings: [] }),
+  }
+  const notice = { get: () => null, set() {} }
+  const t = (key, params) => params === undefined ? key : `${key}:${JSON.stringify(params)}`
+  let currentInput = { draft: 'ordinary composer draft', attachmentIds: ['normal-attachment'], phase: 'plain' }
+  const draftCalls = []
+  const added = []
+  const removed = []
+  const liveAttachments = new Set(['normal-attachment'])
+  const inputActions = {
+    setDraft(value) {
+      draftCalls.push(value)
+      currentInput = {
+        ...currentInput,
+        draft: typeof value === 'string' ? value : value.text,
+        occurrences: typeof value === 'string' ? currentInput.occurrences : value.references,
+      }
+    },
+    addAttachments(ids) {
+      added.push(...ids)
+      for (const id of ids) liveAttachments.add(id)
+      currentInput = {
+        ...currentInput,
+        attachmentIds: [...currentInput.attachmentIds, ...ids.filter(id => !currentInput.attachmentIds.includes(id))],
+      }
+      return true
+    },
+    removeAttachment(id) {
+      removed.push(id)
+      currentInput = { ...currentInput, attachmentIds: currentInput.attachmentIds.filter(item => item !== id) }
+      return true
+    },
+    submit() { throw new Error('native submit must not run in edit mode') },
+  }
+  const created = []
+  const conversation = {
+    createDrafts(sessionId, files) {
+      created.push({ sessionId, files })
+      const drafts = files.map((_file, index) => ({ id: `draft-${index + 1}` }))
+      for (const draft of drafts) liveAttachments.add(draft.id)
+      return drafts
+    },
+    resolveDraftAttachments(ids) { return ids.filter(id => liveAttachments.has(id)).map(id => ({ id })) },
+    releaseDraftAttachment() {},
+  }
+  const render = () => composerEdit({
+    ...injected,
+    sessionId: 'session-x', controller, notice, t,
+    getConversation: () => conversation,
+    useInput: selector => selector(currentInput),
+    inputActions,
+  })
+  const runEffects = () => {
+    for (const effect of effects.splice(0)) effect()
+  }
+
+  injected.setEditing('session-x', { messageId: 'u1', seeded: false, turn: 1, preview: 'original prompt' })
+  render()
+  runEffects()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual(draftCalls, ['original prompt'])
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, '/dsh-chatlike/attachment')
+  assert.deepEqual(JSON.parse(requests[0].body).block, imageBlock)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].sessionId, 'session-x')
+  assert.equal(created[0].files.length, 1)
+  assert.equal(created[0].files[0].name, 'diagram.png')
+  assert.equal(created[0].files[0].type, 'image/png')
+  assert.equal(created[0].files[0].size, 3)
+  assert.deepEqual(added, ['draft-1'])
+  assert.equal(injected.editing.get()['session-x'].seeded, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(injected.editing.get()['session-x'].normalSnapshot)),
+    { text: 'ordinary composer draft', references: [] })
+  assert.deepEqual(JSON.parse(JSON.stringify(injected.editing.get()['session-x'].normalAttachmentIds)),
+    ['normal-attachment'])
+  assert.equal(currentInput.draft, 'original prompt')
+  assert.deepEqual(currentInput.attachmentIds, ['draft-1'])
+  assert.deepEqual(removed, ['normal-attachment'])
+
+  // Closing without saving stores this message's edit draft and restores the
+  // ordinary composer draft that was there before edit mode started.
+  effects.length = 0
+  render()
+  injected.editActions.get('session-x').exit()
+  assert.equal(injected.editing.get()['session-x'], undefined)
+  assert.equal(currentInput.draft, 'ordinary composer draft')
+  assert.deepEqual(currentInput.attachmentIds, ['normal-attachment'])
+  assert.deepEqual(JSON.parse(JSON.stringify(injected.getEditDraft('session-x', 'u1'))), {
+    snapshot: { text: 'original prompt', references: [] },
+    attachmentIds: ['draft-1'],
+  })
+
+  // Opening the same message again loads its own saved draft and attachments
+  // without fetching or loading the original message again.
+  const requestCountBeforeReopen = requests.length
+  const addedCountBeforeReopen = added.length
+  effects.length = 0
+  injected.setEditing('session-x', { messageId: 'u1', seeded: false })
+  render()
+  runEffects()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(requests.length, requestCountBeforeReopen)
+  assert.equal(currentInput.draft, 'original prompt')
+  assert.deepEqual(currentInput.attachmentIds, ['draft-1'])
+  assert.ok(added.length > addedCountBeforeReopen)
+  assert.equal(injected.editing.get()['session-x'].seeded, true)
+
+  // Clearing the saved draft means the next edit falls back to the original
+  // message text and attachments.
+  effects.length = 0
+  render()
+  injected.editActions.get('session-x').exit()
+  injected.setEditDraft('session-x', 'u1', { snapshot: { text: '', references: [] }, attachmentIds: [] })
+  effects.length = 0
+  injected.setEditing('session-x', { messageId: 'u1', seeded: false })
+  render()
+  runEffects()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(requests.length, requestCountBeforeReopen + 1)
+  assert.equal(currentInput.draft, 'original prompt')
+  assert.deepEqual(currentInput.attachmentIds, ['draft-1'])
+  assert.equal(injected.editing.get()['session-x'].seeded, true)
+
+  // Drafts are keyed by message: closing the first message's edit must not
+  // make its draft leak into the second user message's edit.
+  effects.length = 0
+  render()
+  injected.editActions.get('session-x').exit()
+  const firstMessageDraft = JSON.stringify(injected.getEditDraft('session-x', 'u1'))
+  effects.length = 0
+  injected.setEditing('session-x', { messageId: 'u2', seeded: false })
+  render()
+  runEffects()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(currentInput.draft, 'second prompt')
+  assert.deepEqual(currentInput.attachmentIds, [])
+  assert.equal(requests.length, requestCountBeforeReopen + 1)
+  assert.equal(JSON.stringify(injected.getEditDraft('session-x', 'u1')), firstMessageDraft)
+  effects.length = 0
+  render()
+  injected.editActions.get('session-x').exit()
+  assert.equal(injected.getEditDraft('session-x', 'u2').snapshot.text, 'second prompt')
+  assert.equal(injected.editing.get()['session-x'], undefined)
+  assert.equal(currentInput.draft, 'ordinary composer draft')
+  assert.deepEqual(currentInput.attachmentIds, ['normal-attachment'])
+})
+
+test('edit mode restores sent file and session mentions and quotes as structured draft spans', async () => {
+  const text = [
+    '@[Session Title](dsh-session:abc) see @"C:\\a b.txt" and @notes/',
+    '',
+    '> quoted text',
+  ].join('\n')
+  const sessionMention = '@[Session Title](dsh-session:abc)'
+  const fileMention = '@"C:\\a b.txt"'
+  const folderMention = '@notes/'
+  const quoteText = '> quoted text'
+  const span = needle => {
+    const start = text.indexOf(needle)
+    return { start, end: start + needle.length }
+  }
+  const sessionSpan = span(sessionMention)
+  const fileSpan = span(fileMention)
+  const folderSpan = span(folderMention)
+  const quoteSpan = span(quoteText)
+  const nodes = [
+    { id: 'session', ...sessionSpan, data: { label: 'Session Title' } },
+    { id: 'file', ...fileSpan, data: { path: 'C:\\a b.txt', label: 'a b.txt' } },
+    { id: 'folder', ...folderSpan, data: { path: 'notes/', label: 'notes' } },
+    { id: 'quote', ...quoteSpan, data: { text: 'quoted text' } },
+  ]
+  const effects = []
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect(fn) { effects.push(fn) },
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(entry) { loaded = entry } },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+  const registration = key => registrations.find(item => item.key === key)
+  const composerEdit = registration('conversation.input.right').value.component
+  const injected = registration('conversation.input.right').value.options.inject('session-x')
+  const controller = {
+    get: () => ({
+      loaded: true,
+      writable: true,
+      busy: false,
+      pending: null,
+      generation: null,
+      messages: {
+        u1: {
+          role: 'user', turn: 1, text, attachments: [],
+          canEdit: true, canHide: true, canDelete: true,
+        },
+      },
+    }),
+    subscribe: () => () => {},
+    ensureLoaded() {},
+  }
+  const notice = { get: () => null, set() {} }
+  const t = key => key
+  const inputState = { draft: '', attachmentIds: [], phase: 'plain' }
+  const drafts = []
+  const inputActions = {
+    setDraft(value) { drafts.push(value) },
+    addAttachments() { return true },
+    removeAttachment() {},
+    submit() { throw new Error('native submit must not run in edit mode') },
+  }
+  let evaluatorInput
+  const conversation = { createDrafts: () => [] }
+  const chatSnapshot = {
+    nodes: new Map([['node-1', {
+      key: 'node-1',
+      kind: 'user',
+      data: { messageId: 'u1', referenceLabels: ['Session Title'], skillNames: ['test-skill'] },
+    }]]),
+  }
+  injected.setEditing('session-x', { messageId: 'u1', seeded: false, turn: 1, preview: text })
+  const tree = composerEdit({
+    ...injected,
+    sessionId: 'session-x', controller, notice, t,
+    getConversation: () => conversation,
+    getUiConversation: () => ({
+      userText: {
+        createEvaluator: () => input => {
+          evaluatorInput = input
+          return nodes
+        },
+      },
+    }),
+    useInput: selector => selector(inputState),
+    inputActions,
+    useChat: selector => selector(chatSnapshot),
+  })
+  assert.ok(tree !== null)
+  for (const effect of effects.splice(0)) effect()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(evaluatorInput.text, text)
+  assert.deepEqual(JSON.parse(JSON.stringify(evaluatorInput.facts)), {
+    sessionLabels: ['Session Title'], skillNames: ['test-skill'],
+  })
+  assert.equal(drafts.length, 1)
+  const draft = drafts[0]
+  assert.equal(draft.text, text)
+  assert.deepEqual(JSON.parse(JSON.stringify(draft.references)), [
+    {
+      source: 'reference', ref: sessionMention, label: 'Session Title', appearance: 'session',
+      offset: sessionSpan.start, length: sessionMention.length, clipboardText: sessionMention,
+    },
+    {
+      source: 'reference', ref: fileMention, label: 'a b.txt', appearance: 'file',
+      offset: fileSpan.start, length: fileMention.length, clipboardText: fileMention,
+    },
+    {
+      source: 'reference', ref: folderMention, label: 'notes/', appearance: 'folder',
+      offset: folderSpan.start, length: folderMention.length, clipboardText: folderMention,
+    },
+  ])
+  assert.deepEqual(JSON.parse(JSON.stringify(draft.quotes)), [{
+    offset: quoteSpan.start, length: quoteText.length, text: 'quoted text',
+  }])
+  assert.equal(injected.editing.get()['session-x'].seeded, true)
+})
+
+test('edit mode reads the full semantic composer snapshot through the retained session input facade', () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const registrations = []
+  const cleanups = []
+  const scope = { name: 'retained-session-scope' }
+  const snapshot = {
+    text: 'hello @file.txt',
+    references: [{
+      source: 'reference', ref: '@file.txt', label: 'file.txt', appearance: 'file',
+      offset: 6, length: 9, clipboardText: '@file.txt',
+    }],
+    quotes: [{ offset: 0, length: 5, text: 'hello' }],
+    command: { token: '/goal ' },
+  }
+  const forCalls = []
+  const conversation = {
+    input: {
+      for(actx) {
+        forCalls.push(actx)
+        return { draftSnapshot: snapshot }
+      },
+    },
+  }
+  const binding = { ctx: scope, sessionId: 'session-x' }
+  const sessions = {
+    binding(sessionId) { return sessionId === 'session-x' ? binding : undefined },
+    scope(sessionId) { return sessionId === 'session-x' ? scope : undefined },
+  }
+  const ctx = {
+    get(name) {
+      if (name === 'conversation') return conversation
+      if (name === 'sessions') return sessions
+      return undefined
+    },
+    effect(fn) {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return () => {}
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => reactStub()).apply(ctx)
+  const injected = registrations.find(item => item.key === 'conversation.input.right').value.options.inject('session-x')
+  assert.equal(injected.readCurrentDraftSnapshot('session-x'), snapshot)
+  assert.deepEqual(forCalls, [scope])
+  for (const cleanup of cleanups.reverse()) cleanup()
+})
+
+test('the edit dock locate button scrolls the edited user row into view and has a turn fallback', () => {
+  const scrolls = []
+  const makeRow = (id, attrs) => ({
+    id,
+    getAttribute(name) { return Object.hasOwn(attrs, name) ? attrs[name] : null },
+    scrollIntoView(options) { scrolls.push({ id, options }) },
+  })
+  const rows = [
+    makeRow('edited-node', {
+      'data-chat-node-key': 'node-u1', 'data-chat-flow-kind': 'user', 'data-chat-turn': '5',
+    }),
+    makeRow('reachable-assistant', {
+      'data-chat-flow-kind': 'assistant-step', 'data-chat-turn': '5',
+    }),
+  ]
+  const root = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelectorAll(selector) {
+      if (selector === '[data-chat-node-key]') return rows.filter(row => row.getAttribute(selector.slice(1, -1)) !== null)
+      if (selector === '[data-chat-turn]') return rows.filter(row => row.getAttribute('data-chat-turn') !== null)
+      throw new Error(`unexpected selector: ${selector}`)
+    },
+  }
+  const document = {
+    documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+    body: { nodeType: 1 },
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-conversation-session]')
+      return [root]
+    },
+  }
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(entry) { loaded = entry } },
+      matchMedia: () => ({ matches: false }),
+    },
+    document,
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  loaded.factory(() => react).apply(ctx)
+  const dock = registrations.find(item => item.key === 'conversation.input.dock').value.component
+  const injected = registrations.find(item => item.key === 'conversation.input.dock').value.options.inject('session-x')
+  injected.setEditing('session-x', { messageId: 'u1', seeded: true, turn: 5 })
+  const findAll = (node, className, found = []) => {
+    if (node === null || node === undefined || typeof node !== 'object') return found
+    if (Array.isArray(node)) {
+      for (const child of node) findAll(child, className, found)
+      return found
+    }
+    if (node.props?.className === className) found.push(node)
+    if (node.children !== undefined) findAll(node.children, className, found)
+    return found
+  }
+  const render = (useChat) => dock({
+    sessionId: 'session-x', editing: injected.editing, editStatus: injected.editStatus,
+    editActions: injected.editActions, t: key => key, useChat,
+  })
+  const snapshot = {
+    nodes: new Map([['node-u1', { key: 'node-u1', kind: 'user', data: { messageId: 'u1' } }]]),
+  }
+  let tree = render(selector => selector(snapshot))
+  findAll(tree, 'dshcl-edit-dock-locate')[0].props.onClick()
+  assert.deepEqual(JSON.parse(JSON.stringify(scrolls)), [{
+    id: 'edited-node',
+    options: { behavior: 'smooth', block: 'center', inline: 'nearest' },
+  }])
+
+  // If the message node is missing from the Chat snapshot, locating falls back
+  // to the visible user row of the stored turn.
+  tree = render(selector => selector({ nodes: new Map() }))
+  findAll(tree, 'dshcl-edit-dock-locate')[0].props.onClick()
+  assert.equal(scrolls.length, 2)
+  assert.equal(scrolls[1].id, 'edited-node')
+})
+
+test('inline editor Markdown subset round-trips headings, emphasis, blocks, tables and code', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const { markdownToEditorHtml, editorHtmlToMarkdown } = plugin.__chatlikeEditor
+  const markdown = [
+    '# Heading',
+    '',
+    'A **bold** and *italic* and ~~gone~~ with `code` and [link](https://example.com/a?b=1&c=2).',
+    '',
+    '- one',
+    '- two with **bold**',
+    '',
+    '1. first',
+    '2. second',
+    '',
+    '> quoted **text**',
+    '>',
+    '> > nested',
+    '',
+    '```ts',
+    'const x = 1 < 2 && "ok"',
+    '```',
+    '',
+    '| Name | Value |',
+    '| :--- | ---: |',
+    '| alpha | **one** |',
+    '| beta | `two` |',
+  ].join('\n')
+  const parsed = markdownToEditorHtml(markdown)
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.html.includes('<h1>Heading</h1>'), true)
+  assert.equal(parsed.html.includes('<strong>bold</strong>'), true)
+  assert.equal(parsed.html.includes('<em>italic</em>'), true)
+  assert.equal(parsed.html.includes('<del>gone</del>'), true)
+  assert.equal(parsed.html.includes('<pre data-dshcl-lang="ts"><code>const x = 1 &lt; 2 &amp;&amp; &quot;ok&quot;</code></pre>'), true)
+  assert.equal(parsed.html.includes('<th data-dshcl-align="right" style="text-align:right">Value</th>'), true)
+  assert.equal(markdownToEditorHtml('first line\nsecond line').html, '<p>first line<br>second line</p>')
+  assert.equal(parsed.html.includes('<blockquote><p>quoted <strong>text</strong></p>\n<blockquote><p>nested</p></blockquote></blockquote>'), true)
+  const back = editorHtmlToMarkdown(parsed.html)
+  assert.equal(back, markdown)
+  const again = markdownToEditorHtml(back)
+  assert.equal(again.ok, true)
+  assert.equal(editorHtmlToMarkdown(again.html), back)
+
+  // Syntax outside this deliberately small subset falls back to source mode.
+  assert.equal(markdownToEditorHtml('![image](https://example.com/a.png)'), null)
+  assert.equal(markdownToEditorHtml('- parent\n  - child'), null)
+  assert.equal(markdownToEditorHtml('    indented code'), null)
+})
+
+test('inline editor serialization understands browser formatting markup and escapes literal text', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const { editorHtmlToMarkdown } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const html = [
+    '<div><b>bold</b> and <i>italic</i> and <code>x</code><br>next</div>',
+    '<div><span style="font-weight: 700;">heavy</span> plus <s>old</s></div>',
+    '<h2>Head</h2>',
+    '<ul><li>item <a href="https://example.com">site</a></li></ul>',
+  ].join('')
+  assert.equal(editorHtmlToMarkdown(html), [
+    '**bold** and *italic* and `x`\nnext',
+    '',
+    '**heavy** plus ~~old~~',
+    '',
+    '## Head',
+    '',
+    '- item [site](https://example.com)',
+  ].join('\n'))
+  assert.equal(editorHtmlToMarkdown('<p>literal *stars* and [brackets]</p>'), 'literal \\*stars\\* and \\[brackets\\]')
+  assert.equal(editorHtmlToMarkdown('<div><br></div>'), '')
+})
+
+test('inline editor serialization reads DSH-rendered code, table alignment, and decorative link chrome', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const { editorHtmlToMarkdown, markdownToEditorHtml } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const dshHtml = [
+    '<div class="md-code-block"><div data-code-block-banner>ts copy</div>',
+    '<div data-code-block-content><pre class="shiki css-variables" data-dshcl-lang="ts"><code><span class="line"><span>const</span><span> x = 1</span></span></code></pre></div></div>',
+    '<div class="tableScroll tableFill"><table><thead><tr><th style="text-align: right">Amount</th><th>Note</th></tr></thead>',
+    '<tbody><tr><td style="text-align: right">10</td><td><strong>ok</strong></td></tr></tbody></table></div>',
+    '<p>see <a href="https://example.com"><svg><span>icon</span></svg>docs</a></p>',
+  ].join('')
+  assert.equal(editorHtmlToMarkdown(dshHtml), [
+    '```ts',
+    'const x = 1',
+    '```',
+    '',
+    '| Amount | Note |',
+    '| ---: | --- |',
+    '| 10 | **ok** |',
+    '',
+    'see [docs](https://example.com)',
+  ].join('\n'))
+  assert.equal(
+    markdownToEditorHtml('Math $x + y$ is editable visually.').html,
+    '<p>Math <span data-type="inline-math" data-latex="x + y"></span> is editable visually.</p>',
+  )
+  assert.equal(markdownToEditorHtml('a footnote[^1] stays source-only'), null)
+  assert.equal(markdownToEditorHtml('[reference][id]\n\n[id]: https://example.com'), null)
+})
+
+test('task lists and inline/display math round-trip through Tiptap-compatible markup', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const { markdownToEditorHtml, editorHtmlToMarkdown } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const tasks = markdownToEditorHtml('- [ ] todo\n- [x] done')
+  assert.equal(tasks.html, '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><div><p>todo</p></div></li><li data-type="taskItem" data-checked="true"><div><p>done</p></div></li></ul>')
+  assert.equal(editorHtmlToMarkdown(tasks.html), '- [ ] todo\n- [x] done')
+  const tiptapTasks = '<ul data-type="taskList"><li data-checked="false" data-type="taskItem"><label><input type="checkbox"><span></span></label><div><p>todo</p></div></li><li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked="checked"><span></span></label><div><p>done</p></div></li></ul>'
+  assert.equal(editorHtmlToMarkdown(tiptapTasks), '- [ ] todo\n- [x] done')
+
+  const inline = markdownToEditorHtml('Inline $x^2$ and $$y+1$$ text')
+  assert.equal(inline.html, '<p>Inline <span data-type="inline-math" data-latex="x^2"></span> and <span data-type="inline-math" data-latex="y+1"></span> text</p>')
+  assert.equal(editorHtmlToMarkdown(inline.html), 'Inline $x^2$ and $y+1$ text')
+  assert.equal(markdownToEditorHtml('$$\n\\sum_{i=1}^n i\n$$').html,
+    '<div data-type="block-math" data-latex="\\sum_{i=1}^n i"></div>')
+  assert.equal(editorHtmlToMarkdown('<div data-type="block-math" data-latex="\\sum_{i=1}^n i"></div>'),
+    '$$\n\\sum_{i=1}^n i\n$$')
+  assert.equal(markdownToEditorHtml('```math\nE=mc^2\n```').html,
+    '<div data-type="block-math" data-latex="E=mc^2"></div>')
+  assert.equal(editorHtmlToMarkdown('<p>cost $5</p>'), 'cost \\$5')
+  assert.equal(markdownToEditorHtml('Cost $5 and $10.').html, '<p>Cost $5 and $10.</p>')
+})
+
+test('local file links survive visual parsing and serialization without being treated as unsupported Markdown', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const { markdownToEditorHtml, editorHtmlToMarkdown } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const links = [
+    '[guide](docs/guide.md)',
+    '[source](./src/app.ts#L24-L30)',
+    '[script](C:\\repo\\src\\file.ts:24:5)',
+    '[doc](D:/repo/file.md)',
+    '[note](<C:\\Program Files\\note.md>)',
+    '[log](/tmp/app.log)',
+  ]
+  for (const md of links) {
+    const parsed = markdownToEditorHtml(md)
+    assert.notEqual(parsed, null, md)
+    assert.equal(parsed.ok, true)
+    assert.equal(editorHtmlToMarkdown(parsed.html), md)
+  }
+  assert.equal(markdownToEditorHtml('[bad](javascript:alert(1))'), null)
+  assert.equal(markdownToEditorHtml('[bad](a.md?download=1)'), null)
+  assert.equal(source.includes('isAllowedUri: value => editorLinkAllowed(value)'), true)
+  assert.equal(source.includes('if (!editorLinkAllowed(url))'), true)
+})
+
+test('editor HTML converts top-level Tiptap images into ordered text/image blocks', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: { documentElement: { style: {}, setAttribute() {}, removeAttribute() {} } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const { editorBlocksFromEditorHtml, editorImageFit } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const html = [
+    '<p>before <strong>bold</strong></p>',
+    '<img src="" alt="diagram.png" data-dshcl-attachment-id="reply-image-1" class="dshcl-inline-image-node">',
+    '<p>after</p>',
+    '<img src="data:image/png;base64,AQID" alt="new.png" class="dshcl-inline-image-node">',
+    '<p>end</p>',
+  ].join('')
+  assert.deepEqual(JSON.parse(JSON.stringify(editorBlocksFromEditorHtml(html))), [
+    { type: 'text', text: 'before **bold**' },
+    { type: 'image', attachment: { attachmentId: 'reply-image-1' } },
+    { type: 'text', text: 'after' },
+    { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'new.png' },
+    { type: 'text', text: 'end' },
+  ])
+  assert.equal(editorBlocksFromEditorHtml('<blockquote><p>x</p><img src="" data-dshcl-attachment-id="id"></blockquote>'), undefined)
+  // Match DSH MessageImage's singleFit long-edge 240px rule, including its
+  // [1/4, 4] aspect clamp and its never-upscale-small-images rule.
+  const fit = (...args) => JSON.parse(JSON.stringify(editorImageFit(...args)))
+  assert.deepEqual(fit(800, 600), { width: 240, height: 180 })
+  assert.deepEqual(fit(600, 800), { width: 180, height: 240 })
+  assert.deepEqual(fit(100, 50), { width: 100, height: 50 })
+  assert.deepEqual(fit(1000, 10), { width: 40, height: 10 })
+  assert.equal(editorImageFit(0, 120), undefined)
+  assert.equal(source.includes('max-width:min(240px,100%)'), true)
+  assert.equal(source.includes('width:64px;height:64px;min-width:64px'), true)
+  assert.equal(source.includes('.dshcl-inline-image-node + :is(h1,h2,h3,h4,h5,h6){margin-top:0 !important}'), true)
+})
+
+test('editor format state keeps inline styles independent and makes block styles exclusive', () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: { queryCommandState: () => false, documentElement: { style: {}, setAttribute() {}, removeAttribute() {} } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const { editorFormatStateFromSelection } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const field = { nodeType: 1, tagName: 'DIV', parentElement: null }
+  field.contains = (node) => {
+    for (let at = node; at !== null && at !== undefined; at = at.parentElement) if (at === field) return true
+    return false
+  }
+  const make = (tag, parent) => {
+    const element = { nodeType: 1, tagName: tag.toUpperCase(), parentElement: parent ?? field }
+    element.closest = (selector) => {
+      const names = selector.split(',').map(name => name.trim().toLowerCase())
+      for (let at = element; at !== null && at !== undefined; at = at.parentElement) {
+        if (typeof at.tagName === 'string' && names.includes(at.tagName.toLowerCase())) return at
+      }
+      return null
+    }
+    return element
+  }
+  const select = node => {
+    sandbox.window.getSelection = () => ({ rangeCount: 1, anchorNode: node })
+  }
+
+  const paragraph = make('p')
+  const strong = make('strong', paragraph)
+  const emphasis = make('em', strong)
+  select(emphasis)
+  let state = editorFormatStateFromSelection(field)
+  assert.equal(state.active, true)
+  assert.equal(state.bold, true)
+  assert.equal(state.italic, true)
+  assert.equal(state.strike, false)
+  assert.equal(state.block, 'paragraph')
+
+  const code = make('code', paragraph)
+  select(code)
+  state = editorFormatStateFromSelection(field)
+  assert.equal(state.inlineCode, true)
+  assert.equal(state.bold, false)
+  assert.equal(state.block, 'paragraph')
+
+  const pre = make('pre')
+  const blockCode = make('code', pre)
+  select(blockCode)
+  state = editorFormatStateFromSelection(field)
+  assert.equal(state.block, 'codeBlock')
+  assert.equal(state.inlineCode, false)
+
+  const heading = make('h2')
+  select(heading)
+  assert.equal(editorFormatStateFromSelection(field).block, 'h2')
+  const unordered = make('ul')
+  const bullet = make('li', unordered)
+  select(bullet)
+  assert.equal(editorFormatStateFromSelection(field).block, 'bulletList')
+  const ordered = make('ol')
+  select(make('li', ordered))
+  assert.equal(editorFormatStateFromSelection(field).block, 'numberedList')
+  select(make('blockquote'))
+  assert.equal(editorFormatStateFromSelection(field).block, 'quote')
+  select(make('p', { parentElement: null }))
+  assert.equal(editorFormatStateFromSelection(field).active, false)
+})
+
+test('the assistant pencil opens the in-place editor state and locks other message actions', () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const registrations = []
+  loaded.factory(() => react).apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const assistantActions = registrations.find(item => item.key === 'conversation.chat.assistant-actions').value.component
+  const userActions = registrations.find(item => item.key === 'conversation.chat.user-actions').value.component
+  const injected = registrations.find(item => item.key === 'conversation.chat.assistant-actions').value.options.inject('session-x')
+  assert.equal(typeof injected.inlineEditing.get, 'function')
+  assert.equal(typeof injected.setInlineEditing, 'function')
+
+  const snapshot = {
+    loaded: true, writable: true, busy: false, pending: null,
+    messages: {
+      u1: {
+        role: 'user', turn: 1, text: 'prompt', canEdit: true, canHide: true, canDelete: true,
+      },
+      a1: {
+        role: 'assistant', turn: 1, text: 'a **bold** reply', nativeText: 'a **bold** reply',
+        content: [
+          { type: 'reasoning', text: 'think' },
+          { type: 'text', text: 'a **bold** reply' },
+          {
+            type: 'image',
+            attachment: {
+              attachmentId: 'reply-image-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1, name: 'diagram.png',
+            },
+          },
+        ],
+        canEdit: true, canRegenerate: true, canHide: true, canDelete: true,
+      },
+    },
+  }
+  const controller = { get: () => snapshot, subscribe: () => () => {}, ensureLoaded() {} }
+  let dialogSets = 0
+  const common = {
+    sessionId: 'session-x', controller, dialog: { set() { dialogSets += 1 } }, notice: { set() {} },
+    editing: injected.editing, inlineEditing: injected.inlineEditing, setInlineEditing: injected.setInlineEditing,
+    t: key => key, useChat: selector => selector({ nodes: new Map() }), useProjection: () => undefined,
+  }
+  const findAll = (tree, predicate, found = []) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return found
+    if (Array.isArray(tree)) {
+      for (const child of tree) findAll(child, predicate, found)
+      return found
+    }
+    if (predicate(tree)) found.push(tree)
+    if (tree.children !== undefined) findAll(tree.children, predicate, found)
+    return found
+  }
+  const assistantTree = assistantActions({ ...common, messageId: 'a1' })
+  const editButton = findAll(assistantTree, node => node.props?.label === 'action.edit')[0]
+  assert.equal(typeof editButton.props.onClick, 'function')
+  editButton.props.onClick()
+  assert.equal(dialogSets, 0)
+  assert.equal(injected.inlineEditing.get()['session-x'].messageId, 'a1')
+  assert.equal(injected.inlineEditing.get()['session-x'].text, 'a **bold** reply')
+
+  const editingTree = assistantActions({ ...common, messageId: 'a1' })
+  const editorTree = typeof editingTree?.type === 'function' ? editingTree.type(editingTree.props) : editingTree
+  assert.ok(findAll(editorTree, node => node.props?.className === 'dshcl-inline-shell').length > 0)
+  const toolbar = findAll(editorTree, node => node.props?.className === 'dshcl-inline-toolbar')[0]
+  assert.ok(toolbar !== undefined)
+  // Images now live inside the Tiptap document, so the static render before
+  // the editor effect runs must not contain the old bottom-only image list.
+  assert.equal(findAll(editorTree, node => node.props?.className === 'dshcl-inline-images').length, 0)
+  const toolButtons = findAll(editorTree, node => node.type === 'button')
+  assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.bold'))
+  assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.italic'))
+  assert.equal(toolButtons.find(button => button.props['aria-label'] === 'editor.bold').props['aria-pressed'], false)
+  assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.undo'))
+  assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.redo'))
+  assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.h6'))
+  assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.horizontalRule'))
+  assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.clearFormatting'))
+  assert.equal(source.includes('editor.can().undo()'), true)
+  assert.equal(source.includes('chain.toggleBulletList()'), true)
+  assert.equal(source.includes('chain.addRowBefore()'), true)
+  assert.equal(source.includes("kind: 'codeLanguage'"), true)
+  assert.equal(source.includes('TiptapRuntime.DshImage.configure'), true)
+  assert.equal(source.includes('TiptapRuntime.DshCodeBlock.configure({'), true)
+  assert.equal(source.includes('dshcl-code-banner'), true)
+  assert.equal(source.includes('dshcl-code-language'), true)
+  assert.equal(source.includes('dshcl-code-copy'), true)
+  assert.equal(source.includes('split(/[ \\t]+/)[0]'), true)
+  assert.equal(source.includes('.dshcl-inline-editor .tableWrapper th{'), true)
+  assert.equal(source.includes('.tableWrapper td:last-child{padding-right:0}'), true)
+  assert.equal(source.includes('TiptapRuntime.TaskList'), true)
+  assert.equal(source.includes('TiptapRuntime.Mathematics.configure'), true)
+  assert.equal(source.includes('chain.toggleTaskList()'), true)
+  assert.equal(source.includes('insertInlineMath({ latex })'), true)
+  assert.equal(source.includes('insertBlockMath({ latex })'), true)
+  assert.equal(source.includes('editorSetTableColumnAlign(editor, align)'), true)
+  assert.equal(source.includes('editorBlocksFromEditorHtml(editor.getHTML())'), true)
+  assert.equal(source.includes('onClick: () => removeImage(index)'), true)
+  assert.equal(source.includes('const image = editor.state.doc.nodeAt(position)'), true)
+  // The ordered-block baseline must be captured on the first visual attach;
+  // an inverted flag made every image-only edit look unchanged and silently
+  // discard it on Save.
+  assert.equal(source.includes('useRef(initialParsed === null)'), true)
+  assert.equal(source.includes('useRef(initialParsed !== null)'), false)
+  // Opening the editor hides every sibling of the response MarkdownText root
+  // (other MarkdownText blocks and native image-gallery slot output), not
+  // just the final text root. The bottom image control row no longer repeats
+  // the picture as a second thumbnail.
+  assert.equal(source.includes('for (const sibling of target.parentElement?.children ?? [])'), true)
+  assert.equal(source.includes('dshcl-inline-image-thumb'), false)
+  assert.equal(source.includes('.dshcl-inline-editor .ProseMirror,.dshcl-inline-editor .ProseMirror:focus,.dshcl-inline-editor .ProseMirror:focus-visible{outline:none !important}'), true)
+  assert.equal(source.includes('.dshcl-inline-live-editor'), false)
+  assert.equal(source.includes("'editor.linkText'"), true)
+  assert.equal(source.includes("marks: [{ type: 'link', attrs: { href: url } }]"), true)
+  assert.equal(source.includes('removeLinkRequest'), true)
+  assert.equal(findAll(editorTree, node => node.props?.['aria-label'] === 'editor.blockGroup'
+    && node.props?.role === 'group').length, 1)
+  assert.equal(findAll(editorTree, node => node.type === 'select' || node.type === 'option').length, 0)
+  assert.equal(source.includes('hideSiblingsAlongPath'), true)
+  assert.equal(source.includes("sibling.style.display = 'none'"), true)
+  assert.equal(source.includes("row.style.height = 'auto'"), true)
+  assert.equal(source.includes('window.prompt'), false)
+  assert.equal(source.includes('editor.commands.exitCode()'), true)
+  assert.equal(source.includes('injectCSS: false'), true)
+  assert.equal(source.includes('new TiptapRuntime.Editor'), true)
+  assert.equal(source.includes('editorHtmlToMarkdown(current.editor.getHTML())'), true)
+  assert.equal(source.includes('let nativeMarkdownClass ='), true)
+  assert.equal(source.includes('editor.view.dom.classList.add(name)'), true)
+  assert.equal(source.includes("root.className = nativeMarkdownClass === ''"), true)
+  const userTree = userActions({ ...common, messageId: 'u1' })
+  assert.equal(findAll(userTree, node => node.props?.label === 'action.edit')[0].props.disabled, true)
 })

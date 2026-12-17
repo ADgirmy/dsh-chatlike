@@ -12,13 +12,14 @@ export const DELETE_OP = 'delete-turn'
 export const SHADOW_SOURCE_KIND = `plugin:${PLUGIN_ID}/shadow`
 export const SHADOW_OP = 'regenerate-turn'
 export const PATH_SWITCH_OP = 'switch-path'
+export const GOAL_REPLAY_SOURCE_KIND = 'dsh-chatlike:goal-replay'
 export const PLUGIN_SOURCE_PREFIX = `plugin:${PLUGIN_ID}/`
 export const VARIANT_RECORD_TYPE = `plugin:${PLUGIN_ID}/variant`
 export const VARIANT_VERSION = 1
 export const OPERATION_RECORD_TYPE = `plugin:${PLUGIN_ID}/operation`
 export const OPERATION_VERSION = 1
 export const VISIBILITY_VERSION = 2
-export const EXCHANGE_VERSION = 4
+export const EXCHANGE_VERSION = 5
 export const VIRTUAL_ANSWER_PREFIX = 'dshcl-virtual-answer:'
 const HIDDEN_MESSAGE_TEXT = '\u200b'
 
@@ -146,29 +147,63 @@ export function bracketFor(index, seq, turn) {
 
 /**
  * Current surface messages addressable by this plugin.
- * Human prompts use source.kind === 'user'; assistant replies use their durable
- * message id. Branch data and client actions key off these ids.
+ * Human prompts use source.kind === 'user' and automatic goal rounds use
+ * source.kind === 'goal'; assistant replies use their durable message id.
+ * Branch data and the replay tree key off these ids, so goal rounds must be
+ * represented here to keep their turns on every restored branch path.
  */
 export function surfaceMessages(surfaceNodes, index) {
+  const goalLockedTurns = goalProtectedTurns(surfaceNodes, index)
   const out = []
   for (const seq of surfaceNodes) {
     const event = index.bySeq.get(seq)
     if (event === undefined) continue
     if (event.type === 'user/message') {
-      if (event.data?.source?.kind !== 'user' || typeof event.data.id !== 'string') continue
+      const sourceKind = event.data?.source?.kind
+      if ((sourceKind !== 'user' && sourceKind !== 'goal' && sourceKind !== GOAL_REPLAY_SOURCE_KIND)
+        || typeof event.data.id !== 'string') continue
       const turn = index.turnOf.get(seq)
       if (typeof turn !== 'number') continue
-      out.push({ messageId: event.data.id, role: 'user', turn, seq, event })
+      out.push({
+        messageId: event.data.id, role: 'user', turn, seq, event, sourceKind,
+        goalLocked: goalLockedTurns.has(turn),
+      })
       continue
     }
     if (event.type === 'assistant/message') {
       const messageId = event.data?.message?.id
       const turn = typeof event.data?.turn === 'number' ? event.data.turn : index.turnOf.get(seq)
       if (typeof messageId !== 'string' || typeof turn !== 'number') continue
-      out.push({ messageId, role: 'assistant', turn, seq, event })
+      out.push({ messageId, role: 'assistant', turn, seq, event, goalLocked: goalLockedTurns.has(turn) })
     }
   }
   return out
+}
+
+/**
+ * Goal-related turns are read-only history. A turn is protected when it is an
+ * automatic goal round, a goal notice, or a human turn whose tools changed the
+ * persisted goal (`create_goal` / `update_goal`). Walking only the current
+ * surface avoids freezing unrelated history that is no longer reachable.
+ */
+export function goalProtectedTurns(surfaceNodes, index) {
+  const turns = new Set()
+  for (const seq of surfaceNodes) {
+    const event = index.bySeq.get(seq)
+    if (event === undefined) continue
+    if (event.type === 'user/message') {
+      const kind = event.data?.source?.kind
+      if (kind === 'goal' || kind === GOAL_REPLAY_SOURCE_KIND || kind === 'tool-goal') {
+        const turn = index.turnOf.get(seq)
+        if (Number.isInteger(turn)) turns.add(turn)
+      }
+    } else if (event.type === 'tool/call'
+      && (event.data?.name === 'create_goal' || event.data?.name === 'update_goal')) {
+      const turn = typeof event.data?.turn === 'number' ? event.data.turn : index.turnOf.get(seq)
+      if (Number.isInteger(turn)) turns.add(turn)
+    }
+  }
+  return turns
 }
 
 /** Map durable message ids to their current surface coordinates. */
@@ -435,6 +470,69 @@ export function textBlockCount(content) {
     if (block?.type === 'text') count += 1
   }
   return count
+}
+
+/**
+ * Find the contiguous text/image block run the inline editor can own. A
+ * leading reasoning/tool prefix and any trailing non-text blocks stay in
+ * place. If a later text block is separated by anything else, exposing a
+ * single editable region would reorder it, so the message stays read-only.
+ */
+export function assistantEditableRegion(content) {
+  if (!Array.isArray(content)) return undefined
+  let start = -1
+  for (let index = 0; index < content.length; index += 1) {
+    const type = content[index]?.type
+    if (type === 'text' || type === 'image') {
+      start = index
+      break
+    }
+  }
+  if (start < 0) return undefined
+  let end = start
+  while (end < content.length) {
+    const type = content[end]?.type
+    if (type !== 'text' && type !== 'image') break
+    end += 1
+  }
+  // A body made only of images is not an editable assistant answer.
+  if (!content.slice(start, end).some(block => block?.type === 'text')) return undefined
+  if (content.slice(end).some(block => block?.type === 'text')) return undefined
+  return { start, end }
+}
+
+/** Replace only the editor-owned text/image run, keeping all other blocks. */
+export function replaceAssistantEditableBlocks(content, blocks) {
+  const region = assistantEditableRegion(content)
+  if (region === undefined) return undefined
+  return [...content.slice(0, region.start), ...blocks, ...content.slice(region.end)]
+}
+
+/** The fixed model-facing placeholder used for assistant image blocks. */
+export const ASSISTANT_IMAGE_MODEL_PLACEHOLDER = '[image]'
+
+/**
+ * DeepSeek's Messages adapter accepts images only in user/tool messages.
+ * Build a request-only copy of the history where every assistant image block
+ * becomes the same plain text placeholder. Block positions (and therefore
+ * provider replay indexes) stay aligned; the durable content and UI are
+ * untouched.
+ */
+export function projectAssistantImagesForModel(messages, placeholder = ASSISTANT_IMAGE_MODEL_PLACEHOLDER) {
+  if (!Array.isArray(messages)) return messages
+  let changed = false
+  const projected = messages.map((message) => {
+    if (message?.role !== 'assistant' || !Array.isArray(message.content)
+      || !message.content.some(block => block?.type === 'image')) return message
+    changed = true
+    return {
+      ...message,
+      content: message.content.map(block => (
+        block?.type === 'image' ? { type: 'text', text: placeholder } : block
+      )),
+    }
+  })
+  return changed ? projected : messages
 }
 
 /**
@@ -815,6 +913,18 @@ function requireSeq(value, label) {
   return value
 }
 
+function parseBranchContent(value, label) {
+  if (!Array.isArray(value)) {
+    throw new LogicError('invalid-exchange-record', `${label} must be an array`)
+  }
+  return value.map((block, index) => {
+    if (!isRecord(block) || typeof block.type !== 'string' || block.type === '') {
+      throw new LogicError('invalid-exchange-record', `${label}[${index}] must be a content block`)
+    }
+    return structuredClone(block)
+  })
+}
+
 function parseBranch2(record, label) {
   if (!isRecord(record)) throw new LogicError('invalid-exchange-record', `${label} must be an object`)
   const id = requireString(record.id, `${label}.id`)
@@ -825,6 +935,9 @@ function parseBranch2(record, label) {
   if (record.usage !== undefined && !isRecord(record.usage)) {
     throw new LogicError('invalid-exchange-record', `${label}.usage must be an object`)
   }
+  const content = record.content === undefined
+    ? undefined
+    : parseBranchContent(record.content, `${label}.content`)
   return {
     id,
     kind,
@@ -832,7 +945,24 @@ function parseBranch2(record, label) {
     createdAt: requireTime(record.createdAt, `${label}.createdAt`),
     ...(messageId === undefined ? {} : { messageId }),
     ...(record.usage === undefined ? {} : { usage: structuredClone(record.usage) }),
+    ...(content === undefined ? {} : { content }),
   }
+}
+
+function parseBranchAttachments(value, label) {
+  if (!Array.isArray(value)) {
+    throw new LogicError('invalid-exchange-record', `${label} must be an array`)
+  }
+  return value.map((block, index) => {
+    const at = `${label}[${index}]`
+    if (!isRecord(block) || (block.type !== 'image' && block.type !== 'file')
+      || !isRecord(block.attachment)
+      || typeof block.attachment.attachmentId !== 'string'
+      || block.attachment.attachmentId === '') {
+      throw new LogicError('invalid-exchange-record', `${at} must be a durable image or file block`)
+    }
+    return { type: block.type, attachment: structuredClone(block.attachment) }
+  })
 }
 
 function parseBranch1(record, label) {
@@ -841,6 +971,9 @@ function parseBranch1(record, label) {
   const text = requireTextString(record.text, `${label}.text`)
   const createdAt = requireTime(record.createdAt, `${label}.createdAt`)
   const messageId = record.messageId === undefined ? undefined : requireString(record.messageId, `${label}.messageId`)
+  const attachments = record.attachments === undefined
+    ? undefined
+    : parseBranchAttachments(record.attachments, `${label}.attachments`)
   if (!Array.isArray(record.branch2s) || record.branch2s.length === 0) {
     throw new LogicError('invalid-exchange-record', `${label}.branch2s must be nonempty`)
   }
@@ -852,6 +985,7 @@ function parseBranch1(record, label) {
   return {
     id, text, createdAt,
     ...(messageId === undefined ? {} : { messageId }),
+    ...(attachments === undefined ? {} : { attachments }),
     activeBranch2Id, branch2s,
   }
 }
@@ -887,7 +1021,8 @@ function parseHiddenPairs(branch1s, value) {
  */
 export function parseExchangeRecord(record) {
   if (!isRecord(record)) throw new LogicError('invalid-exchange-record', 'exchange record must be an object')
-  if (record.version !== 1 && record.version !== 2 && record.version !== 3 && record.version !== EXCHANGE_VERSION) {
+  if (record.version !== 1 && record.version !== 2 && record.version !== 3 && record.version !== 4
+    && record.version !== EXCHANGE_VERSION) {
     throw new LogicError('invalid-exchange-record', `unsupported exchange record version: ${String(record.version)}`)
   }
   const id = requireString(record.id, 'id')
@@ -948,7 +1083,7 @@ export function createExchangeRecord(input) {
   const {
     id, sessionId, turn, userSeq, userMessageId, assistantSeq, assistantMessageId,
     userText, assistantText, branch1Id, branch2Id, branch2Kind = 'original',
-    parentBranch2Id = null, usage, now, userTime = now, assistantTime = now,
+    parentBranch2Id = null, usage, assistantContent, now, userTime = now, assistantTime = now,
   } = input
   const record = {
     version: EXCHANGE_VERSION,
@@ -977,6 +1112,7 @@ export function createExchangeRecord(input) {
         createdAt: assistantTime,
         messageId: assistantMessageId,
         ...(usage === undefined ? {} : { usage }),
+        ...(assistantContent === undefined ? {} : { content: structuredClone(assistantContent) }),
       }],
     }],
   }
@@ -1157,7 +1293,10 @@ export function selectBranch2(exchange, index, now = Date.now()) {
  * with one copy of the source branch1's currently selected branch2 answer.
  */
 export function addBranch1(exchange, input) {
-  const { id, branch2Id, text, now = Date.now(), userMessageId, branch2MessageId: copiedAssistantMessageId } = input
+  const {
+    id, branch2Id, text, now = Date.now(), userMessageId, attachments,
+    branch2MessageId: copiedAssistantMessageId,
+  } = input
   const next = structuredClone(exchange)
   const source = activeBranch1Of(next)
   const sourceBranch2 = activeBranch2Of(source)
@@ -1168,6 +1307,7 @@ export function addBranch1(exchange, input) {
     id,
     messageId: userMessageId ?? id,
     text,
+    ...(attachments === undefined ? {} : { attachments: structuredClone(attachments) }),
     createdAt: now,
     activeBranch2Id: branch2Id,
     branch2s: [{
@@ -1177,6 +1317,7 @@ export function addBranch1(exchange, input) {
       createdAt: now,
       messageId: copiedAssistantMessageId ?? branch2Id,
       ...(sourceBranch2.usage === undefined ? {} : { usage: structuredClone(sourceBranch2.usage) }),
+      ...(sourceBranch2.content === undefined ? {} : { content: structuredClone(sourceBranch2.content) }),
     }],
   })
   next.activeBranch1Id = id
@@ -1186,7 +1327,7 @@ export function addBranch1(exchange, input) {
 
 /** Add a branch2 (an edited or regenerated reply) under the active branch1 and select it. */
 export function addBranch2(exchange, input) {
-  const { id, text, kind, now = Date.now(), messageId, usage } = input
+  const { id, text, kind, now = Date.now(), messageId, usage, content } = input
   if (!BRANCH2_KINDS.has(kind) || kind === 'original' || kind === 'copy') {
     throw new LogicError('invalid-branch', 'a new branch2 must be an edit or a regenerated answer')
   }
@@ -1200,6 +1341,7 @@ export function addBranch2(exchange, input) {
     createdAt: now,
     messageId: messageId ?? id,
     ...(usage === undefined ? {} : { usage }),
+    ...(content === undefined ? {} : { content: structuredClone(content) }),
   })
   branch1.activeBranch2Id = id
   next.updatedAt = now
@@ -1212,7 +1354,7 @@ export function addBranch2(exchange, input) {
  * slots rather than append another reply version.
  */
 export function replaceBranch2(exchange, input) {
-  const { branch1Id, branch2Id, id, text, kind, now = Date.now(), messageId, usage } = input
+  const { branch1Id, branch2Id, id, text, kind, now = Date.now(), messageId, usage, content } = input
   if (!BRANCH2_KINDS.has(kind) || kind === 'original' || kind === 'copy') {
     throw new LogicError('invalid-branch', 'a replacement branch2 must be an edit or a regenerated answer')
   }
@@ -1228,6 +1370,7 @@ export function replaceBranch2(exchange, input) {
     createdAt: now,
     messageId: messageId ?? id,
     ...(usage === undefined ? {} : { usage }),
+    ...(content === undefined ? {} : { content: structuredClone(content) }),
   }
   branch1.activeBranch2Id = id
   next.updatedAt = now
