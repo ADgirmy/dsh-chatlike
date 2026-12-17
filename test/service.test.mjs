@@ -2677,6 +2677,35 @@ test('switching away and back restores the reply version’s own reasoning and t
   assert.equal(restored.includes('native regenerated answer'), false)
 })
 
+test('state repairs an already materialized branch that contains another branch’s reasoning', async () => {
+  const harness = createHarness({ native: true })
+  await getState(harness, 's1')
+  await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+  const finished = await waitForGeneration(harness, 's1')
+  const nativeAssistantId = Object.entries(finished.json.messages)
+    .find(([, item]) => item.role === 'assistant' && item.text === 'native regenerated answer')?.[0]
+  await post(harness, 'branch2', { sessionId: 's1', messageId: nativeAssistantId, index: 1 })
+  const record = [...harness.records.values()]
+    .find(item => item.sessionId === 's1' && activeBranch1Of(item)?.text === 'first prompt')
+  assert.ok(record)
+  const idleCount = harness.sourceSession.events.length
+  await getState(harness, 's1')
+  assert.equal(harness.sourceSession.events.length, idleCount)
+
+  const polluted = harness.sourceSession.events.find(item => item.seq === record.assistantSeq)
+  polluted.data.message.content = polluted.data.message.content.map(block => (
+    block.type === 'reasoning' ? { ...block, text: 'leaked reasoning from another branch' } : block
+  ))
+  const healed = await getState(harness, 's1')
+  assert.equal(healed.status, 200)
+  const healedMessages = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(healedMessages.includes('leaked reasoning from another branch'), false)
+  assert.equal(healedMessages.includes('think'), true)
+  const healedRecord = [...harness.records.values()]
+    .find(item => item.sessionId === 's1' && activeBranch1Of(item)?.text === 'first prompt')
+  assert.notEqual(healedRecord.assistantSeq, record.assistantSeq)
+})
+
 test('editing a hidden reply stays available and creates a visible sibling', async () => {
   const harness = createHarness()
   await post(harness, 'visibility', { sessionId: 's1', turn: 2, hidden: true })

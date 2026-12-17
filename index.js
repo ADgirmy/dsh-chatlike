@@ -1204,6 +1204,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     const messageMap = {}
     const seenTurns = new Set()
     let repairedDuplicatePrompt = false
+    let repairedStaleTemplate = false
 
     if (writable && table !== undefined && !busy && pendingNativeOperations(log.events, sessionId).length === 0) {
       try {
@@ -1234,12 +1235,42 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
               repairedDuplicatePrompt = true
             }
           }
+          // Builds before the template fix replayed a selected version using
+          // the previously visible branch's turn as its template, which left
+          // that other branch's reasoning and tool blocks inside the current
+          // message. Detect such a polluted live path once and rebuild it from
+          // each version's own original turn. Healthy paths compare equal and
+          // are never replayed here.
+          if (!repairedDuplicatePrompt && typeof agent?.session?.append === 'function') {
+            let staleTarget
+            for (const entry of exchangeEntriesForSession(table, sessionId)) {
+              const record = entry.record
+              if (!nodes.includes(record.userSeq) || !nodes.includes(record.assistantSeq)) continue
+              const promptEvent = index.bySeq.get(record.userSeq)
+              const answerEvent = index.bySeq.get(record.assistantSeq)
+              if (promptEvent?.type !== 'user/message' || answerEvent?.type !== 'assistant/message'
+                || promptEvent.data?.id !== record.userMessageId
+                || answerEvent.data?.message?.id !== record.assistantMessageId) continue
+              const branch1 = activeBranch1Of(record)
+              const branch2 = activeBranch2Of(branch1)
+              if (branch1 === undefined || branch2 === undefined) continue
+              if (!isStaleBranchTemplate(log.events, index, record, branch2)) continue
+              if (staleTarget === undefined || record.turn < staleTarget.turn) staleTarget = record
+            }
+            if (staleTarget !== undefined) {
+              const repair = await syncDescendantsLocked({ sessionId, agent, table, target: staleTarget })
+              if (repair.warnings.length > 0) {
+                logWarn(ctx, `[${PLUGIN_ID}] stale branch-template repair reported: ${repair.warnings.join(', ')}`)
+              }
+              repairedStaleTemplate = true
+            }
+          }
         })
       } catch (error) {
         logWarn(ctx, `[${PLUGIN_ID}] could not refresh branch anchors during state: ${errorText(error)}`)
       }
     }
-    if (repairedDuplicatePrompt) return state(sessionId)
+    if (repairedDuplicatePrompt || repairedStaleTemplate) return state(sessionId)
 
     for (const prompt of messages) {
       if (prompt.role !== 'user' || seenTurns.has(prompt.turn)) continue
@@ -1908,6 +1939,52 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     ))
     if (prompt === undefined || answer === undefined) return undefined
     return { sourceTurn: snapshot.turn, userSeq: prompt.seq, assistantSeq: answer.seq }
+  }
+
+  function signatureContent(event) {
+    if (event.type === 'user/message') return event.data?.content
+    if (event.type === 'assistant/message' || event.type === 'tool/result') return event.data?.message?.content
+    return undefined
+  }
+
+  /**
+   * Compare a materialized turn with its original version template. Text on
+   * the edited prompt/closing reply is deliberately ignored: those two text
+   * blocks are the parts a branch edit is allowed to change.
+   */
+  function turnContentSignature(events, index, turn, ignoredTextSeqs) {
+    const parts = []
+    for (const event of events) {
+      if (index.turnOf.get(event.seq) !== turn || isPluginCarrier(event)) continue
+      if (event.type !== 'user/message' && event.type !== 'assistant/message' && event.type !== 'tool/result') continue
+      const content = signatureContent(event)
+      if (!Array.isArray(content)) continue
+      const blocks = ignoredTextSeqs.has(event.seq)
+        ? content.filter(block => block?.type !== 'text')
+        : content
+      parts.push([event.type, blocks])
+    }
+    return JSON.stringify(parts)
+  }
+
+  function isStaleBranchTemplate(events, index, record, branch2) {
+    const template = originalBranchTemplate(events, index, branch2)
+    if (template === undefined) return false
+    const currentTurn = index.turnOf.get(record.userSeq)
+    if (typeof currentTurn !== 'number' || currentTurn === template.sourceTurn) return false
+    const originalSignature = turnContentSignature(
+      events,
+      index,
+      template.sourceTurn,
+      new Set([template.userSeq, template.assistantSeq]),
+    )
+    const currentSignature = turnContentSignature(
+      events,
+      index,
+      currentTurn,
+      new Set([record.userSeq, record.assistantSeq]),
+    )
+    return currentSignature !== originalSignature
   }
 
   function hiddenTargetsOrThrow(nodes, index, exchange) {
