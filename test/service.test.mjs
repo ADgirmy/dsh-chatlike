@@ -534,6 +534,30 @@ function createHarness(options = {}) {
         }, { surfaceOp: 'append' })
       }
       session.append('step/end', { turn: nextTurn, step: 1 })
+      if (options.nativeSteer !== undefined) {
+        session.append('step/start', { turn: nextTurn, step: 2 })
+        session.append('user/message', {
+          id: `u-native-steer-${count}`,
+          role: 'user',
+          content: [{ type: 'text', text: options.nativeSteer.text }],
+          source: { kind: 'user' },
+        }, { surfaceOp: 'append' })
+        session.append('assistant/message', {
+          turn: nextTurn,
+          step: 2,
+          message: {
+            id: `a-native-steer-${count}`,
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: 'steered native reasoning' },
+              { type: 'text', text: options.nativeSteer.answer },
+            ],
+            source: { kind: 'model', provider: 'p', model: 'm' },
+          },
+          stream: [],
+        }, { surfaceOp: 'append' })
+        session.append('step/end', { turn: nextTurn, step: 2 })
+      }
       session.append('turn/end', {
         turn: nextTurn,
         reason: options.nativeTurnFailure === true
@@ -543,6 +567,31 @@ function createHarness(options = {}) {
             : { kind: 'completed' },
       })
       agent.phase.lastTurn = nextTurn
+      if (options.nativeQueue !== undefined) {
+        const queuedTurn = nextTurn + 1
+        session.append('turn/start', { turn: queuedTurn })
+        session.append('step/start', { turn: queuedTurn, step: 1 })
+        session.append('user/message', {
+          id: `u-native-queued-${count}`,
+          role: 'user',
+          content: [{ type: 'text', text: options.nativeQueue.text }],
+          source: { kind: 'user' },
+        }, { surfaceOp: 'append' })
+        session.append('assistant/message', {
+          turn: queuedTurn,
+          step: 1,
+          message: {
+            id: `a-native-queued-${count}`,
+            role: 'assistant',
+            content: [{ type: 'text', text: options.nativeQueue.answer }],
+            source: { kind: 'model', provider: 'p', model: 'm' },
+          },
+          stream: [],
+        }, { surfaceOp: 'append' })
+        session.append('step/end', { turn: queuedTurn, step: 1 })
+        session.append('turn/end', { turn: queuedTurn, reason: { kind: 'completed' } })
+        agent.phase.lastTurn = queuedTurn
+      }
       agent.status = 'idle'
     }
     const delay = options.nativeDelayMs ?? 0
@@ -2704,6 +2753,67 @@ test('state repairs an already materialized branch that contains another branchâ
   const healedRecord = [...harness.records.values()]
     .find(item => item.sessionId === 's1' && activeBranch1Of(item)?.text === 'first prompt')
   assert.notEqual(healedRecord.assistantSeq, record.assistantSeq)
+})
+
+test('native regeneration accepts a mid-turn DSH interjection and keeps it on the version', async () => {
+  const harness = createHarness({
+    native: true,
+    nativeSteer: { text: 'interjection text', answer: 'interjected answer' },
+  })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  const result = finished.json.generation.result
+  assert.ok(result?.messageId)
+  assert.equal(finished.json.messages[result.messageId]?.text, 'interjected answer')
+
+  let derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('interjection text'), true)
+  assert.equal(derived.includes('interjected answer'), true)
+  assert.equal(derived.includes('native regenerated answer'), true)
+  assert.equal(derived.includes('steered native reasoning'), true)
+
+  const back = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: result.messageId, index: 1,
+  })
+  assert.equal(back.status, 200)
+  derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('interjection text'), false)
+  assert.equal(derived.includes('interjected answer'), false)
+  const forward = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 2,
+  })
+  assert.equal(forward.status, 200)
+  derived = JSON.stringify(harness.sourceSession.deriveMessages())
+  assert.equal(derived.includes('interjection text'), true)
+  assert.equal(derived.includes('interjected answer'), true)
+})
+
+test('a queued DSH busy-composer message attaches below the regenerated reply', async () => {
+  const harness = createHarness({
+    native: true,
+    nativeQueue: { text: 'queued follow-up', answer: 'queued answer' },
+  })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  const state = await getState(harness, 's1')
+  assert.equal(state.json.generation.pending, false)
+  const messages = Object.values(state.json.messages)
+  assert.equal(messages.some(message => message.role === 'user' && message.text === 'queued follow-up'), true)
+  assert.equal(messages.some(message => message.role === 'assistant' && message.text === 'queued answer'), true)
+  assert.equal(messages.some(message => message.role === 'assistant' && message.text === 'native regenerated answer'), true)
+  const followUp = [...harness.records.values()]
+    .find(record => activeBranch1Of(record)?.text === 'queued follow-up')
+  const regenerated = [...harness.records.values()]
+    .find(record => record.branch1s.some(branch1 => branch1.text === 'second prompt'))
+  assert.ok(followUp)
+  assert.ok(regenerated)
+  assert.equal(followUp.parentBranch2Id, activeBranch1Of(regenerated).activeBranch2Id)
 })
 
 test('editing a hidden reply stays available and creates a visible sibling', async () => {

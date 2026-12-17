@@ -267,6 +267,102 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry').disabled, true)
 })
 
+test('native regeneration does not block the DSH composer while direct or branch work still does', () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const cleanups = []
+  react.useEffect = (callback) => {
+    const cleanup = callback()
+    if (typeof cleanup === 'function') cleanups.push(cleanup)
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const patcher = registrations.find(item => item.key === 'conversation.input.overlay').value.component
+  let snapshot = { busy: true, pending: null, generation: null, hiddenTurns: [], messages: {} }
+  const controller = {
+    get: () => snapshot,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    async load() {},
+  }
+  const blockCalls = []
+  let block
+  const composerBlocks = {
+    storeFor: () => ({ getSnapshot: () => block }),
+    set(sessionId, value) {
+      assert.equal(sessionId, 'session-x')
+      block = value
+      blockCalls.push(value)
+    },
+  }
+  const render = (next) => {
+    for (const cleanup of cleanups.splice(0)) cleanup()
+    snapshot = next
+    patcher({
+      sessionId: 'session-x',
+      controller,
+      notice: { get: () => null, set() {} },
+      t: key => key,
+      useSession: () => false,
+      getComposerBlocks: () => composerBlocks,
+    })
+  }
+
+  render({
+    busy: true,
+    pending: { kind: 'regenerate', messageId: 'a1' },
+    generation: { pending: true, mode: 'native' },
+    hiddenTurns: [],
+    messages: {},
+  })
+  assert.equal(blockCalls.length, 0)
+  assert.equal(block, undefined)
+
+  render({
+    busy: true,
+    pending: { kind: 'regenerate', messageId: 'a1' },
+    generation: { pending: true, mode: 'direct' },
+    hiddenTurns: [],
+    messages: {},
+  })
+  assert.equal(blockCalls.filter(value => value !== undefined).length, 1)
+  assert.equal(block.reason, 'composer.branchBusy')
+
+  render({
+    busy: true,
+    pending: { kind: 'branch2', messageId: 'a1' },
+    generation: null,
+    hiddenTurns: [],
+    messages: {},
+  })
+  assert.equal(blockCalls.filter(value => value !== undefined).length, 2)
+  assert.equal(block.reason, 'composer.branchBusy')
+
+  render({ busy: false, pending: null, generation: null, hiddenTurns: [], messages: {} })
+  assert.equal(block, undefined)
+})
+
 test('turn-tail fallback finds the numeric turn and switches unfinished reply versions', async () => {
   const react = {
     Fragment: Symbol('Fragment'),

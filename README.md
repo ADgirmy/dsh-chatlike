@@ -35,13 +35,13 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 - 当前版本隐藏只影响模型后续读取“当前选中的提问+回答版本”，不会删除分支记录、界面文本或影响同轮其它版本/后续分支，也不会阻止继续切换版本、编辑、重新生成或在该轮下面发送后续消息。隐藏不妨碍编辑提问、编辑回答或重新生成回答；新产生的版本默认可见，原版本对仍保持隐藏。
 - 插件样式会隐藏 DSH 聊天页自带的“加载更早 / 已到会话开头”历史分页条；该分页与 Chatlike 物化后的路径状态一起使用可能导致显示异常。
 
-切换、编辑、删除或重新生成提交期间，当前页面输入框会临时禁用并显示原因；其他标签页、客户端或直接接口仍可能向同一会话追加消息，可能和正在复制的分支路径交错。
+切换、编辑、删除或直接重生成提交期间，当前页面输入框会临时禁用并显示原因；其他标签页、客户端或直接接口仍可能向同一会话追加消息，可能和正在复制的分支路径交错。原生重新生成期间不锁定输入框，保留 DSH 原本的输入、权限设置、加号附件和停止控件。
 
 **原生重新生成期间**：
 
 - 目标轮和它的后续路径会从当前表面隐藏，新的官方回合流式显示。
 - 分支操作、编辑和删除会被锁定；可以使用宿主自带的停止按钮取消。
-- 当前页面的输入框会被临时禁用并显示原因，避免误发；其他浏览器标签、客户端或接口仍可能向同一会话入队输入。
+- 输入框、权限设置、加号附件按钮等保持 DSH 原生行为，可以照常输入；DSH 的“排队发送”会把消息作为新回答之后的下一轮，并归到新的回答版本下面；“插话发送”会在当前原生回合中追加输入和后续回答。生成结束时，当前原生回合（包括插话产生的后续步骤）整体作为该回答版本的原始回合。分支操作、编辑和删除仍锁定到生成结束。
 - 成功时，目标锚点迁移到新的原生回合，旧回答版本和它的后代保留在旧路径下；**新的回答版本不会继承旧后代**。
 - 在生成期间被停止或出错时，不再回滚丢弃临时回合，而是把这次尝试保存为未完成回答版本；原回答版本及其后代仍保留在存储中。只有原生提示在生成开始前未被接受、回合已完成但最终正文格式不可用，或等待超时且提交的提问还没有出现在对话表面时，才按原逻辑回滚。
 - 如果目标提问含文件附件或无法重送的块，会退回直接重生成，不产生原生流式过程。
@@ -205,9 +205,9 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 
 ## 兼容性与验证
 
-- DSH `0.3.0-rc.3`（desktop profile），插件版本 `0.9.2`。
+- DSH `0.3.0-rc.3`（desktop profile），插件版本 `0.9.3`。
 - 自己实现依赖 DSH 内部接口：`sessionController.prompt`、surface-replace、`agent.phase` 轮次同步、会话消息投影、存储域、插件日志记录（`appendPluginRecord`）和槽位 owner 的 `TurnLocation` 结构；DSH 升级后可能需要适配。
-- 当前测试：124 个逻辑、路由和 Client 模块测试通过；13 个针对真实 DSH surface 校验器和 token-meter 的契约检查通过，包括原生操作日志记录、未完成错误回合及其重放、隐藏/恢复投影、子树删除载体、分支/原生载体、路径切换加后代复制、失败回滚、工具配对重放，以及重放回合的 DSH token 用量保持。新增测试还覆盖真实消息正文/回答稳定消息 id/版本创建时间的物化、提问重放的新消息 id、旧重复 id 的自愈、旧回合隐藏、切换时先隐藏被替换后缀避免重复闪烁、叶子版本路径枚举、干净独立会话快照构建、卸载触发识别、完整卸载导出模拟，以及隐藏版本仍可编辑/重新生成并产生可见新版本、切回旧版本时恢复自己的推理和工具调用而不是借用其他分支模板、状态加载时修复已被旧问题污染的重放。
+- 当前测试：127 个逻辑、路由和 Client 模块测试通过；13 个针对真实 DSH surface 校验器和 token-meter 的契约检查通过，包括原生操作日志记录、未完成错误回合及其重放、隐藏/恢复投影、子树删除载体、分支/原生载体、路径切换加后代复制、失败回滚、工具配对重放，以及重放回合的 DSH token 用量保持。新增测试还覆盖真实消息正文/回答稳定消息 id/版本创建时间的物化、提问重放的新消息 id、旧重复 id 的自愈、旧回合隐藏、切换时先隐藏被替换后缀避免重复闪烁、叶子版本路径枚举、干净独立会话快照构建、卸载触发识别、完整卸载导出模拟，以及隐藏版本仍可编辑/重新生成并产生可见新版本、切回旧版本时恢复自己的推理和工具调用而不是借用其他分支模板、状态加载时修复已被旧问题污染的重放、原生重新生成时输入框不被禁用以及同回合插话和排队后续消息的保存。
 - 发布包注册 Host 条目 `dsh-chatlike`，并注册 Client 的 user-actions、assistant-actions、turn-tail、弹窗和隐藏行槽位；安装后请在插件页及插槽查看器中确认它们实际处于 active 状态。
 - 建议先在新建的小对话里测试：停止普通生成和分支重新生成、确认未完成版本保留且可编辑/重试；再测试原生重新生成过程中强制退出/重启后，重新打开会话能否恢复为回答版本、未完成版本或旧路径；然后测试隐藏一个版本并切到同轮其它版本、恢复隐藏版本、分别测试两种删除方式（含同轮多版本和后续消息），最后检查更早轮次的后续消息是否随父版本隐藏并能随旧版本恢复。不要在重要长对话中首次尝试，也不要在生成或切换期间收起重启、重载或禁用插件。
 - 如果页面上的按钮或文案没有出现，刷新当前的 DSH Web GUI 页面。
@@ -252,13 +252,13 @@ The 0.1.x design that created one separate session per branch has been removed.
 - Hiding the current version affects only what later model requests read for the selected question+answer version; it removes no branch records or transcript text and leaves sibling versions and later branches unaffected. Hidden versions still allow editing the question, editing the reply, and Regenerate; a newly created version is visible by default while the original pair stays hidden.
 - The plugin's stylesheet hides DSH's built-in “Load earlier / Start of conversation” history pager because using that pager with Chatlike's materialized path state can display the conversation incorrectly.
 
-While a switch, edit, delete, or regeneration request is in flight, this page's composer is temporarily blocked with a reason. Other tabs, clients, or APIs can still append messages to the same session and can interleave with the branch path being copied.
+While a switch, edit, delete, or direct-regeneration request is in flight, this page's composer is temporarily blocked with a reason. Other tabs, clients, or APIs can still append messages to the same session and can interleave with the branch path being copied. Native regeneration does not lock the composer: DSH's stock input, permission settings, attachment button and Stop control stay available.
 
 **While native regeneration runs**:
 
 - The target turn and its descendant path disappear from the current surface while the new official turn streams.
 - Branch operations, edit, and delete are locked; the host Stop control cancels.
-- This page's composer is temporarily blocked with a reason. Other browser tabs, clients, or APIs can still enqueue input.
+- The composer, permission settings and attachment button keep DSH's stock behavior and remain usable. DSH's queued send becomes a later turn owned by the new reply version; its steer send adds input and a following reply step inside the current native turn. On completion, the whole native turn (including those interjection steps) is saved as that reply version's original turn. Branch operations, edit and delete remain locked until generation ends.
 - On success, target anchors move to the new native turn while the old reply versions and their descendants stay on the old path. **The new reply version has no inherited descendants.**
 - On Stop or an error while generating, the temporary turn becomes an unfinished reply version instead of rolling back; old reply versions and their descendants remain stored. If saving branch records fails after that terminal outcome, the temporary turn is still kept and a warning is shown. Rollback still applies when the native prompt is refused before generation starts, when a completed turn has no single usable final text, or when waiting times out before the submitted prompt appears on the surface.
 - Prompts with file attachments or unknown blocks fall back to direct regeneration without native streaming.
@@ -422,9 +422,9 @@ The fallback bypasses the agent loop and tools, stores only the final text as a 
 
 ## Compatibility and verification
 
-- DSH `0.3.0-rc.3` (desktop profile); plugin version `0.9.2`.
+- DSH `0.3.0-rc.3` (desktop profile); plugin version `0.9.3`.
 - The implementation depends on internal DSH surfaces: `sessionController.prompt`, surface replacement, `agent.phase` turn sync, message projections, storage domains, plugin log records (`appendPluginRecord`), and the `TurnLocation` slot-owner structure. A DSH upgrade may require changes.
-- 124 logic, route, and Client module tests pass; 13 contract checks against the real DSH surface validator and token-meter pass, including the native operation journal record, an unfinished error turn and its replay, the hide/restore projection, subtree delete carriers, branch/native carriers, path switching with descendant copies, rollback, paired-tool replay, and token-usage preservation across a replayed turn. Added tests also cover materialized text/stable reply ids/branch timestamp, fresh ids on prompt replay, self-healing duplicate prompt ids, hiding superseded turns, optimistic suffix hiding during a switch, leaf-version path enumeration, clean standalone snapshot building, removal-trigger detection, a full export simulation, editing/regenerating hidden versions into visible siblings, restoring a version's own reasoning and tool calls instead of another branch's template, state-load repair of a polluted replay, and the answer-version switcher at the turn tail for unfinished replies.
+- 127 logic, route, and Client module tests pass; 13 contract checks against the real DSH surface validator and token-meter pass, including the native operation journal record, an unfinished error turn and its replay, the hide/restore projection, subtree delete carriers, branch/native carriers, path switching with descendant copies, rollback, paired-tool replay, and token-usage preservation across a replayed turn. Added tests also cover materialized text/stable reply ids/branch timestamp, fresh ids on prompt replay, self-healing duplicate prompt ids, hiding superseded turns, optimistic suffix hiding during a switch, leaf-version path enumeration, clean standalone snapshot building, removal-trigger detection, a full export simulation, editing/regenerating hidden versions into visible siblings, restoring a version's own reasoning and tool calls instead of another branch's template, state-load repair of a polluted replay, keeping the composer unblocked for native-regeneration steering and queueing, and the answer-version switcher at the turn tail for unfinished replies.
 - The package registers Host entry `dsh-chatlike` and Client slots for user-actions, assistant-actions, turn-tail, dialog, and hidden rows; confirm their actual active state in Plugin Manager and the Slot inspector after installation.
 - Test first in a new, small conversation: stop an ordinary generation and a branch regeneration and confirm the unfinished version remains editable and retryable; force-exit/restart during native regeneration and verify that reopening the session recovers an answer version, an unfinished version, or the old path; then hide one version and switch to sibling versions, restore it, try both delete modes with sibling versions and later messages, and check that earlier turns' descendants hide with the parent version and return with the old version. Do not try this first on an important long conversation, and do not restart/reload/disable the plugin during an operation that you are not prepared to test.
 - If controls or copy do not appear, refresh the DSH Web GUI page.

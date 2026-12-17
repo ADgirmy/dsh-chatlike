@@ -82,8 +82,7 @@ window.__ModuleLoader__.load({
       'error.branchUpdateFailed': 'The new reply remains on the conversation surface, but its branch version could not be recorded. Refresh the conversation to retry.',
       'error.nativeTimeoutKept': 'The native turn did not reach a terminal outcome in time. It remains on the conversation surface; refresh after it stops to materialize its branch version.',
       'error.treeInconsistent': 'The visible branch tree does not match the saved paths. Refresh the conversation and try again.',
-      'composer.nativeBusy': 'Regenerating with the session agent. Wait, or stop the current turn.',
-      'composer.branchBusy': 'Updating branches or regenerating. Wait for this operation to finish.',
+      'composer.branchBusy': 'Updating branches or running direct regeneration. Wait for this operation to finish.',
       'error.branchFlush': 'The version changed, but DSH could not confirm the session log was saved; it may revert after a reload.',
       'error.generationLost': 'The regenerated reply was not saved; the generation may have been interrupted.',
       'error.recoveryPending': 'An interrupted native regeneration could not be finished automatically. Refresh the conversation; if this persists, check the session log before making branch changes.',
@@ -163,8 +162,7 @@ window.__ModuleLoader__.load({
       'error.branchUpdateFailed': '新回答仍留在对话表面，但未能记录为分支版本；刷新对话后会再次尝试补齐。',
       'error.nativeTimeoutKept': '原生回合未在等待时间内结束；它会保留在对话表面，待停止后刷新以补建分支版本。',
       'error.treeInconsistent': '当前显示的分支路径与保存的分支树不一致，请刷新对话后重试。',
-      'composer.nativeBusy': '正在使用会话代理重新生成，请稍候，或停止当前回合。',
-      'composer.branchBusy': '正在更新分支或重新生成，请稍候。',
+      'composer.branchBusy': '正在更新分支或直接重生成，请稍候。',
       'error.branchFlush': '版本已经切换，但无法确认会话日志已写入磁盘；刷新后可能回退。',
       'error.generationLost': '重新生成的结果没有保存；生成过程可能被中断。',
       'error.recoveryPending': '一次中断的原生重新生成未能自动完成恢复。请刷新对话；如果仍然存在，先检查会话日志再进行分支操作。',
@@ -1463,8 +1461,13 @@ window.__ModuleLoader__.load({
       const lastGenerationError = useRef(null)
       const nativePending = state.generation?.pending === true && state.generation?.mode === 'native'
       const generationPending = state.generation?.pending === true
+      // Native regeneration runs on the ordinary DSH agent loop, which already
+      // supports the stock busy composer (queue or steer). Leave the input,
+      // permission picker, attachment button, and Stop control to DSH. Only a
+      // branch mutation (edit/switch/delete/visibility) or the direct-model
+      // fallback, which bypasses that loop, needs the temporary block.
       const composerBusyReason = nativePending
-        ? t('composer.nativeBusy')
+        ? undefined
         : generationPending || state.pending !== null
           ? t('composer.branchBusy')
           : undefined
