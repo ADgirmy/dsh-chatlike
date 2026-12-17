@@ -983,11 +983,6 @@ export function createExchangeRecord(input) {
   return parseExchangeRecord(record)
 }
 
-/** Stable host message id for one user prompt version. */
-export function branch1MessageId(branch1) {
-  return branch1?.messageId ?? `chatlike-user:${branch1?.id}`
-}
-
 /** Stable host message id for one assistant reply version. */
 export function branch2MessageId(branch2) {
   return branch2?.messageId ?? `chatlike-assistant:${branch2?.id}`

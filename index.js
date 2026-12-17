@@ -2,8 +2,9 @@
 //
 // Branch variants live in one conversation. Selecting, editing or regenerating
 // a version materializes the selected path as real appended DSH turns: each
-// prompt and reply version stores its own host message id, text, timestamp and
-// usage, so native copy, feedback, fork, navigation, time and token accounting
+// reply version keeps its own host message id, text, timestamp and usage, while
+// every prompt replay gets a fresh user-message id (DSH keys input contexts by
+// that id). Native copy, feedback, fork, navigation, time and token accounting
 // all see the selected version. Superseded and shadowed turns stay in the
 // append-only log and are hidden from the model surface by path-switch carriers.
 // The client still renders the switchers and a time overlay from branch metadata.
@@ -33,7 +34,6 @@ import {
   addBranch2,
   answerAnchorOfTurn,
   applyVariantContent,
-  branch1MessageId,
   branch1IndexOf,
   branch2MessageId,
   branch2IndexOf,
@@ -1194,16 +1194,43 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     const table = writable ? await getExchangeTable() : undefined
     const messageMap = {}
     const seenTurns = new Set()
+    let repairedDuplicatePrompt = false
 
     if (writable && table !== undefined && !busy && pendingNativeOperations(log.events, sessionId).length === 0) {
       try {
         await withSessionLock(sessionId, async () => {
           await ensureTreeLocked({ sessionId, table, index, messages })
+          // Older materializations reused a prompt's host message id for every
+          // replay. DSH's conversation reader keeps one input-message context
+          // per data.id, so a repeated id merges the new visible user bubble
+          // into the old one and it can disappear. Replay the earliest such
+          // target with fresh prompt ids; this also heals existing logs.
+          const promptUseCounts = new Map()
+          for (const event of log.events) {
+            if (event.type !== 'user/message' || event.surfaceOp !== 'append') continue
+            const id = event.data?.id
+            if (typeof id !== 'string') continue
+            promptUseCounts.set(id, (promptUseCounts.get(id) ?? 0) + 1)
+          }
+          const duplicatedPrompt = messages.find(message => (
+            message.role === 'user' && (promptUseCounts.get(message.messageId) ?? 0) > 1
+          ))
+          if (duplicatedPrompt !== undefined && typeof agent?.session?.append === 'function') {
+            const target = await table.get(exchangeKey(sessionId, duplicatedPrompt.seq))
+            if (target?.sessionId === sessionId) {
+              const repair = await syncDescendantsLocked({ sessionId, agent, table, target })
+              if (repair.warnings.length > 0) {
+                logWarn(ctx, `[${PLUGIN_ID}] duplicated prompt id repair reported: ${repair.warnings.join(', ')}`)
+              }
+              repairedDuplicatePrompt = true
+            }
+          }
         })
       } catch (error) {
         logWarn(ctx, `[${PLUGIN_ID}] could not refresh branch anchors during state: ${errorText(error)}`)
       }
     }
+    if (repairedDuplicatePrompt) return state(sessionId)
 
     for (const prompt of messages) {
       if (prompt.role !== 'user' || seenTurns.has(prompt.turn)) continue
@@ -1655,7 +1682,11 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       if (promptWrite === undefined) {
         throw new HttpError(409, 'tree-inconsistent', 'A replayed turn is missing its prompt write.')
       }
-      promptWrite.data.id = branch1MessageId(branch1)
+      // DSH's conversation reader keys an input-message context by its data.id
+      // for the whole session. Reusing a prompt id from a hidden replay would
+      // merge the new user bubble into that old context (and make it vanish),
+      // so every prompt replay keeps the fresh UUID assigned by
+      // buildReplayWrites. The active branch1 records that new id below.
       replaceWriteText(promptWrite, branch1.text)
       if (isVirtualAnswerMessageId(record.assistantMessageId)) {
         if (branch2.text.trim() === '') continue
