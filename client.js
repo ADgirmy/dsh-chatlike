@@ -176,6 +176,7 @@ window.__ModuleLoader__.load({
 [class*="_actions"]:has(.dshcl-branch-group){opacity:1!important}
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-unfinished-tag){opacity:1!important}
+[data-dshcl-reveal="1"] [class*="_actions"]{opacity:1!important}
 /* Host message actions are flex: lift the switcher left of copy/feedback, after the user clock. */
 [data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
 .dshcl-actions{display:inline-flex;align-items:center;gap:2px}
@@ -1558,6 +1559,9 @@ window.__ModuleLoader__.load({
 
         const patch = () => {
           for (const root of sessionRoots(sessionId)) {
+            for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
+              marked.removeAttribute('data-dshcl-reveal')
+            }
             for (const row of root.querySelectorAll('[data-chat-turn]')) {
               if (row.hasAttribute('data-chat-group-key')) continue
               const turn = Number(row.getAttribute('data-chat-turn'))
@@ -1580,6 +1584,27 @@ window.__ModuleLoader__.load({
                 }
               }
               markElement(group, hasLeaf && !visibleLeaf)
+            }
+            // DSH fades an action row when its message has another visible
+            // message after it. Its selectors also count DOM rows that this
+            // plugin hid with [hidden], and its state-based last-response
+            // check still sees superseded turns. Restore only the real visible
+            // endpoints: the last visible message/tail and the last visible
+            // user or steering prompt. Other messages keep the native fade.
+            const visible = [...root.querySelectorAll(
+              '[data-chat-flow-key]:not([data-chat-group-key]):not([data-chat-flow-kind="turn-process"])',
+            )].filter((item) => (
+              item.closest('[hidden]') === null
+              && item.getAttribute('data-chat-flow-kind') !== null
+            ))
+            if (visible.length === 0) continue
+            visible[visible.length - 1].setAttribute('data-dshcl-reveal', '1')
+            for (let index = visible.length - 1; index >= 0; index -= 1) {
+              const kind = visible[index].getAttribute('data-chat-flow-kind')
+              if (kind === 'user' || kind === 'steering') {
+                visible[index].setAttribute('data-dshcl-reveal', '1')
+                break
+              }
             }
           }
         }
@@ -1604,6 +1629,9 @@ window.__ModuleLoader__.load({
           observer.disconnect()
           if (frame !== 0) cancelAnimationFrame(frame)
           for (const root of sessionRoots(sessionId)) {
+            for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
+              marked.removeAttribute('data-dshcl-reveal')
+            }
             for (const marker of root.querySelectorAll('[data-dshcl-hidden]')) {
               marker.removeAttribute('data-dshcl-hidden')
               marker.hidden = marker.getAttribute('data-dshcl-was-hidden') === '1'

@@ -363,6 +363,133 @@ test('native regeneration does not block the DSH composer while direct or branch
   assert.equal(block, undefined)
 })
 
+test('only real visible endpoints are force-revealed after hidden old turns are marked', () => {
+  class FakeElement {
+    constructor(attrs) {
+      this.attrs = { ...attrs }
+      this.hidden = false
+      this.parent = null
+    }
+
+    getAttribute(name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null }
+    hasAttribute(name) { return Object.hasOwn(this.attrs, name) }
+    setAttribute(name, value) { this.attrs[name] = String(value) }
+    removeAttribute(name) { delete this.attrs[name] }
+    closest(selector) {
+      assert.equal(selector, '[hidden]')
+      for (let current = this; current !== null; current = current.parent) {
+        if (current.hidden === true) return current
+      }
+      return null
+    }
+  }
+  const root = {
+    attrs: { 'data-conversation-session': 'session-x' },
+    children: [],
+    hidden: false,
+    parent: null,
+    getAttribute(name) { return this.attrs[name] ?? null },
+    querySelectorAll(selector) {
+      if (selector === '[data-chat-turn]' || selector === '[data-chat-flow-key]:not([data-chat-group-key]):not([data-chat-flow-kind="turn-process"])') {
+        return this.children.filter(child => child.getAttribute('data-chat-turn') !== null)
+      }
+      if (selector === '[data-chat-group-key]') return []
+      if (selector === '[data-dshcl-reveal]') return this.children.filter(child => child.hasAttribute('data-dshcl-reveal'))
+      if (selector === '[data-dshcl-hidden]') return this.children.filter(child => child.hasAttribute('data-dshcl-hidden'))
+      throw new Error(`unexpected selector: ${selector}`)
+    },
+  }
+  const add = (turn, kind) => {
+    const item = new FakeElement({
+      'data-chat-turn': String(turn),
+      'data-chat-flow-key': `${turn}-${kind}`,
+      'data-chat-flow-kind': kind,
+    })
+    item.parent = root
+    root.children.push(item)
+    return item
+  }
+  add(1, 'user')
+  add(1, 'assistant-step')
+  add(1, 'turn-tail')
+  add(2, 'user')
+  add(2, 'assistant-step')
+  add(2, 'turn-tail')
+  add(3, 'user')
+  add(3, 'turn-tail')
+  add(4, 'user')
+  add(4, 'turn-tail')
+  const document = {
+    body: { nodeType: 1 },
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-conversation-session]')
+      return [root]
+    },
+  }
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const cleanups = []
+  react.useEffect = (callback) => {
+    const cleanup = callback()
+    if (typeof cleanup === 'function') cleanups.push(cleanup)
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document,
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame() { return 1 },
+    cancelAnimationFrame() {},
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const patcher = registrations.find(item => item.key === 'conversation.input.overlay').value.component
+  const controller = {
+    get: () => ({
+      writable: true, busy: false, pending: null, generation: null, error: null,
+      hiddenTurns: [3, 4], messages: {},
+    }),
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    async load() {},
+  }
+  patcher({
+    sessionId: 'session-x',
+    controller,
+    notice: { get: () => null, set() {} },
+    t: key => key,
+    useSession: () => false,
+    getComposerBlocks: undefined,
+  })
+  const revealed = root.children.filter(child => child.hasAttribute('data-dshcl-reveal'))
+    .map(child => `${child.getAttribute('data-chat-turn')}:${child.getAttribute('data-chat-flow-kind')}`)
+  assert.deepEqual(revealed, ['2:user', '2:turn-tail'])
+  assert.equal(root.children.find(child => child.getAttribute('data-chat-turn') === '3').hidden, true)
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-reveal')), false)
+  assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-hidden')), false)
+})
+
 test('turn-tail fallback finds the numeric turn and switches unfinished reply versions', async () => {
   const react = {
     Fragment: Symbol('Fragment'),
