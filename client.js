@@ -31,11 +31,8 @@ window.__ModuleLoader__.load({
       'edit.saving': 'Saving...',
       'delete.title': 'Delete',
       'delete.scope': 'What to delete',
-      'delete.unit.answer': 'answer version',
-      'delete.unit.questionAnswer': 'question + answer version',
-      'delete.unit.prompt': 'prompt',
-      'delete.option.onlyWithUnit': 'Only this {unit}',
-      'delete.option.subtreeWithUnit': 'This {unit} and all its later messages',
+      'delete.option.current': 'Delete this message',
+      'delete.option.currentAndDependents': 'Delete this message and its dependent messages',
       'delete.warning': 'This cannot be undone.',
       'delete.deleting': 'Deleting...',
       'delete.unflushed': 'The current version was removed from this view, but DSH could not confirm its deletion was saved to disk. It may return after a reload or restart.',
@@ -116,11 +113,8 @@ window.__ModuleLoader__.load({
       'edit.saving': '保存中…',
       'delete.title': '删除',
       'delete.scope': '删除范围',
-      'delete.unit.answer': '回答版本',
-      'delete.unit.questionAnswer': '提问+回答版本',
-      'delete.unit.prompt': '提问',
-      'delete.option.onlyWithUnit': '仅删除当前{unit}',
-      'delete.option.subtreeWithUnit': '删除当前{unit}及其所有后续消息',
+      'delete.option.current': '删除当前消息',
+      'delete.option.currentAndDependents': '删除当前以及后续依赖消息',
       'delete.warning': '删除后无法撤销。',
       'delete.deleting': '删除中…',
       'delete.unflushed': '当前版本已从当前视图移除，但无法确认已写入磁盘；刷新页面或重启后可能恢复。',
@@ -210,10 +204,10 @@ window.__ModuleLoader__.load({
 .dshcl-delete-options{display:grid;gap:8px;margin:8px 0 12px;padding:10px 12px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;min-width:0}
 .dshcl-delete-options legend{padding:0 4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
 .dshcl-delete-options[disabled]{opacity:.6}
-.dshcl-delete-option{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.dshcl-delete-options .dshcl-delete-option{display:flex;align-items:flex-start;gap:8px;cursor:pointer;user-select:none}
 .dshcl-delete-options[disabled] .dshcl-delete-option{cursor:default}
+.dshcl-delete-options .dshcl-delete-option *{cursor:inherit}
 .dshcl-delete-option input{flex:none;margin:3px 0 0;accent-color:var(--dsw-alias-brand-primary)}
-.dshcl-delete-option-copy{display:grid;gap:2px;min-width:0}
 .dshcl-delete-option-title{color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.45}
 .dshcl-error{margin:10px 0 0!important;color:var(--dsw-alias-state-error-primary)!important}
 .dshcl-dialog-footer{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:14px}
@@ -1182,20 +1176,10 @@ window.__ModuleLoader__.load({
       }
       const startDelete = () => {
         if (locked || info.canDelete !== true) return
-        const answerVersions = typeof info.answerVersionCount === 'number'
-          ? info.answerVersionCount
-          : info.branch2?.total
-        const hasAnswer = info.hasAnswer === true
-        const unitKey = !hasAnswer
-          ? 'delete.unit.prompt'
-          : answerVersions === 1
-            ? 'delete.unit.questionAnswer'
-            : 'delete.unit.answer'
         dialog.set({
           kind: 'delete',
           sessionId,
           turn: info.turn,
-          unitKey,
           reload: () => controller.load(true),
           submit: (mode) => controller.deleteTurn(info.turn, mode),
         })
@@ -1339,20 +1323,10 @@ window.__ModuleLoader__.load({
       }
       const startDelete = () => {
         if (locked || info.canDelete !== true) return
-        const answerVersions = typeof info.answerVersionCount === 'number'
-          ? info.answerVersionCount
-          : info.branch2?.total
-        const hasAnswer = info.hasAnswer === true
-        const unitKey = !hasAnswer
-          ? 'delete.unit.prompt'
-          : answerVersions === 1
-            ? 'delete.unit.questionAnswer'
-            : 'delete.unit.answer'
         dialog.set({
           kind: 'delete',
           sessionId,
           turn,
-          unitKey,
           reload: () => controller.load(true),
           submit: (mode) => controller.deleteTurn(turn, mode),
         })
@@ -1748,9 +1722,6 @@ window.__ModuleLoader__.load({
         void saveEdit()
       }
 
-      const deleteUnit = active?.kind === 'delete' && active.unitKey !== undefined
-        ? t(active.unitKey)
-        : t('delete.unit.answer')
       const deleteConfirmDisabled = busy || deleteMode === null
       const deleteConfirmLabel = busy ? t('delete.deleting') : t('action.deleteTurn')
       const editCaution = active?.kind === 'edit' && active.role === 'user'
@@ -1825,7 +1796,9 @@ window.__ModuleLoader__.load({
             disabled: busy,
           },
             h('legend', null, t('delete.scope')),
-            h('div', { className: 'dshcl-delete-option' },
+            h('label', {
+              className: 'dshcl-delete-option',
+            },
               h('input', {
                 id: 'dshcl-delete-mode-only',
                 type: 'radio',
@@ -1836,14 +1809,11 @@ window.__ModuleLoader__.load({
                 'aria-labelledby': 'dshcl-delete-only-title',
                 onChange: () => { setDeleteMode('only') },
               }),
-              h('label', {
-                htmlFor: 'dshcl-delete-mode-only',
-                className: 'dshcl-delete-option-copy',
-              },
-                h('span', { id: 'dshcl-delete-only-title', className: 'dshcl-delete-option-title' }, t('delete.option.onlyWithUnit', { unit: deleteUnit })),
-              ),
+              h('span', { id: 'dshcl-delete-only-title', className: 'dshcl-delete-option-title' }, t('delete.option.current')),
             ),
-            h('div', { className: 'dshcl-delete-option' },
+            h('label', {
+              className: 'dshcl-delete-option',
+            },
               h('input', {
                 id: 'dshcl-delete-mode-subtree',
                 type: 'radio',
@@ -1854,12 +1824,7 @@ window.__ModuleLoader__.load({
                 'aria-labelledby': 'dshcl-delete-subtree-title',
                 onChange: () => { setDeleteMode('subtree') },
               }),
-              h('label', {
-                htmlFor: 'dshcl-delete-mode-subtree',
-                className: 'dshcl-delete-option-copy',
-              },
-                h('span', { id: 'dshcl-delete-subtree-title', className: 'dshcl-delete-option-title' }, t('delete.option.subtreeWithUnit', { unit: deleteUnit })),
-              ),
+              h('span', { id: 'dshcl-delete-subtree-title', className: 'dshcl-delete-option-title' }, t('delete.option.currentAndDependents')),
             ),
           ),
           completed ? null : h('p', { id: 'dshcl-delete-warning', className: 'dshcl-warning' }, t('delete.warning')),

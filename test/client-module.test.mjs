@@ -79,8 +79,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('notice.deletedVersion'))
   assert.ok(enKeys.includes('notice.deletedSubtree'))
   assert.ok(enKeys.includes('edit.save'))
-  assert.ok(enKeys.includes('delete.option.onlyWithUnit'))
-  assert.ok(enKeys.includes('delete.unit.answer'))
+  assert.ok(enKeys.includes('delete.option.current'))
+  assert.ok(enKeys.includes('delete.option.currentAndDependents'))
   assert.ok(enKeys.includes('delete.scope'))
   assert.ok(enKeys.includes('error.visibilityFailed'))
   assert.ok(enKeys.includes('error.visibilityFlush'))
@@ -106,11 +106,15 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(en['action.deleteTurn'], 'Delete')
   assert.equal(en['edit.save'], 'Save')
   assert.equal(en['delete.title'], 'Delete')
+  assert.equal(en['delete.option.current'], 'Delete this message')
+  assert.equal(en['delete.option.currentAndDependents'], 'Delete this message and its dependent messages')
   assert.equal(zh['action.hideTurn'], '隐藏')
   assert.equal(zh['action.showTurn'], '显示')
   assert.equal(zh['action.deleteTurn'], '删除')
   assert.equal(zh['edit.save'], '保存')
   assert.equal(zh['delete.title'], '删除')
+  assert.equal(zh['delete.option.current'], '删除当前消息')
+  assert.equal(zh['delete.option.currentAndDependents'], '删除当前以及后续依赖消息')
   assert.ok(en['edit.caution.user'].includes('Saving'))
   assert.ok(zh['edit.caution.user'].includes('保存后'))
   for (const removed of [
@@ -136,12 +140,21 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
     'delete.confirmChoose',
     'delete.confirmOnlyWithUnit',
     'delete.confirmSubtreeWithUnit',
+    'delete.unit.answer',
+    'delete.unit.questionAnswer',
+    'delete.unit.prompt',
+    'delete.option.onlyWithUnit',
+    'delete.option.subtreeWithUnit',
   ]) {
     assert.equal(Object.hasOwn(en, removed), false, `en should not contain ${removed}`)
     assert.equal(Object.hasOwn(zh, removed), false, `zh should not contain ${removed}`)
   }
   assert.match(source, /title: label,/)
   assert.doesNotMatch(source, /title: editTitle|title: regenerateTitle|title: hideTitle|title: deleteTitle/)
+  assert.ok(source.includes('.dshcl-delete-options .dshcl-delete-option *{cursor:inherit}'))
+  assert.equal(source.includes("htmlFor: 'dshcl-delete-mode-only'"), false)
+  assert.equal(source.includes("htmlFor: 'dshcl-delete-mode-subtree'"), false)
+  assert.equal(source.includes('dshcl-delete-option-copy'), false)
 
   assert.deepEqual(registrations.map(item => [item.key, item.value.options.id]), [
     ['conversation.chat.user-actions', 'chatlike'],
