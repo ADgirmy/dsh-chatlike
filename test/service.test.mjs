@@ -2818,12 +2818,14 @@ test('a queued DSH busy-composer message attaches below the regenerated reply', 
 
 test('a permission-change next-step notice does not leave the conversation busy', async () => {
   const harness = createHarness()
-  harness.sourceAgent.inbox.nextStep.push({
-    id: 'approval-notice',
-    role: 'user',
-    content: [{ type: 'text', text: 'The user changed the approval policy.' }],
-    source: { kind: 'user-approval' },
-  })
+  for (const kind of ['user-approval', 'working-directory', 'cua-inputs-released', 'schedule', 'cordis-host-runner']) {
+    harness.sourceAgent.inbox.nextStep.push({
+      id: `${kind}-notice`,
+      role: 'user',
+      content: [{ type: 'text', text: 'passive context notice' }],
+      source: { kind },
+    })
+  }
   const state = await getState(harness, 's1')
   assert.equal(state.status, 200)
   assert.equal(state.json.busy, false)
@@ -2832,7 +2834,7 @@ test('a permission-change next-step notice does not leave the conversation busy'
   })
   assert.equal(edit.status, 200)
   assert.equal(edit.json.kind, 'branch2')
-  assert.equal(harness.sourceAgent.inbox.nextStep.length, 1)
+  assert.equal(harness.sourceAgent.inbox.nextStep.length, 5)
 })
 
 test('a passive next-step notice is ignored but a pending user steer still blocks branch work', async () => {
@@ -2846,6 +2848,11 @@ test('a passive next-step notice is ignored but a pending user steer still block
   const edit = await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'blocked' })
   assert.equal(edit.status, 409)
   assert.equal(edit.json.code, 'busy')
+
+  const scheduled = createHarness()
+  scheduled.sourceAgent.inbox.nextTurn.push({ id: 'scheduled', role: 'user', content: [], source: { kind: 'schedule' } })
+  const scheduledState = await getState(scheduled, 's1')
+  assert.equal(scheduledState.json.busy, true)
 })
 
 test('editing a hidden reply stays available and creates a visible sibling', async () => {
