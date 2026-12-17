@@ -260,8 +260,14 @@ function sourceSelection(ctx, agent, events) {
 
 function hasPendingInput(agent) {
   const nextTurn = Array.isArray(agent?.inbox?.nextTurn) ? agent.inbox.nextTurn.length : 0
-  const nextStep = Array.isArray(agent?.inbox?.nextStep) ? agent.inbox.nextStep.length : 0
-  return nextTurn + nextStep > 0
+  if (nextTurn > 0) return true
+  // DSH's permission switcher calls agent.inject() while idle to leave a
+  // user-approval notice for the next model step. Such passive context (and
+  // other non-user next-step injections) does not start a turn, so counting
+  // it as pending input leaves the session busy forever after a permission
+  // change. Only a user-authored steer is a real pending input.
+  return Array.isArray(agent?.inbox?.nextStep)
+    && agent.inbox.nextStep.some(message => message?.source?.kind === 'user')
 }
 
 function exchangeKey(sessionId, userSeq) {
