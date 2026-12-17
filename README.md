@@ -10,7 +10,7 @@
 
 1. 在 DSH 中打开 **插件（Plugins）**。
 2. 点击 **添加插件（Add plugin）** → **安装第三方插件（Install a third-party plugin）**。
-3. 输入 `@adgirmy/dsh-chatlike`，确认安装并启用 Chatlike。
+3. 输入 `dsh-chatlike`，确认安装并启用 Chatlike。
 4. 如果界面提示需要重启，请重启 DSH；之后刷新当前对话页面。
 
 安装器也支持输入 Git 仓库地址、tarball，或本地包目录／压缩包的绝对路径。
@@ -20,13 +20,13 @@
 下面的命令适用于由 CLI 管理的 profile，例如 `web`：
 
 ```sh
-dsh plugin --profile web add @adgirmy/dsh-chatlike
+dsh plugin --profile web add dsh-chatlike
 ```
 
 移除：
 
 ```sh
-dsh plugin --profile web remove @adgirmy/dsh-chatlike
+dsh plugin --profile web remove dsh-chatlike
 ```
 
 名为 `desktop` 的 profile 归 DSH Desktop 管理，不能通过 CLI 的 `dsh plugin` 修改；请使用桌面应用里的插件页安装。其它 profile 请把 `web` 换成对应的 profile 名。
@@ -102,7 +102,7 @@ Tested on DSH `0.3.0-rc.3`; package compatibility ranges are in `engines` in `pa
 
 1. Open **Plugins** in DSH.
 2. Choose **Add plugin** → **Install a third-party plugin**.
-3. Enter `@adgirmy/dsh-chatlike`, then install and enable Chatlike.
+3. Enter `dsh-chatlike`, then install and enable Chatlike.
 4. Restart DSH if prompted, then refresh the current conversation page.
 
 The installer also accepts a Git repository URL, a tarball, or the absolute path to a local package directory or archive.
@@ -112,13 +112,13 @@ The installer also accepts a Git repository URL, a tarball, or the absolute path
 For a profile managed by the DSH CLI, such as `web`:
 
 ```sh
-dsh plugin --profile web add @adgirmy/dsh-chatlike
+dsh plugin --profile web add dsh-chatlike
 ```
 
 Remove it with:
 
 ```sh
-dsh plugin --profile web remove @adgirmy/dsh-chatlike
+dsh plugin --profile web remove dsh-chatlike
 ```
 
 The `desktop` profile belongs to DSH Desktop and cannot be managed with `dsh plugin`; use the Plugins page in the desktop app instead. For another CLI profile, replace `web` with its name.

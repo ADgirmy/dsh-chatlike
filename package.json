@@ -1,11 +1,8 @@
 {
-  "name": "@adgirmy/dsh-chatlike",
+  "name": "dsh-chatlike",
   "version": "0.9.7",
   "author": "adgirmy",
   "license": "MIT",
-  "publishConfig": {
-    "access": "public"
-  },
   "homepage": "https://github.com/ADgirmy/dsh-chatlike#readme",
   "bugs": {
     "url": "https://github.com/ADgirmy/dsh-chatlike/issues"

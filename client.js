@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@adgirmy/dsh-chatlike',
+  id: 'dsh-chatlike',
   factory(require) {
     const React = require('react')
     const h = React.createElement

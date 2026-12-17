@@ -30,7 +30,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   }
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
   assert.ok(loaded)
-  assert.equal(loaded.id, '@adgirmy/dsh-chatlike')
+  assert.equal(loaded.id, 'dsh-chatlike')
 
   const plugin = loaded.factory(() => reactStub())
   assert.equal(typeof plugin.apply, 'function')
