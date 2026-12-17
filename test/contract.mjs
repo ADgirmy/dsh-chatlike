@@ -17,7 +17,8 @@ import {
   variantProjection,
 } from '../logic.js'
 import { buildReplayWrites } from '../native.js'
-import { messageUsageFromSummary, zeroUsageLike } from '../index.js'
+import { isChatlikeRemovalOperation, messageUsageFromSummary, zeroUsageLike } from '../index.js'
+import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
 
 const installRoot = path.resolve(process.env.DSH_INSTALL_DIR, '..')
 const load = relative => import(pathToFileURL(path.join(installRoot, relative)).href)
@@ -684,6 +685,43 @@ testContract('a replayed turn keeps the exact token usage shown by DSH', () => {
     event(17, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
   ]
   assert.deepEqual(deriveTurnTokenUsage(replayed), summary)
+})
+
+testContract('a leaf snapshot rebuilds into a clean standalone conversation log', () => {
+  const events = fixtureWithTail()
+  const snapshot = findLeafSnapshot(events, 'a2')
+  assert.equal(snapshot.seq, 12)
+  assert.deepEqual(snapshot.nodes, [2, 3, 4, 9, 10])
+  const writes = buildCleanConversationWrites({
+    events,
+    snapshot,
+    startSeq: 0,
+    baseTurn: 1,
+    operationId: 'export-contract',
+  })
+  const log = []
+  appendReplay(log, writes)
+  validateSessionLog(header('exported-version'), log, undefined, undefined, [])
+  assert.equal(writes.some(write => write.type === 'assistant/message'
+    && write.data.message.id === 'a2'), false)
+  assert.equal(JSON.stringify(log).includes('third prompt'), false)
+  assert.equal(JSON.stringify(log).includes('second answer'), true)
+  assert.equal(log.filter(item => item.type === 'turn/end').length, 2)
+})
+
+testContract('only a plugin-manager removal requests the pre-uninstall export', () => {
+  assert.equal(isChatlikeRemovalOperation({
+    phase: 'started', reason: 'remove', target: 'dsh-chatlike',
+  }), true)
+  assert.equal(isChatlikeRemovalOperation({
+    phase: 'settled', reason: 'remove', target: 'dsh-chatlike',
+  }), false)
+  assert.equal(isChatlikeRemovalOperation({
+    phase: 'started', reason: 'plugin', target: 'include:dsh-chatlike',
+  }), false)
+  assert.equal(isChatlikeRemovalOperation({
+    phase: 'started', reason: 'remove', target: 'some-other-plugin',
+  }), false)
 })
 
 function testContract(name, fn) {

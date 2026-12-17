@@ -151,6 +151,15 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 - 在隐藏版本与同轮未隐藏版本之间切换时，切换会追加 show 或 hide 投影，但不会删除隐藏记录；切回仍保持原来的隐藏状态。
 - 旧后代仍留在日志和存储中，只是不在表面上。以后切回旧版本时，它们会被再次作为真实回合重放出来。当前表面上只保留选中路径进入模型上下文。
 
+## 卸载前的独立会话导出（最后一道防线）
+
+- 只有通过 DSH 插件管理器发起的卸载（其内部是 `removeBundle`）才会触发。普通禁用、热重载、直接删除插件文件，或 DSH 启动时插件已不存在，都不会触发；按确认的方案不提供手动导出按钮。
+- 卸载操作开始时，插件在异步卸载清理中等待自动导出完成，再让卸载继续。它会扫描 `dsh_chatlike` 的 `exchanges` 表中**所有含 Chatlike 版本历史的会话**；没有分支的普通会话不复制。
+- 对每个有版本历史的会话，枚举版本树的所有叶子路径（每个提问版本、回答版本逐层选择，直到没有后续轮次的最终回答）。每个叶子路径创建一条新的普通 DSH 会话，放进源会话所在工作区，标题为“原会话标题 · 版本 N”。叶子路径数量可能很大，每个叶子都会生成一个窗口。
+- 新会话的日志从该叶子第一次成为当前可见版本时的已完成回合快照重建：只包含该路径当前表面的用户/助手消息、步骤和配对工具消息，使用全新的消息 id，不包含被替换的旧分支、路径切换载体、变体/隐藏记录或 Chatlike 插件记录。源会话保持不变。
+- 如果某个叶子版本找不到已完成快照（例如没有可读回答事件的纯虚拟未完成分支），会跳过并写警告。某个版本导出失败也只记录警告后继续，插件卸载仍会完成。
+- 这是尽力而为的最后一道防线：如果卸载清理中进程被杀或 DSH 退出，可能只留下部分导出会话；卸载完成后没有手动入口或自动续跑。
+
 ## 行为
 
 - **会话日志只追加**：分支版本和当前文本主要以真实 DSH 回合重放到表面；旧表面由路径切换载体遮蔽。隐藏通过 hide/show message projection 表达；原生重生成使用官方 surface 遮蔽、正式提示和新回合，并在遮蔽前追加操作日志、结束后追加结算日志。原始事件不改写。旧的文本变体投影仍保留，用于兼容升级前已有记录以及版本隐藏。
@@ -178,7 +187,7 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 11. **文件附件不原生流式**：带文件附件的提问退回直接重生成；图片可重送并会被重新规范化/存储；提示中的多个文本块合并为一个文本块重提交。
 12. **目标回答格式**：成功完成的原生回合必须以一个可用正文文本块结束；已完成回合遇到工具专用、空正文或多正文块最终回答时仍会失败并回滚，已发生的工具副作用不会撤销。生成期间被停止或出错不走这条回滚路径，而是保留为未完成版本。
 13. **压缩/非常规轮次**：压缩、并行改写、forked 轮次或其他非常规结构不在当前保证范围内；可能回滚或留下需要人工处理的结构。
-14. **禁用/卸载**：message projection 定义保留到当前进程结束；路径切换载体、隐藏/恢复记录和重放回合都是普通会话事件，禁用后仍留在日志里。禁用/卸载后分支按钮消失，当前已物化的路径仍是真实消息，但不能切换版本，旧的隐藏轮次也可能重新出现；版本隐藏依赖本插件的投影，在 DSH 重启后没有本插件时隐藏内容会重新可读。不要在操作进行中重载或禁用；如果存在未结算的原生操作日志，恢复要等插件重新启用并再次加载会话时才会发生。
+14. **禁用/非插件管理器卸载**：message projection 定义保留到当前进程结束；路径切换载体、隐藏/恢复记录和重放回合都是普通会话事件，禁用后仍留在日志里。普通禁用、热重载、直接删插件文件或 DSH 启动时插件已不存在，都不会走卸载导出；分支按钮消失，当前已物化的路径仍是真实消息，但不能切换版本，旧的隐藏轮次也可能重新出现；版本隐藏依赖本插件的投影，在 DSH 重启后没有本插件时隐藏内容会重新可读。不要在操作进行中重载或禁用；如果存在未结算的原生操作日志，恢复要等插件重新启用并再次加载会话时才会发生。
 15. **旧版本分支会话**：0.1.x 创建的分支会话仍是普通侧边栏会话，本版本不删除也不合并，需要手动清理。
 16. **没有页面内点击验收**：Host/Client 槽位、路由、事件格式、真实 surface 校验和控制器测试通过，但本环境没有浏览器控制或截图能力；真实页面的切换渲染、回答下方的隐藏/删除按钮、用户侧隐藏标记、未完成轮次尾部操作区与“未完成”标记、保留失败提示、禁用状态与焦点恢复、删除方式单选、合并后的版本分组、滚动、停止和后代复制仍需手动验证。
 17. **宿主动作行样式耦合**：隐藏标记常显依赖宿主动作行的 CSS 结构和 `data-action-ongoing` 属性（版本切换器也依赖宿主动作行 CSS 结构）；宿主修改动作行样式或名称后可能需要适配。
@@ -191,12 +200,13 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 24. **DSH Session auto-resume 与本插件恢复没有专门联动**：当前 profile 没有启用 DSH 的 `Session auto-resume`。如果以后启用它，DSH 可能在重启后自动恢复会话并追加续跑轮次；本插件会在首次加载状态时对账，但两者的执行顺序、续跑消息是否应该成为恢复路径的后续，尚未验证。DSH 自动续跑追加的 `user/message` 使用 `source.kind = "session-auto-resume"`，不是普通 `user`；当前分支树只把普通用户提问建为分支节点，所以自动续跑回合不会成为版本节点，它之后的人工提问也不会把它当作父节点。如果本插件在 DSH auto-resume 之前回滚并追加了 `turn/end`，DSH 也可能因此跳过续跑。不要用 DSH auto-resume 来替代插件的分支恢复，启用前应先测试两者的组合。
 25. **直接模型重生成不在崩溃日志中**：配置为直接生成（例如带文件附件）时，插件不创建原生会话轮次。进程在这类生成过程中退出，旧分支树保持原状，但这次尝试和内存中的部分文本无法恢复，也不会生成未完成版本；只有原生流式路径会写操作日志。
 26. **崩溃阶段测试是日志级模拟**：测试构造了重启后的会话日志（操作记录、遮蔽载体、临时回合、DSH 的 `interrupted` 闭合、重放前缀、已写入的交换记录和失败的 flush/旧键删除）并覆盖各阶段，没有自动启动并强制杀死真实 DSH Host 进程；真实强制退出的持久性依赖 DSH 的 flush/fsync 和上面的日志恢复路径。
+27. **卸载导出的触发与覆盖面**：导出依赖插件管理器先发出 remove 操作事件，再由 Cordis 在卸载时等待异步清理。它不覆盖普通禁用、直接删文件、DSH 未运行时删除或插件启动失败后的卸载；按确认的方案没有手动入口。导出失败不会阻止卸载，也不会在卸载后自动重试；进程在清理中被杀可能只留下部分导出窗口。没有可用已完成快照的纯虚拟未完成分支不会生成窗口。导出会为**每个**叶子路径新建一个会话，叶子组合很多时窗口数可能很多。
 
 ## 兼容性与验证
 
 - DSH `0.3.0-rc.3`（desktop profile），插件版本 `0.9.0`。
 - 自己实现依赖 DSH 内部接口：`sessionController.prompt`、surface-replace、`agent.phase` 轮次同步、会话消息投影、存储域、插件日志记录（`appendPluginRecord`）和槽位 owner 的 `TurnLocation` 结构；DSH 升级后可能需要适配。
-- 当前测试：115 个逻辑、路由和 Client 模块测试通过；11 个针对真实 DSH surface 校验器和 token-meter 的契约检查通过，包括原生操作日志记录、未完成错误回合及其重放、隐藏/恢复投影、子树删除载体、分支/原生载体、路径切换加后代复制、失败回滚、工具配对重放，以及重放回合的 DSH token 用量保持。新增测试还覆盖真实消息正文/回答稳定消息 id/版本创建时间的物化、提问重放的新消息 id、旧重复 id 的自愈、旧回合隐藏、切换时先隐藏被替换后缀避免重复闪烁，以及未完成回合尾部的回答版本切换。
+- 当前测试：119 个逻辑、路由和 Client 模块测试通过；13 个针对真实 DSH surface 校验器和 token-meter 的契约检查通过，包括原生操作日志记录、未完成错误回合及其重放、隐藏/恢复投影、子树删除载体、分支/原生载体、路径切换加后代复制、失败回滚、工具配对重放，以及重放回合的 DSH token 用量保持。新增测试还覆盖真实消息正文/回答稳定消息 id/版本创建时间的物化、提问重放的新消息 id、旧重复 id 的自愈、旧回合隐藏、切换时先隐藏被替换后缀避免重复闪烁、叶子版本路径枚举、干净独立会话快照构建、卸载触发识别、完整卸载导出模拟，以及未完成回合尾部的回答版本切换。
 - 发布包注册 Host 条目 `dsh-chatlike`，并注册 Client 的 user-actions、assistant-actions、turn-tail、弹窗和隐藏行槽位；安装后请在插件页及插槽查看器中确认它们实际处于 active 状态。
 - 建议先在新建的小对话里测试：停止普通生成和分支重新生成、确认未完成版本保留且可编辑/重试；再测试原生重新生成过程中强制退出/重启后，重新打开会话能否恢复为回答版本、未完成版本或旧路径；然后测试隐藏一个版本并切到同轮其它版本、恢复隐藏版本、分别测试两种删除方式（含同轮多版本和后续消息），最后检查更早轮次的后续消息是否随父版本隐藏并能随旧版本恢复。不要在重要长对话中首次尝试，也不要在生成或切换期间收起重启、重载或禁用插件。
 - 如果页面上的按钮或文案没有出现，刷新当前的 DSH Web GUI 页面。
@@ -357,6 +367,15 @@ The fallback bypasses the agent loop and tools, stores only the final text as a 
 - Switching between a hidden and an unhidden version at the same turn appends a show or hide projection without deleting the recorded hidden state; switching back restores the previous state.
 - Old descendants remain in the log and storage, just off-surface. Switching back replays them again as real turns. Only the selected path enters the model context.
 
+## Standalone conversation export before uninstall (last-resort safety net)
+
+- This triggers only when DSH Plugin Manager removes the plugin (internally `removeBundle`). Plain disable, hot reload, deleting the plugin files directly, or starting DSH with the plugin already absent do not trigger it; per the confirmed design there is no manual export button.
+- When the removal operation starts, the plugin waits for the automatic export inside its asynchronous unload cleanup before the removal continues. It scans `dsh_chatlike`'s `exchanges` table for **every Session with Chatlike version history**; unbranched ordinary Sessions are not copied.
+- For each versioned Session it enumerates every leaf path of the version tree (choose a question version and answer version at each level until a final reply with no later turns). Every leaf becomes a new ordinary DSH Session in the source Session's workspace, titled “original title · 版本 N”. The number of leaves can be large, and each leaf produces a window.
+- The new Session's log is rebuilt from the completed-turn snapshot where that leaf first became the visible current version: only that path's current user/assistant messages, steps and paired tool messages are replayed with fresh message ids, without superseded branches, path-switch carriers, variant/hide records or Chatlike plugin records. The source Session is unchanged.
+- If a leaf has no completed snapshot (for example a purely virtual unfinished branch with no readable reply event), it is skipped with a warning. A failed export of one version also logs a warning and continues; the plugin still uninstalls.
+- This is a best-effort last resort: if the process dies or DSH exits during the unload export, only some exported Sessions may remain; after uninstall there is no manual entry and no automatic resume.
+
 ## Behavior
 
 - **Append-only log**: the active version's text is mainly on the surface as real replayed DSH turns; old surface regions are replaced by path-switch carriers. Hiding uses hide/show message projections; native regeneration uses official surface replacement, the official prompt path, and a new turn, with an operation journal appended before the mask and a settlement appended at the end. Original events are never rewritten. Legacy text-version projections remain installed for records created before this change and for version hiding.
@@ -384,7 +403,7 @@ The fallback bypasses the agent loop and tools, stores only the final text as a 
 11. **File-attached prompts have no native stream**: they fall back to direct regeneration. Images are supported and re-normalized/stored. Multiple prompt text blocks are collapsed into one.
 12. **Native final answer format**: a successfully completed native turn must end with one usable body text block; completed turns with tool-only, empty, or multi-block final answers still fail and roll back, and completed tool side effects are not undone. Turns stopped or errored during generation take the unfinished-version path instead of this rollback.
 13. **Compaction/exotic turns**: compaction, parallel rewrites, forked turns, or other unusual structures are not guaranteed; operations may fail/rollback or leave structures needing manual repair.
-14. **Disable/uninstall**: the message projection definition remains for this process; path-switch carriers, hide/show records, and replayed turns are ordinary session events and remain in the log. Disabling removes branch controls, but the currently materialized path remains as real messages. Version hiding depends on this plugin's projection, so after a DSH restart without the plugin hidden content is readable again. Do not reload/disable mid-operation; an unsettled native operation journal is recovered only after the plugin is enabled again and the session is loaded.
+14. **Disable/non-Plugin-Manager uninstall**: the message projection definition remains for this process; path-switch carriers, hide/show records, and replayed turns are ordinary session events and remain in the log. Plain disable, hot reload, deleting the plugin files directly, or starting DSH with the plugin already absent do not run the uninstall export; branch controls disappear, but the currently materialized path remains as real messages. Version hiding depends on this plugin's projection, so after a DSH restart without the plugin hidden content is readable again. Do not reload/disable mid-operation; an unsettled native operation journal is recovered only after the plugin is enabled again and the session is loaded.
 15. **Old 0.1.x branch sessions**: sessions created as branches by 0.1.x are ordinary sidebar sessions and are neither deleted nor merged; clean them up manually.
 16. **No in-page click-through acceptance**: host/client slots, routes, event shapes, real surface validation, and controllers are tested, but this environment has no browser control or screenshots. Real-page switching rendering, hide/delete controls under replies, the hidden marker on user messages, turn-tail fallback controls and the Unfinished marker, preservation-failure notices, disabled states and focus restoration, the delete-mode radio choice, merged version grouping, scrolling, Stop, and descendant copying still need manual verification.
 17. **Host action-row styling coupling**: keeping the hidden and unfinished markers visible relies on the host action row's CSS structure and the `data-action-ongoing` attribute (version switchers rely on the host action row CSS structure too); a host styling change may require adaptation.
@@ -397,12 +416,13 @@ The fallback bypasses the agent loop and tools, stores only the final text as a 
 24. **DSH Session auto-resume is not integrated with this recovery**: the current profile does not enable DSH `Session auto-resume`. If enabled later, DSH may restore a session after restart and append a continuation turn before or after this plugin's reconciliation. Their execution order and whether the continuation belongs under the recovered path have not been verified. A DSH auto-resume continuation is a `user/message` with `source.kind = "session-auto-resume"`, not ordinary `user`; the branch tree currently creates branch nodes only for ordinary user prompts, so the continuation is not a version node and a later human prompt does not parent through it. If this plugin rolls back and appends a `turn/end` before auto-resume acts, DSH may also skip the continuation. Do not use DSH auto-resume as a replacement for branch recovery; test the combination first.
 25. **Direct model regeneration is outside the crash journal**: when direct generation is used (for example with file-attached prompts), no native session turn is created. If the process exits during it, the old branch tree remains intact, but the attempt and in-memory partial text cannot be recovered and no unfinished version is created; only the native streaming path writes the operation journal.
 26. **Crash-phase tests are log-level simulations**: tests construct post-restart logs (operation records, mask carriers, temporary turns, DSH `interrupted` closers, replay prefixes, written exchange records, and failed flush/old-key deletes) and cover each phase; they do not automatically start and kill a real DSH Host process. Real forced-exit durability depends on DSH flush/fsync and the recovery path above.
+27. **Uninstall-export trigger and coverage**: export relies on Plugin Manager emitting its remove operation first and Cordis awaiting the asynchronous cleanup during unload. It does not cover plain disable, direct file deletion, removal while DSH is not running, or uninstall after plugin startup failure; there is no manual entry, as confirmed. Export failures do not block uninstall and are not retried after removal; killing the process during cleanup can leave only some exported windows. A purely virtual unfinished branch with no completed snapshot gets no window. Export creates **one Session per leaf path**, so many leaf combinations can create many windows.
 
 ## Compatibility and verification
 
 - DSH `0.3.0-rc.3` (desktop profile); plugin version `0.9.0`.
 - The implementation depends on internal DSH surfaces: `sessionController.prompt`, surface replacement, `agent.phase` turn sync, message projections, storage domains, plugin log records (`appendPluginRecord`), and the `TurnLocation` slot-owner structure. A DSH upgrade may require changes.
-- 115 logic, route, and Client module tests pass; 11 contract checks against the real DSH surface validator and token-meter pass, including the native operation journal record, an unfinished error turn and its replay, the hide/restore projection, subtree delete carriers, branch/native carriers, path switching with descendant copies, rollback, paired-tool replay, and token-usage preservation across a replayed turn. Added tests also cover materialized text/stable reply ids/branch timestamp, fresh ids on prompt replay, self-healing duplicate prompt ids, hiding superseded turns, optimistic suffix hiding during a switch, and the answer-version switcher at the turn tail for unfinished replies.
+- 119 logic, route, and Client module tests pass; 13 contract checks against the real DSH surface validator and token-meter pass, including the native operation journal record, an unfinished error turn and its replay, the hide/restore projection, subtree delete carriers, branch/native carriers, path switching with descendant copies, rollback, paired-tool replay, and token-usage preservation across a replayed turn. Added tests also cover materialized text/stable reply ids/branch timestamp, fresh ids on prompt replay, self-healing duplicate prompt ids, hiding superseded turns, optimistic suffix hiding during a switch, leaf-version path enumeration, clean standalone snapshot building, removal-trigger detection, a full export simulation, and the answer-version switcher at the turn tail for unfinished replies.
 - The package registers Host entry `dsh-chatlike` and Client slots for user-actions, assistant-actions, turn-tail, dialog, and hidden rows; confirm their actual active state in Plugin Manager and the Slot inspector after installation.
 - Test first in a new, small conversation: stop an ordinary generation and a branch regeneration and confirm the unfinished version remains editable and retryable; force-exit/restart during native regeneration and verify that reopening the session recovers an answer version, an unfinished version, or the old path; then hide one version and switch to sibling versions, restore it, try both delete modes with sibling versions and later messages, and check that earlier turns' descendants hide with the parent version and return with the old version. Do not try this first on an important long conversation, and do not restart/reload/disable the plugin during an operation that you are not prepared to test.
 - If controls or copy do not appear, refresh the DSH Web GUI page.

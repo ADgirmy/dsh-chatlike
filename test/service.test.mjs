@@ -14,11 +14,13 @@ import {
   hiddenPairsOf,
   indexEvents,
   isActivePairHidden,
+  leafVersionPaths,
   maxTurnOf,
   parseExchangeRecord,
   projectVariantData,
   shadowCarrier,
 } from '../logic.js'
+import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
 
 function event(seq, type, data, extra = {}) {
   return { seq, time: seq, type, data, ...extra }
@@ -344,6 +346,8 @@ function createHarness(options = {}) {
   const llmCalls = []
   const nativeRequests = []
   const cleanups = []
+  const createdSessions = []
+  const operationListeners = new Map()
   let nativeTurns = 0
   const sourceSelection = { provider: 'p', model: 'm', reasoningEffort: 'high' }
   const llmFactory = options.llm ?? functionStream('regenerated answer')
@@ -564,12 +568,29 @@ function createHarness(options = {}) {
     },
     agents: { get: id => agents.get(id) },
     sessionController: {
+      async create(request) {
+        const id = request.sessionId
+        const header = makeHeader(id, {
+          cwd: request.cwd ?? 'C:/work',
+          ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }),
+        })
+        const session = makeSession(header, [])
+        makeAgent(session)
+        createdSessions.push(request)
+        return { sessionId: id, ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }) }
+      },
       async resolveAgent(id) {
         const agent = agents.get(id)
         if (agent !== undefined) return { agent }
         return { error: { code: 'session-not-found', message: `session not found: ${id}` } }
       },
       ...(options.native === true ? { prompt: nativePrompt } : {}),
+    },
+    sessionTitle: {
+      rename(session, title) {
+        session.title = title
+        return { title, eventSeq: session.events.length }
+      },
     },
     attachments: {
       async readImage(ref) {
@@ -587,6 +608,18 @@ function createHarness(options = {}) {
 
   const ctx = {
     get: name => services[name],
+    on(name, listener) {
+      const list = operationListeners.get(name)
+      if (list === undefined) operationListeners.set(name, [listener])
+      else list.push(listener)
+      return () => {
+        const current = operationListeners.get(name) ?? []
+        operationListeners.set(name, current.filter(entry => entry !== listener))
+      }
+    },
+    emit(name, payload) {
+      for (const listener of operationListeners.get(name) ?? []) listener(payload)
+    },
     effect(fn) {
       const cleanup = fn()
       if (typeof cleanup === 'function') cleanups.push(cleanup)
@@ -606,6 +639,7 @@ function createHarness(options = {}) {
     recordKeyHistory,
     llmCalls,
     nativeRequests,
+    createdSessions,
     table,
     sourceSession,
     sourceAgent,
@@ -4005,4 +4039,75 @@ test('state heals prompts left with duplicate message ids by an older replay', a
     promptUseCounts.set(event.data.id, (promptUseCounts.get(event.data.id) ?? 0) + 1)
   }
   for (const [id] of prompts) assert.equal(promptUseCounts.get(id), 1)
+})
+
+test('a leaf snapshot rebuilds only its selected path without branch carriers', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a2', text: 'edited second answer' })
+  const record = harness.records.get('s1:9')
+  const editedAnswer = record.branch1s[0].branch2s.find(branch2 => branch2.kind === 'edit')
+  const snapshot = findLeafSnapshot(harness.sourceSession.events, editedAnswer.messageId)
+  assert.ok(snapshot)
+  const writes = buildCleanConversationWrites({
+    events: harness.sourceSession.events,
+    snapshot,
+    startSeq: 0,
+    baseTurn: 1,
+    operationId: 'export-test',
+  })
+  assert.equal(writes.filter(write => write.type === 'turn/start').length, 2)
+  assert.deepEqual(
+    writes
+      .filter(write => write.type === 'assistant/message')
+      .map(write => write.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('')),
+    ['first answer', 'edited second answer'],
+  )
+  const serialized = JSON.stringify(writes)
+  assert.equal(serialized.includes('third prompt'), false)
+})
+
+test('disabling Chatlike does not trigger the uninstall export', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await getState(harness, 's1')
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'edited first answer' })
+  const leafCount = leafVersionPaths([...harness.records.values()]).length
+  assert.equal(leafCount, 2)
+  harness.ctx.emit('plugin-manager/operation', {
+    phase: 'started', reason: 'plugin', target: 'include:dsh-chatlike',
+  })
+  await harness.cleanups[0]()
+  assert.equal(harness.createdSessions.length, 0)
+})
+
+test('plugin-manager removal exports every leaf version as a clean ordinary Session', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  await getState(harness, 's1')
+  await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'edited first answer' })
+  const leafCount = leafVersionPaths([...harness.records.values()]).length
+  assert.equal(leafCount, 2)
+  const sourceEventsBefore = harness.sourceSession.events.length
+  harness.ctx.emit('plugin-manager/operation', {
+    phase: 'started', reason: 'remove', target: 'dsh-chatlike',
+  })
+  await harness.cleanups[0]()
+  assert.equal(harness.createdSessions.length, leafCount)
+  assert.equal(harness.sourceSession.events.length, sourceEventsBefore)
+  const exportedSessions = harness.createdSessions
+    .map(request => harness.sessions.get(request.sessionId))
+  assert.equal(new Set(exportedSessions.map(session => session.title)).size, leafCount)
+  for (const session of exportedSessions) {
+    assert.equal(session.title.includes('版本 '), true)
+    const exportedEvents = session.events
+    assert.equal(exportedEvents.some(event => event.type.startsWith('plugin:dsh-chatlike/')), false)
+    assert.equal(exportedEvents.some(event => event.surfaceOp?.op === 'replace'), false)
+  }
+  assert.deepEqual(
+    exportedSessions
+      .map(session => session.events
+        .filter(event => event.type === 'assistant/message')
+        .map(event => event.data.message.content
+          .filter(block => block.type === 'text').map(block => block.text).join('')))
+      .sort((left, right) => left.length - right.length),
+    [['edited first answer'], ['first answer', 'second answer', 'third answer']],
+  )
 })

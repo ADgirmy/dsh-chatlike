@@ -998,6 +998,51 @@ export function activeBranch2Of(branch1) {
   return branch1?.branch2s?.find(entry => entry.id === branch1.activeBranch2Id)
 }
 
+/**
+ * Enumerate every complete conversation version in one branch tree: a path
+ * chooses one branch1 and one of its branch2s per exchange, then continues
+ * through the child exchange owned by that branch2. A path is complete when
+ * the chosen branch2 has no child exchange.
+ * @param records - every exchange record of one Session.
+ * @returns leaf paths, each an array of branch choices from root to leaf.
+ */
+export function leafVersionPaths(records) {
+  const childrenByParent = new Map()
+  for (const record of records) {
+    const parent = record?.parentBranch2Id
+    if (typeof parent !== 'string') continue
+    const children = childrenByParent.get(parent)
+    if (children === undefined) childrenByParent.set(parent, [record])
+    else children.push(record)
+  }
+  const roots = records.filter(record => typeof record?.parentBranch2Id !== 'string')
+  const leaves = []
+  const visit = (record, path, seen) => {
+    if (seen.has(record.id)) return
+    const branch1s = Array.isArray(record.branch1s) ? record.branch1s : []
+    for (const branch1 of branch1s) {
+      const branch2s = Array.isArray(branch1?.branch2s) ? branch1.branch2s : []
+      for (const branch2 of branch2s) {
+        const choice = {
+          exchangeId: record.id,
+          branch1Id: branch1.id,
+          branch2Id: branch2.id,
+          branch2MessageId: branch2.messageId,
+        }
+        const next = [...path, choice]
+        const children = childrenByParent.get(branch2.id) ?? []
+        if (children.length === 0) {
+          leaves.push(next)
+          continue
+        }
+        for (const child of children) visit(child, next, new Set([...seen, record.id]))
+      }
+    }
+  }
+  for (const root of roots) visit(root, [], new Set())
+  return leaves
+}
+
 /** 0-based index of the active branch1, or -1. */
 export function branch1IndexOf(exchange) {
   return exchange.branch1s.findIndex(entry => entry.id === exchange.activeBranch1Id)

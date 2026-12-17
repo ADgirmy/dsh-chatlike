@@ -52,6 +52,7 @@ import {
   isActivePairHidden,
   isPluginCarrier,
   isVirtualAnswerMessageId,
+  leafVersionPaths,
   messageContentOf,
   mergeExchangeVersions,
   nonTextCount,
@@ -72,6 +73,7 @@ import {
   textBlockCount,
   visibilityTargetsForExchange,
 } from './logic.js'
+import { buildCleanConversationWrites, findLeafSnapshot } from './exporting.js'
 import {
   buildReplayWrites,
   findPromptEvent,
@@ -150,6 +152,13 @@ function logWarn(ctx, message) {
   } catch {
     // Logging is diagnostic only and must never affect a route response.
   }
+}
+
+/** The plugin manager announces a bundle removal before it unloads its rows. */
+export function isChatlikeRemovalOperation(operation) {
+  return operation?.phase === 'started'
+    && operation.reason === 'remove'
+    && operation.target === 'dsh-chatlike'
 }
 
 function errorStatus(code) {
@@ -3698,7 +3707,147 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     return { ...result, hiddenTurns: finalState.hiddenTurns, state: finalState }
   }
 
-  function dispose() {
+  function sourceTitleOf(events) {
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const title = events[i].type === 'session/title' ? events[i].data?.title : undefined
+      if (typeof title === 'string' && title.trim() !== '') return title.trim()
+    }
+    return `${PLUGIN_ID} exported version`
+  }
+
+  /**
+   * Last-resort preservation before the plugin is removed: every leaf path of
+   * every versioned Session becomes its own ordinary DSH Session. We rebuild a
+   * clean transcript (no superseded branches, path-switch carriers or plugin
+   * records) from a snapshot where that leaf was the visible conversation.
+   */
+  async function exportVersionsForUninstall() {
+    const table = await getExchangeTable()
+    const recordsBySession = new Map()
+    for (const [, record] of table.entries()) {
+      if (record === null || typeof record !== 'object' || typeof record.sessionId !== 'string') continue
+      const list = recordsBySession.get(record.sessionId)
+      if (list === undefined) recordsBySession.set(record.sessionId, [record])
+      else list.push(record)
+    }
+    const controller = ctx.get('sessionController')
+    const workspaceRegistry = ctx.get('workspaceRegistry')
+    const agents = ctx.get('agents')
+    const titleService = ctx.get('sessionTitle')
+    if (typeof controller?.create !== 'function') {
+      logWarn(ctx, `${PLUGIN_ID}: uninstall export skipped: sessionController.create is unavailable.`)
+      return { exported: [], skipped: recordsBySession.size }
+    }
+    let workspaces = []
+    try {
+      if (typeof workspaceRegistry?.list === 'function') workspaces = workspaceRegistry.list()
+    } catch (error) {
+      logWarn(ctx, `${PLUGIN_ID}: uninstall export could not list workspaces: ${errorText(error)}`)
+    }
+    const exported = []
+    let skipped = 0
+    for (const [sessionId, records] of recordsBySession) {
+      let leaves
+      try {
+        leaves = leafVersionPaths(records)
+      } catch (error) {
+        logWarn(ctx, `${PLUGIN_ID}: uninstall export could not enumerate "${sessionId}": ${errorText(error)}`)
+        continue
+      }
+      if (leaves.length <= 1) continue
+      let log
+      try {
+        log = await readLog(ctx, sessionId)
+      } catch (error) {
+        skipped += leaves.length
+        logWarn(ctx, `${PLUGIN_ID}: uninstall export could not read Session "${sessionId}": ${errorText(error)}`)
+        continue
+      }
+      const events = log.events
+      const sourceTitle = sourceTitleOf(events)
+      let workspace = workspaces.find(entry => Array.isArray(entry?.sessionIds)
+        && entry.sessionIds.includes(sessionId))
+      if (workspace === undefined && typeof workspaceRegistry?.resolveByPath === 'function'
+        && typeof log.header.cwd === 'string') {
+        try { workspace = await workspaceRegistry.resolveByPath(log.header.cwd) } catch { /* optional */ }
+      }
+      let ordinal = 0
+      for (const path of leaves) {
+        const leaf = path[path.length - 1]
+        const snapshot = findLeafSnapshot(events, leaf.branch2MessageId)
+        if (snapshot === undefined) {
+          skipped += 1
+          logWarn(ctx, `${PLUGIN_ID}: uninstall export skipped a version of "${sessionId}" because no completed snapshot exists.`)
+          continue
+        }
+        ordinal += 1
+        const session = `session-${randomUUID()}`
+        try {
+          const request = { sessionId: session, ...(log.header.agentPreset === undefined ? {} : { agentPreset: log.header.agentPreset }) }
+          if (workspace !== undefined) request.workspaceId = workspace.id
+          else if (typeof log.header.cwd === 'string') request.cwd = log.header.cwd
+          await controller.create(request)
+          let agent = agents?.get?.(session)
+          if (agent === undefined && typeof controller.resolveAgent === 'function') {
+            const resolved = await controller.resolveAgent(session)
+            if (resolved?.agent !== undefined) agent = resolved.agent
+          }
+          if (agent?.session === undefined) throw new Error('the exported Session did not become writable')
+          const before = typeof agent.session.snapshotEvents === 'function'
+            ? agent.session.snapshotEvents()
+            : await agent.session.readEvents()
+          const writes = buildCleanConversationWrites({
+            events,
+            snapshot,
+            startSeq: nextSeqOf(before),
+            baseTurn: lastTurnOf(before) + 1,
+            operationId: `chatlike-export:${leaf.branch2Id}`,
+          })
+          if (writes.length === 0) throw new Error('the version snapshot produced no messages')
+          const sourceIndex = indexEvents(events.filter(event => event.seq <= snapshot.seq))
+          for (const write of writes) {
+            if (write.type !== 'assistant/message' || typeof write.replayOf !== 'number') continue
+            const originalUsage = sourceIndex.bySeq.get(write.replayOf)?.data?.usage
+            if (originalUsage !== undefined) write.data.usage = structuredClone(originalUsage)
+          }
+          appendReplayWrites(agent.session, writes)
+          const synced = syncAgentTurn(agent, maxWriteTurn(writes))
+          if (synced === 'unavailable') logWarn(ctx, `${PLUGIN_ID}: uninstall export could not re-point the agent loop for "${session}".`)
+          const title = `${sourceTitle.slice(0, 80)} · 版本 ${ordinal}`
+          try {
+            if (typeof titleService?.rename === 'function') titleService.rename(agent.session, title)
+          } catch (error) {
+            logWarn(ctx, `${PLUGIN_ID}: uninstall export could not title "${session}": ${errorText(error)}`)
+          }
+          if (typeof runtime.flush === 'function') {
+            try {
+              const flushed = await runtime.flush(agent.session)
+              if (flushed?.flushed !== true) logWarn(ctx, `${PLUGIN_ID}: uninstall export could not flush "${session}".`)
+            } catch (error) {
+              logWarn(ctx, `${PLUGIN_ID}: uninstall export could not flush "${session}": ${errorText(error)}`)
+            }
+          }
+          exported.push({ sourceSessionId: sessionId, sessionId: session, title })
+        } catch (error) {
+          skipped += 1
+          logWarn(ctx, `${PLUGIN_ID}: uninstall export failed for a version of "${sessionId}": ${errorText(error)}`)
+        }
+      }
+    }
+    return { exported, skipped }
+  }
+
+  async function dispose(options = {}) {
+    if (options.uninstall === true) {
+      try {
+        const report = await exportVersionsForUninstall()
+        if (report.exported.length > 0 && typeof ctx.logger?.info === 'function') {
+          ctx.logger.info(`${PLUGIN_ID}: exported ${report.exported.length} version conversation(s) before uninstall.`)
+        }
+      } catch (error) {
+        logWarn(ctx, `${PLUGIN_ID}: uninstall export failed before the plugin was removed: ${errorText(error)}`)
+      }
+    }
     for (const entry of generations.values()) {
       try {
         entry.controller?.abort()
@@ -3884,7 +4033,17 @@ export function apply(ctx) {
     })
   }
   const service = createService(ctx, runtime)
-  ctx.effect(() => () => service.dispose(), `${PLUGIN_ID}: branch state`)
+  let uninstallRequested = false
+  if (typeof ctx.on === 'function') {
+    try {
+      ctx.on('plugin-manager/operation', (operation) => {
+        if (isChatlikeRemovalOperation(operation)) uninstallRequested = true
+      })
+    } catch (error) {
+      logWarn(ctx, `${PLUGIN_ID}: could not watch for plugin removal: ${errorText(error)}`)
+    }
+  }
+  ctx.effect(() => () => service.dispose({ uninstall: uninstallRequested }), `${PLUGIN_ID}: branch state`)
   const webServer = ctx.get('webServer')
   if (webServer === undefined || webServer === null) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)

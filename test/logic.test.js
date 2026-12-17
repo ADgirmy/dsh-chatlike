@@ -22,6 +22,7 @@ import {
   indexEvents,
   isActivePairHidden,
   isBusyEvents,
+  leafVersionPaths,
   maxTurnOf,
   mergeExchangeVersions,
   messageContentOf,
@@ -696,4 +697,37 @@ test('subtree deletion plans every later visible turn and protects the system he
     () => planSubtreeDelete(surface, 99, index),
     error => error.code === 'nothing-to-delete',
   )
+})
+
+test('leaf version paths enumerate every complete branch combination exactly once', () => {
+  const records = [
+    {
+      id: 'root',
+      parentBranch2Id: null,
+      branch1s: [
+        { id: 'q1', branch2s: [{ id: 'a1', messageId: 'm-a1' }, { id: 'a2', messageId: 'm-a2' }] },
+        { id: 'q2', branch2s: [{ id: 'a3', messageId: 'm-a3' }] },
+      ],
+    },
+    {
+      id: 'child',
+      parentBranch2Id: 'a2',
+      branch1s: [{
+        id: 'q3',
+        branch2s: [{ id: 'a4', messageId: 'm-a4' }, { id: 'a5', messageId: 'm-a5' }],
+      }],
+    },
+    {
+      id: 'grand',
+      parentBranch2Id: 'a4',
+      branch1s: [{ id: 'q4', branch2s: [{ id: 'a6', messageId: 'm-a6' }] }],
+    },
+  ]
+  const paths = leafVersionPaths(records)
+  assert.deepEqual(
+    paths.map(path => path.map(choice => choice.branch2Id)),
+    [['a1'], ['a2', 'a4', 'a6'], ['a2', 'a5'], ['a3']],
+  )
+  assert.deepEqual(paths.map(path => path.at(-1).branch2MessageId), ['m-a1', 'm-a6', 'm-a5', 'm-a3'])
+  assert.equal(leafVersionPaths([{ id: 'one', parentBranch2Id: null, branch1s: [] }]).length, 0)
 })

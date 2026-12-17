@@ -32,6 +32,7 @@
     "index.js",
     "logic.js",
     "native.js",
+    "exporting.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
