@@ -374,6 +374,24 @@ export function hiddenTurns(events) {
   return [...turns].sort((a, b) => a - b)
 }
 
+/** Turns explicitly removed by a delete carrier; branch shadows are not included. */
+export function deletedTurns(events) {
+  const turns = new Set()
+  for (const event of events) {
+    if (event.type !== 'user/message') continue
+    const source = event.data?.source
+    if (source?.kind !== SOURCE_KIND || source?.op !== DELETE_OP) continue
+    if (Array.isArray(source.deletedTurns)) {
+      for (const value of source.deletedTurns) {
+        if (typeof value === 'number' && Number.isInteger(value) && value > 0) turns.add(value)
+      }
+    } else if (typeof source.deleteTurn === 'number' && Number.isInteger(source.deleteTurn) && source.deleteTurn > 0) {
+      turns.add(source.deleteTurn)
+    }
+  }
+  return [...turns].sort((a, b) => a - b)
+}
+
 /** Superseded version rows hidden in addition to the masked turn paths. */
 export function supersededTurns(events) {
   const turns = new Set()
