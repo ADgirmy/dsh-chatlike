@@ -165,6 +165,7 @@ export const Config = Schema.object({
   chatModeOnly: Schema.boolean().default(false).volatile(),
   confirmRegenerate: Schema.boolean().default(false).volatile(),
   confirmContinue: Schema.boolean().default(false).volatile(),
+  assistantImageInsertionEnabled: Schema.boolean().default(false).volatile(),
   assistantImageTextEnabled: Schema.boolean().default(true).volatile(),
   assistantImageText: Schema.string().default('[image]').volatile(),
 })
@@ -1383,9 +1384,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const assistantHasText = assistantContent !== undefined
         && assistantEditableRegion(assistantContent) !== undefined
         && assistantText.trim() !== ''
-      const assistantHasRegenerableText = assistantContent !== undefined
-        && textBlockCount(assistantContent) === 1
-        && assistantText.trim() !== ''
+      const assistantHasRegenerableText = assistantCanRegenerateContent(assistantContent)
       let exchange
       if (writable && closed && anchor !== undefined) {
         const key = exchangeKey(sessionId, prompt.seq)
@@ -1528,6 +1527,26 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       text: extractText(content),
       textBlocks: textBlockCount(content),
     }
+  }
+
+  /** Whether a reply can be regenerated without reordering protected blocks. */
+  function assistantCanRegenerateContent(content) {
+    if (!Array.isArray(content) || extractText(content).trim() === '') return false
+    if (textBlockCount(content) === 1) return true
+    return content.some(block => block?.type === 'image')
+      && assistantEditableRegion(content) !== undefined
+  }
+
+  /**
+   * Replace a regenerated answer while keeping the editable-region invariant.
+   * A single text block is updated in place (preserving surrounding blocks);
+   * a reply split by inserted images has its whole text/image region replaced
+   * by the new reply text.
+   */
+  function regeneratedAssistantContent(content, text) {
+    if (assistantEditableRegion(content) === undefined) return undefined
+    if (textBlockCount(content) <= 1) return replaceTextContent(content, text)
+    return replaceAssistantEditableBlocks(content, [{ type: 'text', text }])
   }
 
   async function exchangeForPair({ table, sessionId, prompt, closing }) {
@@ -3811,7 +3830,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
-          content: replaceTextContent(closingContent, partialText),
+          content: regeneratedAssistantContent(closingContent, partialText),
           now: Date.now(),
         })
       } else {
@@ -3819,7 +3838,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
-          content: replaceTextContent(closingContent, partialText),
+          content: regeneratedAssistantContent(closingContent, partialText),
           now: Date.now(),
         })
       }
@@ -3904,7 +3923,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
             id: randomUUID(),
             text: answer,
             kind: 'regenerate',
-            content: replaceTextContent(closingContent, answer),
+            content: regeneratedAssistantContent(closingContent, answer),
             now: Date.now(),
           })
         } else {
@@ -3912,7 +3931,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
             id: randomUUID(),
             text: answer,
             kind: 'regenerate',
-            content: replaceTextContent(closingContent, answer),
+            content: regeneratedAssistantContent(closingContent, answer),
             now: Date.now(),
           })
         }
@@ -3988,12 +4007,12 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       } else {
         validatePair({ prompt, closing, closed, item, role: 'assistant', action: 'regenerate' })
         const text = contentForRole(closing)
-        if (text.textBlocks !== 1 || text.text.trim() === '') {
+        if (!assistantCanRegenerateContent(text.content)) {
           throw new HttpError(409, 'not-available', 'This reply does not have a single regenerable text block.')
         }
       }
       const answerText = contentForRole(closing)
-      if (!retryFromPrompt && (answerText.textBlocks !== 1 || answerText.text.trim() === '')) {
+      if (!retryFromPrompt && !assistantCanRegenerateContent(answerText.content)) {
         throw new HttpError(409, 'not-available', 'This reply does not have a single regenerable text block.')
       }
       const promptText = contentForRole(prompt)

@@ -5160,6 +5160,10 @@ test('Chatlike settings are validated volatile values with safe image-mapping de
   assert.equal(selected.confirmContinue.get(), false)
   assert.equal(Config({ confirmContinue: true }).confirmContinue.get(), true)
   assert.throws(() => Config({ confirmContinue: 'yes' }))
+  assert.equal(typeof selected.assistantImageInsertionEnabled.get, 'function')
+  assert.equal(selected.assistantImageInsertionEnabled.get(), false)
+  assert.equal(Config({ assistantImageInsertionEnabled: true }).assistantImageInsertionEnabled.get(), true)
+  assert.throws(() => Config({ assistantImageInsertionEnabled: 'yes' }))
   assert.equal(typeof selected.assistantImageTextEnabled.get, 'function')
   assert.equal(selected.assistantImageTextEnabled.get(), true)
   assert.equal(Config({ assistantImageTextEnabled: false }).assistantImageTextEnabled.get(), false)
@@ -5303,7 +5307,7 @@ test('ordered assistant blocks can place a new image between text and remain edi
   assert.equal(firstContent[2].attachment.name, 'middle.png')
   assert.equal(firstContent[3].text, 'after')
   assert.equal(first.json.state.messages.a1.canEdit, true)
-  assert.equal(first.json.state.messages.a1.canRegenerate, false)
+  assert.equal(first.json.state.messages.a1.canRegenerate, true)
 
   const id = assistantIdOf(first.json.state.messages)
   const attachment = firstContent[2].attachment
@@ -5342,6 +5346,62 @@ test('ordered assistant blocks can place a new image between text and remain edi
   assert.equal(imageOnly.status, 400)
   assert.equal(imageOnly.json.code, 'empty')
   assert.equal(harness.sourceSession.events.length, before)
+})
+
+test('a continued reply with an inserted image remains regenerable', async () => {
+  let calls = 0
+  const harness = createHarness({
+    llm: () => (async function* chunks() {
+      calls += 1
+      yield { type: 'text-delta', index: 0, text: calls === 1 ? ' continued' : 'regenerated answer' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const attachments = harness.ctx.get('attachments')
+  attachments.admitPromptContent = async (parts) => parts.map((part, index) => ({
+    type: 'image',
+    attachment: {
+      attachmentId: `continued-image-${index}`, mediaType: part.mediaType,
+      bytes: 3, width: 1, height: 1, ...(part.name === undefined ? {} : { name: part.name }),
+    },
+  }))
+  await getState(harness, 's1')
+  const first = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: 'before\n\nafter',
+    blocks: [
+      { type: 'text', text: 'before' },
+      { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'middle.png' },
+      { type: 'text', text: 'after' },
+    ],
+  })
+  assert.equal(first.status, 200)
+  const id = Object.entries(first.json.state.messages)
+    .find(([, message]) => message.role === 'assistant')?.[0]
+  assert.ok(id)
+  assert.equal(first.json.state.messages[id].canRegenerate, true)
+
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: id })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.ok, true)
+  const continued = await waitForGeneration(harness, 's1')
+  assert.equal(continued.json.generation.pending, false)
+  assert.equal(continued.json.generation.error, undefined)
+  assert.equal(continued.json.messages[id].text, 'before\n\nafter continued')
+  assert.deepEqual(continued.json.messages[id].content.map(block => block.type),
+    ['reasoning', 'text', 'image', 'text'])
+  assert.equal(continued.json.messages[id].canRegenerate, true)
+
+  const regenerated = await post(harness, 'regenerate', { sessionId: 's1', messageId: id })
+  assert.equal(regenerated.status, 200)
+  assert.equal(regenerated.json.ok, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages[id].text, 'regenerated answer')
+  assert.deepEqual(finished.json.messages[id].content.map(block => block.type), ['reasoning', 'text'])
+  assert.equal(finished.json.messages[id].canRegenerate, true)
+  const record = harness.records.get('s1:3')
+  assert.equal(record.branch1s[0].branch2s.at(-1).kind, 'regenerate')
 })
 
 test('DeepSeek model requests map assistant image blocks to [image] text without mutating history', () => {

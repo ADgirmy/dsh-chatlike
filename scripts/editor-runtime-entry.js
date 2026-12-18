@@ -1,4 +1,4 @@
-import { Editor } from '@tiptap/core'
+import { Editor, getMarkRange } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { CodeBlock } from '@tiptap/extension-code-block'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
@@ -155,4 +155,5 @@ const DshImage = Image.extend({
 export {
   Editor, StarterKit, DshCodeBlock, DshImage, Mathematics,
   Table, TableCell, TableHeader, TableRow, TaskItem, TaskList,
+  getMarkRange,
 }

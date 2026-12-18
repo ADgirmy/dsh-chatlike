@@ -329,6 +329,37 @@ test('continuation keeps completed content, drops unresolved tool calls, and app
   ], new Set()), [{ type: 'reasoning', text: 'only reasoning' }])
 })
 
+test('continuation preserves image/text order and appends after a trailing image', () => {
+  const image = { type: 'image', attachment: { attachmentId: 'continued-image' } }
+  const withImageInMiddle = [
+    { type: 'reasoning', text: 'thinking' },
+    { type: 'text', text: 'before' },
+    image,
+    { type: 'text', text: 'after' },
+  ]
+  assert.deepEqual(appendContinuationBlocks(withImageInMiddle, [
+    { type: 'reasoning', text: ' more' },
+    { type: 'text', text: ' continued' },
+  ]), [
+    { type: 'reasoning', text: 'thinking more' },
+    { type: 'text', text: 'before' },
+    image,
+    { type: 'text', text: 'after continued' },
+  ])
+  assert.deepEqual(appendContinuationBlocks([
+    { type: 'reasoning', text: 'thinking' },
+    { type: 'text', text: 'before' },
+    image,
+  ], [
+    { type: 'text', text: 'continued after image' },
+  ]), [
+    { type: 'reasoning', text: 'thinking' },
+    { type: 'text', text: 'before' },
+    image,
+    { type: 'text', text: 'continued after image' },
+  ])
+})
+
 test('assistant image blocks are projected to [image] text only for model requests', () => {
   const userImage = { type: 'image', attachment: { attachmentId: 'user-image' } }
   const assistantImageA = { type: 'image', attachment: { attachmentId: 'assistant-a' } }

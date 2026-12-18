@@ -188,6 +188,13 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(zh['settings.confirmRegenerate.title'].includes('重新生成前确认'))
   assert.equal(zh['settings.confirmContinue.title'], '续写前确认')
   assert.ok(enKeys.includes('settings.confirmContinue.description'))
+  assert.equal(zh['settings.group.general'], '通用设置')
+  assert.equal(zh['settings.group.experimental'], '实验性功能')
+  assert.equal(zh['settings.assistantImageInsertionEnabled.title'], '允许模型消息中插入图片')
+  assert.ok(zh['settings.assistantImageInsertionEnabled.description'].includes('并不完全被 DSH 支持'))
+  assert.ok(zh['settings.assistantImageInsertionEnabled.description'].includes('默认关闭'))
+  assert.ok(en['settings.assistantImageInsertionEnabled.description'].includes('may corrupt messages'))
+  assert.ok(en['settings.assistantImageInsertionEnabled.description'].includes('Off by default'))
   assert.equal(zh['settings.assistantImageTextEnabled.title'], '将模型消息中的图片映射成文本')
   assert.ok(enKeys.includes('settings.assistantImageTextEnabled.description'))
   assert.ok(en['settings.assistantImageTextEnabled.description'].includes('Default: on'))
@@ -204,11 +211,22 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes("className: 'dshcl-share-native-answer'"))
   assert.ok(source.includes('dangerouslySetInnerHTML: { __html: active.nativeAnswerHtml }'))
   assert.ok(source.includes('.dshcl-share-card .dshcl-share-answer :not(pre)>code{overflow-wrap:normal;word-break:normal}'))
+  assert.ok(source.includes('skipFonts: false'))
+  assert.equal(source.includes('skipFonts: true'), false)
   assert.ok(source.includes('shareTurnDetailsFromChat(shareChatSnapshotRef.current, nodeKey, info.turn)'))
   assert.ok(source.includes("branchKind === 'original' || branchKind === 'regenerate'"))
   assert.ok(source.includes("className: 'dshcl-share-context'"))
   assert.ok(source.includes("t('share.showConversationTitle')"))
   assert.ok(source.includes("t('share.showTurnDetails')"))
+  assert.ok(source.includes('function editorContextTarget(editor)'))
+  assert.ok(source.includes('if (context !== null) next.context = context'))
+  assert.ok(source.includes('editorInputRequestFromContext(context)'))
+  assert.ok(source.includes('updateInlineMath({ latex, pos: request.editPos })'))
+  assert.ok(source.includes('updateBlockMath({ latex, pos: request.editPos })'))
+  assert.ok(source.includes('setLink({ href: url })'))
+  assert.ok(source.includes('insertContentAt({'))
+  assert.ok(source.includes('inputRequestRef.current?.contextKey !== undefined'))
+  assert.ok(source.includes("root.getAttribute('data-dshcl-variant-hidden') !== '1') continue"))
   assert.equal(zh['exportVersions.label'], '导出各版本会话')
   assert.ok(enKeys.includes('exportVersions.description'))
   assert.equal(Object.hasOwn(en, 'uninstallExport.label'), false)
@@ -1343,6 +1361,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
     status: 'ready',
     value: {
       boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: false,
+      assistantImageInsertionEnabled: false,
       assistantImageTextEnabled: true, assistantImageText: '[image]',
     },
     writable: true,
@@ -1350,6 +1369,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   const defaults = {
     boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: false,
+    assistantImageInsertionEnabled: false,
     assistantImageTextEnabled: true, assistantImageText: '[image]',
   }
   const listeners = new Set()
@@ -1440,16 +1460,24 @@ test('bold Chatlike icons default on and follow the live config form setting', a
     return found
   }
   const switchWithLabel = (row, label) => switchesOf(row).find(item => item.props['aria-label'] === label)
+  const hasText = (node, text) => {
+    if (node === text) return true
+    if (node === null || node === undefined || typeof node !== 'object') return false
+    return Array.isArray(node) ? node.some(child => hasText(child, text)) : hasText(node.children, text)
+  }
 
   const row = renderRow()
   assert.equal(switchesOf(row).length, 5)
+  assert.equal(hasText(row, 'settings.group.general'), true)
+  assert.equal(hasText(row, 'settings.group.experimental'), true)
   assert.equal(switchWithLabel(row, 'settings.boldUi.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmContinue.title').props['aria-checked'], 'false')
-  assert.equal(switchWithLabel(row, 'settings.assistantImageTextEnabled.title').props['aria-checked'], 'true')
-  assert.equal(inputsOf(row)[0].props['aria-label'], 'settings.assistantImageText.title')
-  assert.equal(inputsOf(row)[0].props.value, '[image]')
+  assert.equal(switchWithLabel(row, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(row, 'settings.assistantImageTextEnabled.title'), undefined)
+  assert.equal(inputsOf(row).length, 0)
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, false)
   assert.equal(setting.value.component({ configForm, view: 'summary', t: key => key }), null)
   switchWithLabel(row, 'settings.boldUi.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -1471,6 +1499,15 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true], ['confirmRegenerate', true], ['confirmContinue', true]])
   assert.equal(switchWithLabel(renderRow(), 'settings.confirmContinue.title').props['aria-checked'], 'true')
+
+  switchWithLabel(renderRow(), 'settings.assistantImageInsertionEnabled.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes.at(-1), ['assistantImageInsertionEnabled', true])
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, true)
+  assert.equal(switchWithLabel(renderRow(), 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'true')
+  assert.equal(switchWithLabel(renderRow(), 'settings.assistantImageTextEnabled.title').props['aria-checked'], 'true')
+  assert.equal(inputsOf(renderRow())[0].props['aria-label'], 'settings.assistantImageText.title')
+  assert.equal(inputsOf(renderRow())[0].props.value, '[image]')
 
   switchWithLabel(renderRow(), 'settings.assistantImageTextEnabled.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -1495,9 +1532,10 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   buttonWithText(renderRow(), 'settings.reset.label').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes.slice(-6), [
+  assert.deepEqual(writes.slice(-7), [
     ['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate'],
     ['unset', 'confirmContinue'],
+    ['unset', 'assistantImageInsertionEnabled'],
     ['unset', 'assistantImageTextEnabled'], ['unset', 'assistantImageText'],
   ])
   const resetRow = renderRow()
@@ -1505,11 +1543,16 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(switchWithLabel(resetRow, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.confirmContinue.title').props['aria-checked'], 'false')
-  assert.equal(switchWithLabel(resetRow, 'settings.assistantImageTextEnabled.title').props['aria-checked'], 'true')
-  assert.equal(inputsOf(resetRow)[0].props.value, '[image]')
+  assert.equal(switchWithLabel(resetRow, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(resetRow, 'settings.assistantImageTextEnabled.title'), undefined)
+  assert.equal(inputsOf(resetRow).length, 0)
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, false)
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
 
-  snapshot = { ...snapshot, writable: false }
+  snapshot = {
+    ...snapshot, writable: false,
+    value: { ...snapshot.value, assistantImageInsertionEnabled: true },
+  }
   const readOnlyRow = renderRow()
   assert.equal(switchesOf(readOnlyRow).every(item => item.props.disabled === true), true)
   assert.equal(inputsOf(readOnlyRow)[0].props.disabled, true)
@@ -3022,7 +3065,8 @@ test('the assistant pencil opens the in-place editor state and locks other messa
     clearTimeout,
   }, { filename: 'client.js' })
   const registrations = []
-  loaded.factory(() => react).apply({
+  const plugin = loaded.factory(() => react)
+  plugin.apply({
     effect(fn) { fn(); return () => {} },
     locale: { register: () => () => {} },
     slots: {
@@ -3088,6 +3132,14 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.ok(findAll(editorTree, node => node.props?.className === 'dshcl-inline-shell').length > 0)
   const toolbar = findAll(editorTree, node => node.props?.className === 'dshcl-inline-toolbar')[0]
   assert.ok(toolbar !== undefined)
+  const imageAddButton = node => node.props?.className === 'dshcl-inline-tool dshcl-inline-image-add'
+  assert.equal(findAll(editorTree, imageAddButton).length, 0)
+  const experimental = plugin.__chatlikeEditor.uiPreferences
+  experimental.set({ ...experimental.get(), assistantImageInsertionEnabled: true })
+  const enabledTree = assistantActions({ ...common, messageId: 'a1' })
+  const enabledEditorTree = typeof enabledTree?.type === 'function' ? enabledTree.type(enabledTree.props) : enabledTree
+  assert.equal(findAll(enabledEditorTree, imageAddButton).length, 1)
+  experimental.set({ ...experimental.get(), assistantImageInsertionEnabled: false })
   // Images now live inside the Tiptap document, so the static render before
   // the editor effect runs must not contain the old bottom-only image list.
   assert.equal(findAll(editorTree, node => node.props?.className === 'dshcl-inline-images').length, 0)
@@ -3279,4 +3331,59 @@ test('share turn details read native model, duration, steps and turn counters', 
   })
   assert.equal(helpers.shareTurnDetailsFromChat(snapshot, 'assistant-node', 5), undefined)
   assert.equal(helpers.shareTurnDetailsFromChat(undefined, 'assistant-node', 3), undefined)
+})
+
+test('chat node lookup excludes hidden-turn replay duplicates and prefers the visible copy', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const helpers = loaded.factory(() => reactStub()).__chatlikeEditor
+  const staleAssistant = {
+    kind: 'assistant-step', key: 'stale-assistant', visibility: 'visible', anchorSeq: 90,
+    location: { turn: { turn: 55 } },
+    data: { finalNode: { messageId: 'same-assistant' } },
+  }
+  const visibleAssistant = {
+    kind: 'assistant-step', key: 'visible-assistant', visibility: 'visible', anchorSeq: 40,
+    location: { turn: { turn: 60 } },
+    data: { finalNode: { messageId: 'same-assistant' } },
+  }
+  const hiddenVisibilityAssistant = {
+    kind: 'assistant-step', key: 'hidden-visibility-assistant', visibility: 'hidden', anchorSeq: 100,
+    location: { turn: { turn: 60 } },
+    data: { finalNode: { messageId: 'same-assistant' } },
+  }
+  const staleUser = {
+    kind: 'user', key: 'stale-user', visibility: 'visible', anchorSeq: 80,
+    location: { turn: { turn: 55 } },
+    data: { messageId: 'same-user' },
+  }
+  const visibleUser = {
+    kind: 'user', key: 'visible-user', visibility: 'visible', anchorSeq: 30,
+    location: { turn: { turn: 60 } },
+    data: { messageId: 'same-user' },
+  }
+  const other = {
+    kind: 'assistant-step', key: 'other', visibility: 'visible', anchorSeq: 100,
+    data: { finalNode: { messageId: 'other-message' } },
+  }
+  const snapshot = {
+    nodes: { values: () => [staleAssistant, staleUser, visibleAssistant, hiddenVisibilityAssistant, visibleUser, other] },
+  }
+  assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', 'same-assistant', [55]), 'visible-assistant')
+  assert.equal(helpers.findChatNodeKey(snapshot, 'user', 'same-user', [55]), 'visible-user')
+  assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', 'same-assistant', [55, 60]), undefined)
+  assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', 'missing'), undefined)
+  assert.equal(helpers.findChatUserNode(snapshot, 'same-user', [55]).key, 'visible-user')
+})
+
+test('only the visible inline editor shell may attach after replay duplicates', () => {
+  const start = source.indexOf('const attach = () => {')
+  const end = source.indexOf('let initialHtml = null', start)
+  const attach = source.slice(start, end)
+  assert.match(attach, /const shell = shellRef\.current\s+if \(shell !== null && shell\.closest\('\[hidden\]'\) !== null\) return/)
+  assert.ok(attach.indexOf('shell.closest') < attach.indexOf('findInlineReplyTarget(sessionId, nodeKey)'))
 })
