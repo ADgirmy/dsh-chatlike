@@ -2826,6 +2826,39 @@ test('inline editor Markdown subset round-trips headings, emphasis, blocks, tabl
   assert.equal(markdownToEditorHtml('    indented code'), null)
 })
 
+test('unclosed fenced code blocks follow DSH rendering instead of falling back to source-only', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const { markdownToEditorHtml, editorHtmlToMarkdown } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const markdown = [
+    'Before',
+    '',
+    '```markdown',
+    '# not a heading',
+    '**not bold**',
+    '```你这次发送的内容包含 **not bold**',
+  ].join('\n')
+  const parsed = markdownToEditorHtml(markdown)
+  assert.ok(parsed)
+  assert.equal(parsed.html,
+    '<p>Before</p>\n<pre data-dshcl-lang="markdown"><code># not a heading\n**not bold**\n```你这次发送的内容包含 **not bold**</code></pre>')
+  const canonical = editorHtmlToMarkdown(parsed.html)
+  assert.equal(canonical, [
+    'Before',
+    '',
+    '````markdown',
+    '# not a heading',
+    '**not bold**',
+    '```你这次发送的内容包含 **not bold**',
+    '````',
+  ].join('\n'))
+  assert.equal(markdownToEditorHtml(canonical)?.ok, true)
+})
+
 test('inline editor serialization understands browser formatting markup and escapes literal text', () => {
   let loaded
   vm.runInNewContext(source, {

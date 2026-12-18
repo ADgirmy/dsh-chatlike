@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.2 — 2026-12-18
+
+### 中文
+- **修复代码块内的 Markdown 文本导致回复无法进入可视化编辑的问题。** 与 DSH 所用 Markdown 解析一致，围栏代码块没有合法闭合行时会一直延伸到文末；闭合行后紧跟非空文本（例如反引号后直接接正文）不会被视为闭合。编辑器不再把这种内容判定为不支持的 Markdown，而是把整个残段保留为同一个代码块；代码块里的 `#`、`**`、`>` 等只作为代码显示，不会当作文档结构解析。保存时会补齐合法的闭合围栏，并在代码本身含反引号时自动使用更长的围栏以保持内容不变。
+
+### English
+- **Fix reply editing falling back as unsupported when a code block contains Markdown-looking text.** Matching the Markdown parser DSH uses, a fenced code block without a valid closing line now extends to the end of the document; a closing-looking line followed immediately by non-whitespace text is not a close fence. The editor keeps that whole remainder as one code block instead of rejecting the reply, so `#`, `**`, `>` and similar text inside the block stays literal code and is not parsed as document structure. Saving adds a valid closing fence and uses a longer fence when the code itself contains backticks, preserving the content.
+
 ## 1.2.1 — 2026-12-18
 
 ### 中文

@@ -1655,17 +1655,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const closed = new RegExp(`^ {0,3}${char === '`' ? '`' : '~'}{${marker.length},}[ \\t]*$`)
           const body = []
           index += 1
-          let done = false
           while (index < lines.length) {
             if (closed.test(lines[index])) {
-              done = true
               index += 1
               break
             }
             body.push(lines[index])
             index += 1
           }
-          if (!done) return fail()
           if (fence[2].trim().toLowerCase() === 'math') {
             blocks.push(`<div data-type="block-math" data-latex="${editorEscapeHtml(body.join('\n'))}"></div>`)
             continue
