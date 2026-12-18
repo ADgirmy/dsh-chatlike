@@ -652,6 +652,7 @@ function createHarness(options = {}) {
         return llmFactory(request)
       },
     },
+    ...(options.deepseekAuth === undefined ? {} : { deepseekAuth: options.deepseekAuth }),
     agentDefaultModel: { currentSelection: () => sourceSelection },
   }
 
@@ -1197,6 +1198,10 @@ test('state lists branchable prompts and their closing replies', async () => {
   assert.equal(result.json.messages.a1.canDelete, true)
   assert.equal(result.json.messages.a1.hasAnswer, true)
   assert.equal(result.json.messages.a1.answerVersionCount, 1)
+  assert.equal(result.json.messages.u1.hasChildren, true)
+  assert.equal(result.json.messages.a1.hasChildren, true)
+  assert.equal(result.json.messages.u2.hasChildren, false)
+  assert.equal(result.json.messages.a2.hasChildren, false)
   assert.equal(result.json.messages.a1.branchKind, 'original')
   assert.deepEqual(result.json.messages.a1.branch2, { index: 1, total: 1 })
   assert.deepEqual(result.json.hiddenTurns, [])
@@ -2149,6 +2154,169 @@ test('branch1 switching swaps the whole descendant path of a turn', async () => 
   )), false)
 })
 
+test('the branch tree previews every version and selects a nested reply path atomically', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const initialReply = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(initialReply.status, 200)
+  assert.equal(initialReply.json.ok, true)
+  assert.equal(initialReply.json.totals.exchanges, 2)
+  assert.equal(initialReply.json.records.length, 2)
+  const root = initialReply.json.records.find(record => record.parentBranch2Id === null)
+  const child = initialReply.json.records.find(record => record.parentBranch2Id !== null)
+  assert.ok(root)
+  assert.ok(child)
+  assert.ok(initialReply.json.roots.includes(root.id))
+  const rootReply = root.branch1s[0].branch2s[0]
+  const childReply = child.branch1s[0].branch2s[0]
+  assert.equal(rootReply.messageId, 'a1')
+  assert.equal(childReply.messageId, 'a2')
+  assert.equal(child.parentBranch2Id, rootReply.id)
+  assert.equal(rootReply.active, true)
+  assert.equal(childReply.active, true)
+  assert.equal(initialReply.json.records.every(record => record.active === true), true)
+
+  const firstEdit = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'u1', text: 'edited first prompt',
+  })
+  assert.equal(firstEdit.status, 200)
+  const assistantId = Object.entries(firstEdit.json.state.messages)
+    .find(([, message]) => message.role === 'assistant')?.[0]
+  assert.ok(assistantId)
+  const secondEdit = await post(harness, 'edit', {
+    sessionId: 's1', messageId: assistantId, text: 'different first answer',
+  })
+  assert.equal(secondEdit.status, 200)
+  const branched = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(branched.status, 200)
+  const branchedRoot = branched.json.records.find(record => record.parentBranch2Id === null)
+  assert.equal(branchedRoot.branch1s.length, 2)
+  assert.equal(branchedRoot.branch1s.some(branch1 => branch1.active), true)
+  const editedBranch1 = branchedRoot.branch1s.find(branch1 => branch1.active)
+  const editedReply = editedBranch1.branch2s.find(branch2 => branch2.active)
+  assert.equal(editedReply.text, 'different first answer')
+  assert.equal(branched.json.records.some(record => record.active === false), true)
+  assert.equal(branched.json.records.length, 2)
+
+  const backToNested = await post(harness, 'tree-select', {
+    sessionId: 's1', branch2Id: childReply.id,
+  })
+  assert.equal(backToNested.status, 200)
+  assert.equal(backToNested.json.ok, true)
+  assert.equal(backToNested.json.changed, true)
+  const restored = Object.values(backToNested.json.state.messages)
+  assert.ok(restored.some(message => message.role === 'user' && message.text === 'first prompt'))
+  assert.ok(restored.some(message => message.role === 'assistant' && message.text === 'first answer'))
+  assert.ok(restored.some(message => message.role === 'user' && message.text === 'second prompt'))
+  assert.ok(restored.some(message => message.role === 'assistant' && message.text === 'second answer'))
+  assert.equal(backToNested.json.turn,
+    restored.find(message => message.role === 'user' && message.text === 'second prompt').turn)
+  const afterReturn = await post(harness, 'tree', { sessionId: 's1' })
+  const activeReplies = afterReturn.json.records
+    .flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+    .filter(branch2 => branch2.active)
+  assert.deepEqual(activeReplies.map(branch2 => branch2.id), [rootReply.id, childReply.id])
+
+  const backToEdited = await post(harness, 'tree-select', {
+    sessionId: 's1', branch2Id: editedReply.id,
+  })
+  assert.equal(backToEdited.status, 200)
+  assert.equal(backToEdited.json.changed, true)
+  const editedMessages = Object.values(backToEdited.json.state.messages)
+  assert.ok(editedMessages.some(message => message.role === 'user' && message.text === 'edited first prompt'))
+  assert.ok(editedMessages.some(message => message.role === 'assistant' && message.text === 'different first answer'))
+  assert.equal(editedMessages.some(message => message.role === 'user' && message.text === 'second prompt'), false)
+
+  const missing = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: 'missing-reply' })
+  assert.equal(missing.status, 404)
+})
+
+test('the tree can hide, restore, and delete reply versions through the shared semantics', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const initial = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const original = initial.records.find(record => record.parentBranch2Id === null).branch1s[0].branch2s[0].id
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: 'alternate answer for tree actions',
+  })
+  assert.equal(edited.status, 200)
+  const afterEdit = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const alternate = afterEdit.records.find(record => record.parentBranch2Id === null)
+    .branch1s[0].branch2s.find(branch2 => branch2.id !== original).id
+  assert.ok(alternate)
+
+  const hide = await post(harness, 'tree-visibility', { sessionId: 's1', branch2Id: original, hidden: true })
+  assert.equal(hide.status, 200)
+  assert.equal(hide.json.changed, true)
+  const hiddenTree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const hiddenVersions = hiddenTree.records.flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+  assert.equal(hiddenVersions.find(branch2 => branch2.id === original).hidden, true)
+  assert.equal(hiddenVersions.find(branch2 => branch2.id === alternate).hidden, false)
+
+  const selected = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: original })
+  assert.equal(selected.status, 200)
+  assert.equal(Object.values(selected.json.state.messages).find(message => message.role === 'assistant').hidden, true)
+  const show = await post(harness, 'tree-visibility', { sessionId: 's1', branch2Id: original, hidden: false })
+  assert.equal(show.status, 200)
+  assert.equal(show.json.changed, true)
+  assert.equal(Object.values(show.json.state.messages).find(message => message.role === 'assistant').hidden, false)
+
+  const switchBack = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: alternate })
+  assert.equal(switchBack.status, 200)
+  const removed = await post(harness, 'tree-delete', { sessionId: 's1', branch2Id: original, mode: 'only' })
+  assert.equal(removed.status, 200)
+  assert.equal(removed.json.ok, true)
+  assert.equal(removed.json.flushed, true)
+  const afterDelete = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const remaining = afterDelete.records.flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+  assert.equal(remaining.some(branch2 => branch2.id === original), false)
+  assert.equal(remaining.some(branch2 => branch2.id === alternate), true)
+
+  const subtreeHarness = createHarness()
+  const subtreeTree = (await post(subtreeHarness, 'tree', { sessionId: 's1' })).json
+  const subtreeRoot = subtreeTree.records.find(record => record.parentBranch2Id === null)
+  const subtreeDelete = await post(subtreeHarness, 'tree-delete', {
+    sessionId: 's1', branch2Id: subtreeRoot.branch1s[0].branch2s[0].id, mode: 'subtree',
+  })
+  assert.equal(subtreeDelete.status, 200)
+  assert.equal(subtreeDelete.json.flushed, true)
+  assert.equal(Object.values(subtreeDelete.json.state.messages)
+    .some(message => message.role === 'user' && message.text === 'second prompt'), false)
+})
+
+test('tree actions reject a goal-protected reply anywhere along the selected path', async () => {
+  const events = fixtureEvents()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+    content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
+  }
+  const harness = createHarness({ events })
+  await getState(harness, 's1')
+  const tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const replies = tree.records.flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+  const protectedReply = replies.find(branch2 => branch2.text === 'second answer')
+  const ordinaryReply = replies.find(branch2 => branch2.text === 'first answer')
+  assert.equal(protectedReply.goalLocked, true)
+  assert.equal(ordinaryReply.goalLocked, false)
+  const before = harness.sourceSession.events.length
+  const switched = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: protectedReply.id })
+  assert.equal(switched.status, 409)
+  assert.equal(switched.json.code, 'goal-locked')
+  const hidden = await post(harness, 'tree-visibility', {
+    sessionId: 's1', branch2Id: protectedReply.id, hidden: true,
+  })
+  assert.equal(hidden.status, 409)
+  assert.equal(hidden.json.code, 'goal-locked')
+  const deleted = await post(harness, 'tree-delete', {
+    sessionId: 's1', branch2Id: protectedReply.id, mode: 'only',
+  })
+  assert.equal(deleted.status, 409)
+  assert.equal(deleted.json.code, 'goal-locked')
+  assert.equal(harness.sourceSession.events.length, before)
+})
+
 test('unchanged text still creates new user and assistant versions', async () => {
   const assistantHarness = createHarness()
   const sameAssistant = await post(assistantHarness, 'edit', {
@@ -2230,7 +2398,7 @@ test('continue sends the selected assistant content as a prefix and saves a new 
     })(),
   })
   const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
-  assert.equal(started.status, 200)
+  assert.equal(started.status, 200, JSON.stringify(started.json))
   assert.equal(started.json.ok, true)
   assert.equal(started.json.pending, true)
   let finalizing
@@ -2263,6 +2431,103 @@ test('continue sends the selected assistant content as a prefix and saves a new 
   assert.equal(call.messages.at(-1).role, 'assistant')
   assert.deepEqual(call.messages.at(-1).content, [{ type: 'text', text: 'second answer' }])
   assert.equal(call.messages.filter(message => message.role === 'user').length, 2)
+})
+
+test('DeepSeek continuation uses the Chat Completions beta prefix endpoint', async () => {
+  const originalFetch = globalThis.fetch
+  const requests = []
+  const authRequests = []
+  const deepseekAuth = {
+    async authorize(request) {
+      authRequests.push(request)
+      return {
+        kind: 'account',
+        endpoint: 'https://api.deepseek.com/beta/chat/completions',
+        headers: { authorization: 'Bearer test-token' },
+      }
+    },
+  }
+  const sse = [
+    'data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":" 继续思考"},"finish_reason":null}]}\r\n\r\n',
+    'data: {"choices":[{"index":0,"delta":{"content":"，又说下去"},"finish_reason":null}]}\r\n\r\n',
+    'data: {"choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}\r\n\r\n',
+    'data: [DONE]\r\n\r\n',
+  ].join('')
+  const emptySse = [
+    'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}\r\n\r\n',
+    'data: {"choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11}}\r\n\r\n',
+    'data: [DONE]\r\n\r\n',
+  ].join('')
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, init, body: JSON.parse(init.body) })
+    return new Response(requests.length === 2 ? emptySse : sse, {
+      status: 200, headers: { 'content-type': 'text/event-stream' },
+    })
+  }
+  try {
+    const harness = createHarness({ deepseekAuth })
+    const carrierEvent = harness.sourceSession.append('user/message', {
+      id: 'shadow-carrier-for-test',
+      role: 'user',
+      content: [{ type: 'text', text: '\u200b' }],
+      source: { kind: 'plugin:dsh-chatlike/shadow', op: 'switch-path' },
+    }, { surfaceOp: 'append' })
+    const surfaceNodes = harness.sourceSession.surface.nodes
+    surfaceNodes.splice(surfaceNodes.indexOf(carrierEvent.seq), 1)
+    surfaceNodes.splice(surfaceNodes.indexOf(10), 0, carrierEvent.seq)
+    harness.sourceSelection.provider = 'deepseek-account'
+    harness.sourceSelection.model = 'deepseek-flash'
+    harness.sourceSelection.reasoningEffort = 'high'
+    const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    assert.equal(started.json.pending, true)
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.pending, false)
+    assert.equal(finished.json.generation.error, undefined)
+    assert.equal(finished.json.messages.a2.text, 'second answer，又说下去')
+    assert.deepEqual(finished.json.messages.a2.content, [
+      { type: 'reasoning', text: ' 继续思考' },
+      { type: 'text', text: 'second answer，又说下去' },
+    ])
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, 'https://api.deepseek.com/beta/chat/completions')
+    assert.equal(requests[0].init.method, 'POST')
+    assert.equal(requests[0].init.headers.authorization, 'Bearer test-token')
+    assert.equal(requests[0].init.headers['content-type'], 'application/json')
+    assert.equal(requests[0].body.model, 'deepseek-flash')
+    assert.equal(requests[0].body.stream, true)
+    assert.deepEqual(requests[0].body.thinking, { type: 'enabled' })
+    assert.equal(requests[0].body.reasoning_effort, 'high')
+    assert.deepEqual(requests[0].body.messages.map(message => message.role),
+      ['user', 'assistant', 'user', 'assistant'])
+    assert.equal(requests[0].body.messages.some(message => message.content.includes('\u200b')), false)
+    assert.equal(requests[0].body.messages[1].reasoning_content, 'think')
+    assert.equal(requests[0].body.messages[1].prefix, undefined)
+    const prefixMessage = requests[0].body.messages.at(-1)
+    assert.equal(prefixMessage.content, 'second answer')
+    assert.equal(prefixMessage.prefix, true)
+    assert.equal(authRequests[0].destination.path, '/beta/chat/completions')
+    assert.equal(authRequests[0].route, 'deepseek-account')
+    assert.equal(authRequests[0].billing, 'auto')
+    assert.equal(harness.llmCalls.length, 0)
+    const nextId = Object.entries(finished.json.messages)
+      .find(([, message]) => message.role === 'assistant' && message.text.startsWith('second answer'))[0]
+    const startedAgain = await post(harness, 'continue', { sessionId: 's1', messageId: nextId })
+    assert.equal(startedAgain.status, 200, JSON.stringify(startedAgain.json))
+    const finishedAgain = await waitForGeneration(harness, 's1')
+    assert.equal(finishedAgain.json.generation.pending, false)
+    assert.equal(finishedAgain.json.generation.error, undefined)
+    assert.equal(finishedAgain.json.messages[nextId].text, 'second answer，又说下去，又说下去')
+    assert.equal(requests.length, 3)
+    assert.equal(requests[1].body.messages.at(-1).prefix, true)
+    assert.equal(requests[1].body.messages.at(-1).content, 'second answer，又说下去')
+    assert.equal(requests[2].body.messages.at(-1).prefix, true)
+    assert.equal(requests[2].body.messages.at(-1).content, 'second answer，又说下去\n\n')
+    assert.equal(authRequests.length, 2)
+    assert.equal(harness.llmCalls.length, 0)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('aborting a continuation keeps its partial reply as a new unfinished branch', async () => {
@@ -4157,6 +4422,11 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/export-versions',
     '/dsh-chatlike/regenerate',
     '/dsh-chatlike/state',
+    '/dsh-chatlike/tree',
+    '/dsh-chatlike/tree-annotate',
+    '/dsh-chatlike/tree-delete',
+    '/dsh-chatlike/tree-select',
+    '/dsh-chatlike/tree-visibility',
     '/dsh-chatlike/visibility',
   ])
   const noSession = await callRoute(harness, 'state', { method: 'GET', url: '/dsh-chatlike/state' })
@@ -5157,9 +5427,19 @@ test('Chatlike settings are validated volatile values with safe image-mapping de
   assert.equal(Config({ confirmRegenerate: true }).confirmRegenerate.get(), true)
   assert.throws(() => Config({ confirmRegenerate: 'yes' }))
   assert.equal(typeof selected.confirmContinue.get, 'function')
-  assert.equal(selected.confirmContinue.get(), false)
-  assert.equal(Config({ confirmContinue: true }).confirmContinue.get(), true)
+  assert.equal(selected.confirmContinue.get(), true)
+  assert.equal(Config({ confirmContinue: false }).confirmContinue.get(), false)
   assert.throws(() => Config({ confirmContinue: 'yes' }))
+  assert.equal(typeof selected.quickButtons.get, 'function')
+  assert.deepEqual(Array.from(selected.quickButtons.get()), [
+    'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
+  ])
+  assert.deepEqual(
+    Array.from(Config({ quickButtons: ['editUser', 'viewInTree'] }).quickButtons.get()),
+    ['editUser', 'viewInTree'],
+  )
+  assert.throws(() => Config({ quickButtons: 'edit' }))
+  assert.throws(() => Config({ quickButtons: [1] }))
   assert.equal(typeof selected.assistantImageInsertionEnabled.get, 'function')
   assert.equal(selected.assistantImageInsertionEnabled.get(), false)
   assert.equal(Config({ assistantImageInsertionEnabled: true }).assistantImageInsertionEnabled.get(), true)
@@ -5168,10 +5448,7 @@ test('Chatlike settings are validated volatile values with safe image-mapping de
   assert.equal(selected.assistantImageTextEnabled.get(), true)
   assert.equal(Config({ assistantImageTextEnabled: false }).assistantImageTextEnabled.get(), false)
   assert.throws(() => Config({ assistantImageTextEnabled: 'yes' }))
-  assert.equal(typeof selected.assistantImageText.get, 'function')
-  assert.equal(selected.assistantImageText.get(), '[image]')
-  assert.equal(Config({ assistantImageText: '[图片]' }).assistantImageText.get(), '[图片]')
-  assert.throws(() => Config({ assistantImageText: 1 }))
+  assert.equal(selected.assistantImageText, undefined)
 })
 
 test('assistant image blocks can be added, restored, reused by reference, validated, and removed', async () => {
@@ -5346,6 +5623,72 @@ test('ordered assistant blocks can place a new image between text and remain edi
   assert.equal(imageOnly.status, 400)
   assert.equal(imageOnly.json.code, 'empty')
   assert.equal(harness.sourceSession.events.length, before)
+
+  const mapped = await post(harness, 'edit', {
+    sessionId: 's1', messageId: id, text: 'after\n\nbefore',
+    blocks: [
+      { type: 'text', text: 'after' },
+      { type: 'image', attachment },
+      { type: 'text', text: 'before' },
+      { type: 'image', attachment },
+    ],
+    imageTexts: ['  第一张说明  ', ''],
+  })
+  assert.equal(mapped.status, 200)
+  const mappedId = Object.entries(mapped.json.state.messages)
+    .find(([, message]) => message.role === 'assistant')[0]
+  assert.deepEqual(mapped.json.state.messages[mappedId].imageTexts, ['第一张说明', ''])
+  assert.deepEqual(mapped.json.state.messages[mappedId].content.map(block => block.type),
+    ['reasoning', 'text', 'image', 'text', 'image'])
+  const mappedBranch = [...harness.records.values()]
+    .flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+    .find(branch2 => branch2.messageId === mappedId && branch2.imageTexts !== undefined)
+  assert.deepEqual(mappedBranch.imageTexts, ['第一张说明', ''])
+
+  const textOnly = await post(harness, 'edit', {
+    sessionId: 's1', messageId: mappedId, text: 'after edited\n\nbefore',
+    blocks: [
+      { type: 'text', text: 'after edited' },
+      { type: 'image', attachment },
+      { type: 'text', text: 'before' },
+      { type: 'image', attachment },
+    ],
+  })
+  assert.equal(textOnly.status, 200)
+  const textOnlyId = Object.entries(textOnly.json.state.messages)
+    .find(([, message]) => message.role === 'assistant')[0]
+  assert.equal(textOnly.json.state.messages[textOnlyId].text, 'after edited\n\nbefore')
+  assert.deepEqual(textOnly.json.state.messages[textOnlyId].imageTexts, ['第一张说明', ''])
+  const beforeInvalidImageTexts = harness.sourceSession.events.length
+  const invalidImageTexts = await post(harness, 'edit', {
+    sessionId: 's1', messageId: textOnlyId, text: 'after\n\nbefore',
+    blocks: [
+      { type: 'text', text: 'after' },
+      { type: 'image', attachment },
+      { type: 'text', text: 'before' },
+      { type: 'image', attachment },
+    ],
+    imageTexts: ['too-few'],
+  })
+  assert.equal(invalidImageTexts.status, 400)
+  assert.equal(invalidImageTexts.json.code, 'invalid')
+  assert.equal(harness.sourceSession.events.length, beforeInvalidImageTexts)
+  const cleared = await post(harness, 'edit', {
+    sessionId: 's1', messageId: textOnlyId, text: 'after\n\nbefore',
+    blocks: [
+      { type: 'text', text: 'after' },
+      { type: 'image', attachment },
+      { type: 'text', text: 'before' },
+      { type: 'image', attachment },
+    ],
+    imageTexts: ['', '  '],
+  })
+  assert.equal(cleared.status, 200)
+  const clearedId = Object.entries(cleared.json.state.messages)
+    .find(([, message]) => message.role === 'assistant')[0]
+  assert.equal(cleared.json.state.messages[clearedId].imageTexts, undefined)
+  assert.deepEqual(cleared.json.state.messages[clearedId].content.map(block => block.type),
+    ['reasoning', 'text', 'image', 'text', 'image'])
 })
 
 test('a continued reply with an inserted image remains regenerable', async () => {
@@ -5404,6 +5747,75 @@ test('a continued reply with an inserted image remains regenerable', async () =>
   assert.equal(record.branch1s[0].branch2s.at(-1).kind, 'regenerate')
 })
 
+test('DeepSeek prefix continuation maps assistant images to their own per-image text', async () => {
+  const originalFetch = globalThis.fetch
+  const requests = []
+  const deepseekAuth = {
+    async authorize() {
+      return {
+        kind: 'account',
+        endpoint: 'https://api.deepseek.com/beta/chat/completions',
+        headers: { authorization: 'Bearer test-token' },
+      }
+    },
+  }
+  const sse = [
+    'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}\r\n\r\n',
+    'data: {"choices":[{"index":0,"delta":{"content":"，继续"},"finish_reason":null}]}\r\n\r\n',
+    'data: {"choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}]}\r\n\r\n',
+    'data: [DONE]\r\n\r\n',
+  ].join('')
+  globalThis.fetch = async (url, init) => {
+    requests.push(JSON.parse(init.body))
+    return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  }
+  try {
+    const harness = createHarness({ deepseekAuth })
+    const attachments = harness.ctx.get('attachments')
+    attachments.admitPromptContent = async parts => parts.map((part, index) => ({
+      type: 'image',
+      attachment: {
+        attachmentId: `prefix-image-${index}`, mediaType: part.mediaType,
+        bytes: 3, width: 1, height: 1, ...(part.name === undefined ? {} : { name: part.name }),
+      },
+    }))
+    await getState(harness, 's1')
+    const edited = await post(harness, 'edit', {
+      sessionId: 's1', messageId: 'a1', text: 'before\n\nafter',
+      blocks: [
+        { type: 'text', text: 'before' },
+        { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'middle.png' },
+        { type: 'text', text: 'after' },
+      ],
+      imageTexts: ['图里的说明'],
+    })
+    assert.equal(edited.status, 200)
+    const id = Object.entries(edited.json.state.messages)
+      .find(([, message]) => message.role === 'assistant')[0]
+    harness.sourceSelection.provider = 'deepseek-account'
+    harness.sourceSelection.model = 'deepseek-flash'
+    harness.sourceSelection.reasoningEffort = 'high'
+    const started = await post(harness, 'continue', { sessionId: 's1', messageId: id })
+    assert.equal(started.status, 200, JSON.stringify(started.json))
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.pending, false)
+    assert.equal(finished.json.generation.error, undefined)
+    assert.equal(finished.json.messages[id].text, 'before\n\nafter，继续')
+    assert.deepEqual(finished.json.messages[id].content.map(block => block.type),
+      ['reasoning', 'text', 'image', 'text'])
+    assert.deepEqual(finished.json.messages[id].imageTexts, ['图里的说明'])
+    assert.equal(requests.length, 1)
+    const prefixMessage = requests[0].messages.at(-1)
+    assert.equal(prefixMessage.role, 'assistant')
+    assert.equal(prefixMessage.prefix, true)
+    assert.equal(prefixMessage.content, 'before图里的说明after')
+    assert.equal(prefixMessage.reasoning_content, 'think')
+    assert.equal(harness.llmCalls.length, 0)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
 test('DeepSeek model requests map assistant image blocks to [image] text without mutating history', () => {
   const harness = createHarness()
   const listeners = harness.operationListeners.get('llm/stream')
@@ -5441,35 +5853,177 @@ test('DeepSeek model requests map assistant image blocks to [image] text without
   listeners[0]({ provider: 'other-provider', messages }, () => { otherNext += 1; return next() })
   assert.equal(otherNext, 1)
   assert.equal(harness.llmCalls.length, 1)
+
+  // Path-switch bookkeeping is a zero-width user message on DSH's surface.
+  // It must not reach any model, including non-DeepSeek providers.
+  const carrier = {
+    id: 'shadow-carrier',
+    role: 'user',
+    content: [{ type: 'text', text: '\u200b' }],
+    source: { kind: 'plugin:dsh-chatlike/shadow', op: 'switch-path' },
+  }
+  let carrierNext = 0
+  listeners[0]({
+    provider: 'other-provider', messages: [messages[0], carrier, messages[1]],
+  }, () => { carrierNext += 1; return next() })
+  assert.equal(carrierNext, 0)
+  assert.equal(harness.llmCalls.length, 2)
+  assert.deepEqual(harness.llmCalls[1].messages, messages)
+
+  let combinedNext = 0
+  listeners[0]({
+    provider: 'deepseek-account', messages: [messages[0], carrier, messages[1]],
+  }, () => { combinedNext += 1; return next() })
+  assert.equal(combinedNext, 0)
+  assert.equal(harness.llmCalls.length, 3)
+  assert.equal(harness.llmCalls[2].messages.length, 2)
+  assert.deepEqual(harness.llmCalls[2].messages[1].content, forwarded.messages[1].content)
 })
 
-test('assistant image mapping follows the live Chatlike settings and custom placeholder', () => {
+test('assistant image mapping uses per-image text for the matching reply and follows the live switch', async () => {
   let enabled = true
-  let placeholder = '[图片]'
-  const harness = createHarness({
-    config: {
-      assistantImageTextEnabled: { get: () => enabled },
-      assistantImageText: { get: () => placeholder },
+  const harness = createHarness({ config: { assistantImageTextEnabled: { get: () => enabled } } })
+  const state = await getState(harness, 's1')
+  const assistantId = Object.entries(state.json.messages)
+    .find(([, message]) => message.role === 'assistant')[0]
+  const branch2 = [...harness.records.values()]
+    .flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+    .find(candidate => candidate.messageId === assistantId)
+  assert.ok(branch2)
+  branch2.content = [
+    { type: 'text', text: 'before' },
+    { type: 'image', attachment: { attachmentId: 'first-image' } },
+    { type: 'text', text: 'middle' },
+    { type: 'image', attachment: { attachmentId: 'second-image' } },
+    { type: 'image', attachment: { attachmentId: 'third-image' } },
+  ]
+  branch2.imageTexts = ['第一张', '', '  third  ']
+  const messages = [
+    { id: assistantId, role: 'assistant', content: structuredClone(branch2.content) },
+    {
+      id: 'another-assistant',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'other' }, { type: 'image', attachment: { attachmentId: 'first-image' } }],
     },
-  })
+  ]
+  const before = structuredClone(messages)
   const listener = harness.operationListeners.get('llm/stream')[0]
-  const messages = [{
-    role: 'assistant',
-    content: [{ type: 'text', text: 'before' }, { type: 'image', attachment: { attachmentId: 'a' } }],
-  }]
   let nextCalls = 0
   const next = () => { nextCalls += 1; return (async function* () {})() }
-  listener({ provider: 'deepseek-account', model: 'deepseek-flash', messages }, next)
+  const consume = async (iterable) => {
+    for await (const _chunk of iterable) { /* drain the request stream */ }
+  }
+  await consume(listener({
+    provider: 'deepseek-account', model: 'deepseek-flash', sessionId: 's1', messages,
+  }, next))
   assert.equal(harness.llmCalls.length, 1)
-  assert.deepEqual(harness.llmCalls[0].messages[0].content,
-    [{ type: 'text', text: 'before' }, { type: 'text', text: '[图片]' }])
+  assert.deepEqual(harness.llmCalls[0].messages[0].content.map(block => block.text),
+    ['before', '第一张', 'middle', '[image]', 'third'])
+  assert.deepEqual(harness.llmCalls[0].messages[1].content.map(block => block.text),
+    ['other', '[image]'])
+  assert.deepEqual(messages, before)
   enabled = false
-  listener({ provider: 'deepseek-account', model: 'deepseek-flash', messages }, next)
+  await consume(listener({
+    provider: 'deepseek-account', model: 'deepseek-flash', sessionId: 's1', messages,
+  }, next))
   assert.equal(nextCalls, 1)
   assert.equal(harness.llmCalls.length, 1)
-  enabled = true
-  placeholder = ''
-  listener({ provider: 'deepseek-account', model: 'deepseek-flash', messages }, next)
-  assert.equal(harness.llmCalls.length, 2)
-  assert.deepEqual(harness.llmCalls[1].messages[0].content[1], { type: 'text', text: '[image]' })
+})
+
+test('state resumes branch-tree extension after compaction hides earlier surface turns', async () => {
+  const harness = createHarness()
+  const before = await getState(harness, 's1')
+  assert.equal(before.status, 200)
+  const initial = [...harness.records.values()].sort((left, right) => left.turn - right.turn)
+  assert.deepEqual(initial.map(record => record.turn), [1, 2])
+  const secondAnswerId = activeBranch2Of(activeBranch1Of(initial[1])).id
+  const index = indexEvents(harness.sourceSession.events)
+  const oldSurfaceSeqs = new Set(harness.sourceSession.surface.nodes.filter(seq => {
+    const type = harness.sourceSession.events[seq]?.type
+    return (type === 'user/message' || type === 'assistant/message') && index.turnOf.get(seq) === 1
+  }))
+  assert.ok(oldSurfaceSeqs.size >= 2)
+  harness.sourceSession.surface.nodes = harness.sourceSession.surface.nodes.filter(seq => !oldSurfaceSeqs.has(seq))
+  appendConversationTurn(harness.sourceSession, {
+    turn: 3, userId: 'u3', assistantId: 'a3', prompt: 'third prompt', answer: 'third answer',
+  })
+  const after = await getState(harness, 's1')
+  assert.equal(after.status, 200)
+  const records = [...harness.records.values()].sort((left, right) => left.turn - right.turn)
+  assert.deepEqual(records.map(record => record.turn), [1, 2, 3])
+  assert.equal(records[2].parentBranch2Id, secondAnswerId)
+})
+
+test('tree annotations persist names and notes for prompt and reply versions', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  let tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const root = tree.records.find(record => record.parentBranch2Id === null)
+  const prompt = root.branch1s[0]
+  const reply = prompt.branch2s[0]
+  const eventsBefore = harness.sourceSession.events.length
+  const namedPrompt = await post(harness, 'tree-annotate', {
+    sessionId: 's1', branch1Id: prompt.id, name: '  正式版  ', note: '第一行\n第二行',
+  })
+  assert.equal(namedPrompt.status, 200)
+  assert.equal(namedPrompt.json.changed, true)
+  assert.equal(namedPrompt.json.branch2Id, null)
+  assert.equal(namedPrompt.json.name, '正式版')
+  tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  let annotatedPrompt = tree.records.find(record => record.parentBranch2Id === null).branch1s[0]
+  assert.equal(annotatedPrompt.name, '正式版')
+  assert.equal(annotatedPrompt.note, '第一行\n第二行')
+  let state = await getState(harness, 's1')
+  assert.equal(state.json.messages.u1.branch1.name, undefined)
+  assert.equal(harness.sourceSession.events.length, eventsBefore)
+
+  const namedReply = await post(harness, 'tree-annotate', {
+    sessionId: 's1', branch1Id: prompt.id, branch2Id: reply.id, name: '常用回答', note: 'reply note',
+  })
+  assert.equal(namedReply.status, 200)
+  assert.equal(namedReply.json.changed, true)
+  tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const annotatedReply = tree.records.find(record => record.parentBranch2Id === null)
+    .branch1s[0].branch2s.find(branch2 => branch2.id === reply.id)
+  assert.equal(annotatedReply.name, '常用回答')
+  assert.equal(annotatedReply.note, 'reply note')
+  state = await getState(harness, 's1')
+  assert.equal(state.json.messages.a1.branch2.name, undefined)
+  assert.equal(harness.sourceSession.events.length, eventsBefore)
+
+  const edited = await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'alternate answer' })
+  assert.equal(edited.status, 200)
+  tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const branches = tree.records.find(record => record.parentBranch2Id === null).branch1s[0]
+  assert.equal(branches.name, '正式版')
+  assert.equal(branches.branch2s.find(branch2 => branch2.id === reply.id).name, '常用回答')
+  assert.equal(branches.branch2s.find(branch2 => branch2.id !== reply.id).name, undefined)
+
+  const switched = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: reply.id })
+  assert.equal(switched.status, 200)
+  assert.equal(Object.values(switched.json.state.messages)
+    .find(message => message.role === 'assistant').branch2.name, undefined)
+  const unchanged = await post(harness, 'tree-annotate', {
+    sessionId: 's1', branch1Id: prompt.id, name: '正式版', note: '第一行\n第二行',
+  })
+  assert.equal(unchanged.status, 200)
+  assert.equal(unchanged.json.changed, false)
+  const cleared = await post(harness, 'tree-annotate', {
+    sessionId: 's1', branch1Id: prompt.id, name: '', note: '',
+  })
+  assert.equal(cleared.status, 200)
+  assert.equal(cleared.json.changed, true)
+  tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  annotatedPrompt = tree.records.find(record => record.parentBranch2Id === null).branch1s[0]
+  assert.equal(annotatedPrompt.name, undefined)
+  assert.equal(annotatedPrompt.note, undefined)
+
+  const tooLong = await post(harness, 'tree-annotate', {
+    sessionId: 's1', branch1Id: prompt.id, name: 'x'.repeat(81), note: '',
+  })
+  assert.equal(tooLong.status, 400)
+  const missing = await post(harness, 'tree-annotate', {
+    sessionId: 's1', branch1Id: prompt.id, branch2Id: 'missing-reply', name: 'x', note: '',
+  })
+  assert.equal(missing.status, 404)
 })

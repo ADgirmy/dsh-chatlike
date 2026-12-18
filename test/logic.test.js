@@ -12,6 +12,7 @@ import {
   ASSISTANT_IMAGE_MODEL_PLACEHOLDER,
   assistantEditableRegion,
   bracketFor,
+  chatPrefixCompletionMessages,
   buildVariantRecordData,
   buildVisibilityRecordData,
   closingAssistantOfTurn,
@@ -26,6 +27,7 @@ import {
   indexEvents,
   isActivePairHidden,
   isBusyEvents,
+  isPluginCarrierMessage,
   leafVersionPaths,
   maxTurnOf,
   mergeExchangeVersions,
@@ -397,6 +399,77 @@ test('assistant image blocks are projected to [image] text only for model reques
   assert.equal(projectAssistantImagesForModel(userOnly), userOnly)
 })
 
+test('chat prefix completion conversion marks the last assistant message as a forced prefix', () => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'system prompt' }] },
+    { role: 'user', content: [{ type: 'text', text: 'first prompt' }] },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'earlier thought' },
+        { type: 'text', text: 'earlier answer' },
+        { type: 'tool-call', id: 'call-1', name: 'lookup', arguments: '{"q":1}' },
+      ],
+    },
+    { role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: 'tool output' }] },
+    {
+      role: 'assistant',
+      content: [{ type: 'reasoning', text: 'thinking' }, { type: 'text', text: 'partial' }],
+    },
+  ]
+  assert.deepEqual(chatPrefixCompletionMessages(messages), [
+    { role: 'system', content: 'system prompt' },
+    { role: 'user', content: 'first prompt' },
+    {
+      role: 'assistant',
+      content: 'earlier answer',
+      reasoning_content: 'earlier thought',
+      tool_calls: [{
+        id: 'call-1', type: 'function', function: { name: 'lookup', arguments: '{"q":1}' },
+      }],
+    },
+    { role: 'tool', tool_call_id: 'call-1', content: 'tool output' },
+    { role: 'assistant', content: 'partial', reasoning_content: 'thinking', prefix: true },
+  ])
+  const adjacentBlocks = chatPrefixCompletionMessages([
+    { role: 'user', content: [{ type: 'text', text: 'prompt' }] },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'first thought' },
+        { type: 'reasoning', text: 'second thought' },
+        { type: 'text', text: '宝宝，你今天' },
+        { type: 'text', text: '怎' },
+      ],
+    },
+  ])
+  assert.equal(adjacentBlocks.at(-1).content, '宝宝，你今天怎')
+  assert.equal(adjacentBlocks.at(-1).reasoning_content, 'first thoughtsecond thought')
+  assert.equal(isPluginCarrierMessage({
+    role: 'user', content: [{ type: 'text', text: '\u200b' }],
+    source: { kind: 'plugin:dsh-chatlike/shadow' },
+  }), true)
+  assert.equal(isPluginCarrierMessage({
+    role: 'user', content: [{ type: 'text', text: '姐姐' }], source: { kind: 'user' },
+  }), false)
+  assert.equal(isPluginCarrierMessage({
+    role: 'assistant', content: [{ type: 'text', text: 'reply' }],
+    source: { kind: 'plugin:dsh-chatlike/shadow' },
+  }), false)
+  assert.equal(chatPrefixCompletionMessages([
+    { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+    { role: 'assistant', content: [{ type: 'image', attachment: { attachmentId: 'image' } }] },
+  ]), undefined)
+  assert.equal(chatPrefixCompletionMessages([
+    { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+    { role: 'assistant', content: [{ type: 'tool-call', id: 'call', name: 'tool', arguments: '{}' }] },
+  ]), undefined)
+  assert.equal(chatPrefixCompletionMessages([
+    { role: 'assistant', content: [{ type: 'text', text: 'partial' }] },
+    { role: 'tool', toolCallId: 'call', content: [{ type: 'text', text: 'result' }] },
+  ]), undefined)
+})
+
 test('variant records replace text on the active user and assistant messages', () => {
   const events = fixture()
   const original = JSON.stringify(events)
@@ -598,6 +671,40 @@ test('exchange records keep deep full-content snapshots and stay readable at ver
   const invalid = structuredClone(exchange)
   invalid.branch1s[0].branch2s[0].content = 'not an array'
   assert.throws(() => parseExchangeRecord(invalid), error => error.code === 'invalid-exchange-record')
+})
+
+test('exchange records keep optional prompt and reply names and notes', () => {
+  const exchange = createExchangeRecord({
+    id: 's1:3', sessionId: 's1', turn: 1, userSeq: 3, userMessageId: 'u1',
+    assistantSeq: 4, assistantMessageId: 'a1', userText: 'prompt', assistantText: 'answer',
+    branch1Id: 'b1-a', branch2Id: 'b2-a', now: 100,
+  })
+  exchange.branch1s[0].name = '  正式版  '
+  exchange.branch1s[0].note = '  line one\nline two  '
+  exchange.branch1s[0].branch2s[0].name = '思路 A'
+  exchange.branch1s[0].branch2s[0].note = '   '
+  const parsed = parseExchangeRecord(exchange)
+  assert.equal(parsed.branch1s[0].name, '正式版')
+  assert.equal(parsed.branch1s[0].note, 'line one\nline two')
+  assert.equal(parsed.branch1s[0].branch2s[0].name, '思路 A')
+  assert.equal('note' in parsed.branch1s[0].branch2s[0], false)
+  assert.equal('note' in parsed.branch1s[0], true)
+
+  const next = addBranch2(parsed, { id: 'b2-b', text: 'another answer', kind: 'edit', now: 110 })
+  assert.equal(activeBranch1Of(next).name, '正式版')
+  assert.equal(activeBranch1Of(next).note, 'line one\nline two')
+  assert.equal(activeBranch1Of(next).branch2s[0].name, '思路 A')
+  assert.equal(activeBranch2Of(activeBranch1Of(next)).name, undefined)
+
+  const tooLongName = structuredClone(exchange)
+  tooLongName.branch1s[0].name = 'x'.repeat(81)
+  assert.throws(() => parseExchangeRecord(tooLongName), error => error.code === 'invalid-exchange-record')
+  const tooLongNote = structuredClone(exchange)
+  tooLongNote.branch1s[0].branch2s[0].note = 'x'.repeat(2001)
+  assert.throws(() => parseExchangeRecord(tooLongNote), error => error.code === 'invalid-exchange-record')
+  const wrongType = structuredClone(exchange)
+  wrongType.branch1s[0].name = 7
+  assert.throws(() => parseExchangeRecord(wrongType), error => error.code === 'invalid-exchange-record')
 })
 
 test('hidden state belongs to the selected question+answer pair', () => {

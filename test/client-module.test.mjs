@@ -97,6 +97,12 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   const en = dictionaries.get('en')
   const zh = dictionaries.get('zh')
   assert.equal(en['action.edit'], 'Edit')
+  assert.equal(en['tree.tab'], 'Tree')
+  assert.equal(zh['tree.tab'], '树')
+  assert.equal(en['tree.textMore'], 'Expand')
+  assert.equal(zh['tree.textMore'], '展开')
+  assert.equal(en['tree.textLess'], 'Collapse')
+  assert.equal(zh['tree.textLess'], '收起')
   assert.equal(en['action.regenerate'], 'Regenerate')
   assert.equal(en['action.retry'], 'Retry')
   assert.equal(en['action.hideTurn'], 'Hide')
@@ -125,6 +131,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(zh['continueConfirm.title'], '确认开始续写？')
   assert.equal(zh['continueConfirm.confirm'], '确认')
   assert.equal(en['continueConfirm.confirm'], 'Confirm')
+  assert.equal(zh['continueConfirm.note'], '续写模型无法读取或编辑工作区内容，只建议聊天使用。')
+  assert.ok(enKeys.includes('continueConfirm.note'))
   assert.equal(zh['dialog.cancel'], '取消')
   assert.equal(zh['share.title'], '分享消息')
   assert.equal(zh['share.exportImage'], '导出图片')
@@ -198,11 +206,13 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(zh['settings.assistantImageInsertionEnabled.description'].includes('默认关闭'))
   assert.ok(en['settings.assistantImageInsertionEnabled.description'].includes('may corrupt messages'))
   assert.ok(en['settings.assistantImageInsertionEnabled.description'].includes('Off by default'))
-  assert.equal(zh['settings.assistantImageTextEnabled.title'], '将模型消息中的图片映射成文本')
+  assert.equal(zh['settings.assistantImageTextEnabled.title'], '启用文本映射')
   assert.ok(enKeys.includes('settings.assistantImageTextEnabled.description'))
   assert.ok(en['settings.assistantImageTextEnabled.description'].includes('Default: on'))
-  assert.equal(zh['settings.assistantImageText.description'].includes('默认：[image]'), true)
-  assert.ok(source.includes('configForm.set(ASSISTANT_IMAGE_TEXT_FIELD, next)'))
+  assert.equal(enKeys.includes('settings.assistantImageText.title'), false)
+  assert.equal(enKeys.includes('settings.assistantImageTextEnabled.title'), true)
+  assert.ok(en['settings.assistantImageTextEnabled.description'].includes('[image]'))
+  assert.equal(source.includes('ASSISTANT_IMAGE_TEXT_FIELD'), false)
   assert.ok(enKeys.includes('settings.reset.label'))
   assert.ok(enKeys.includes('regenerateConfirm.title'))
   assert.ok(source.includes("kind: 'regenerateConfirm'"))
@@ -256,6 +266,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
     ['conversation.input.right', 'chatlike-edit-mode'],
     ['conversation.input.right', 'chatlike-continue-stop'],
     ['conversation.input.dock', 'chatlike-edit-mode'],
+    ['conversation.view', 'chatlike-tree'],
     ['shell.overlay', 'chatlike-dialog'],
     ['plugins.detail.actions', 'chatlike-export-versions'],
   ])
@@ -264,6 +275,10 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
     assert.equal(typeof value.options.inject, 'function')
     assert.equal(typeof value.component, 'function')
   }
+  const treeRegistration = registrations.find(item => item.key === 'conversation.view').value.options
+  assert.equal(treeRegistration.id, 'chatlike-tree')
+  assert.equal(treeRegistration.order, 5)
+  assert.equal(treeRegistration.label(), '树')
 
   const sessionInject = registrations[0].value.options.inject('session-test')
   assert.equal(typeof sessionInject.controller.get, 'function')
@@ -288,6 +303,462 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(typeof rootInject.notice.get, 'function')
 
   for (const cleanup of cleanups.reverse()) cleanup()
+})
+
+test('the branch tree model connects reply versions to child turns and marks the active path', () => {
+  let loaded
+  const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const {
+    branchTreeModel, branchTreeHasParallelPrompts, branchTreeHasParallelReplies,
+    branchTreeShouldIndentReplies, branchTreeShouldIndentChild,
+    branchTreeToggleCollapsed, branchTreeRestoreCollapsed, branchTreeResolveSelection,
+    branchTreeEmptySearch, branchTreeSearchFilterCount, branchTreeSearchActive,
+    branchTreeSearchEntries, branchTreeSearchMatches, branchTreeSearchRevealKeys,
+    branchTreeApplyAnnotation, branchTreeNoteLine, branchTreeBranch2IdForMessage, branchTreeOpenForMessage,
+  } = plugin.__chatlikeTree
+  const tree = {
+    roots: ['r1', 'r3'],
+    totals: { exchanges: 3, branch1s: 4, branch2s: 4 },
+    records: [
+      {
+        id: 'r1', turn: 1, active: true, parentBranch2Id: null,
+        branch1s: [{
+          id: 'p1', text: 'first prompt', active: true, activeBranch2Id: 'a1',
+          branch2s: [
+            { id: 'a1', kind: 'original', active: true, text: 'first answer' },
+            { id: 'a2', kind: 'edit', active: false, text: 'edited answer' },
+          ],
+        }, {
+          id: 'p2', text: 'another prompt', active: false, activeBranch2Id: 'a3',
+          branch2s: [{ id: 'a3', kind: 'edit', active: false, text: 'another answer' }],
+        }],
+      },
+      {
+        id: 'r2', turn: 2, active: true, parentBranch2Id: 'a1',
+        branch1s: [{
+          id: 'c1', text: 'second prompt', active: true, activeBranch2Id: 'a4',
+          branch2s: [{ id: 'a4', kind: 'original', active: true, text: 'second answer' }],
+        }],
+      },
+      {
+        id: 'r3', turn: 1, active: false, parentBranch2Id: null,
+        branch1s: [{
+          id: 'd1', text: 'old prompt', active: false, activeBranch2Id: 'a5',
+          branch2s: [{ id: 'a5', kind: 'original', active: false, text: 'old answer' }],
+        }],
+      },
+    ],
+  }
+  const model = branchTreeModel(tree)
+  assert.equal(model.activeBranch2Id, 'a1')
+  assert.equal(model.lastActiveBranch2Id, 'a4')
+  assert.equal(model.childByBranch2.get('a1').id, 'r2')
+  assert.equal(model.depthByRecord.get('r1'), 1)
+  assert.equal(model.depthByRecord.get('r2'), 2)
+  assert.equal(model.depthByRecord.get('r3'), 1)
+  assert.equal(model.displayTurnByRecord.get('r1'), 1)
+  assert.equal(model.displayTurnByRecord.get('r2'), 2)
+  assert.equal(model.displayTurnByRecord.get('r3'), 3)
+  assert.equal(branchTreeHasParallelPrompts(tree.records[0]), true)
+  assert.equal(branchTreeHasParallelPrompts(tree.records[1]), false)
+  assert.equal(branchTreeHasParallelPrompts({
+    branch1s: [{ branch2s: [{ id: 'only-answer-1' }, { id: 'only-answer-2' }] }],
+  }), false)
+  assert.equal(branchTreeHasParallelReplies(tree.records[0].branch1s[0]), true)
+  assert.equal(branchTreeHasParallelReplies(tree.records[0].branch1s[1]), false)
+  assert.equal(branchTreeHasParallelReplies(tree.records[1].branch1s[0]), false)
+  assert.equal(branchTreeShouldIndentReplies(tree.records[0], tree.records[0].branch1s[0]), true)
+  assert.equal(branchTreeShouldIndentReplies(tree.records[0], tree.records[0].branch1s[1]), true)
+  assert.equal(branchTreeShouldIndentReplies(tree.records[1], tree.records[1].branch1s[0]), false)
+  assert.equal(branchTreeShouldIndentChild(tree.records[0].branch1s[0], tree.records[1]), true)
+  assert.equal(branchTreeShouldIndentChild(tree.records[1].branch1s[0], {
+    branch1s: [{ branch2s: [{ id: 'child-one' }] }],
+  }), false)
+  assert.equal(branchTreeShouldIndentChild(tree.records[1].branch1s[0], tree.records[0]), true)
+  assert.deepEqual(Array.from(model.collapsibleIds), ['prompt:p1', 'a1', 'prompt:p2'])
+  assert.deepEqual(Array.from(model.defaultCollapsedIds), ['prompt:p2'])
+  assert.deepEqual(Array.from(model.activeCollapseIds), ['prompt:p1', 'a1'])
+  assert.deepEqual(Array.from(model.collapseDescendants.get('prompt:p1')), ['a1'])
+  assert.deepEqual(Array.from(model.collapseDescendants.get('a1')), [])
+  assert.deepEqual(Array.from(branchTreeToggleCollapsed(
+    model, new Set(model.collapsibleIds), 'prompt:p1',
+  )), ['prompt:p2'])
+  const nestedModel = branchTreeModel({
+    roots: ['n1'],
+    records: [
+      {
+        id: 'n1', turn: 1, active: true, parentBranch2Id: null,
+        branch1s: [{ id: 'np', active: true, activeBranch2Id: 'na', branch2s: [
+          { id: 'na', active: true }, { id: 'nb', active: false },
+        ] }],
+      },
+      {
+        id: 'n2', turn: 2, active: true, parentBranch2Id: 'na',
+        branch1s: [{ id: 'nq', active: true, activeBranch2Id: 'nc', branch2s: [
+          { id: 'nc', active: true }, { id: 'nd', active: false },
+        ] }],
+      },
+    ],
+  })
+  assert.deepEqual(new Set(nestedModel.collapseDescendants.get('prompt:np')), new Set(['na', 'prompt:nq']))
+  assert.deepEqual(Array.from(branchTreeToggleCollapsed(
+    nestedModel, new Set(nestedModel.collapsibleIds), 'prompt:np',
+  )), [])
+  assert.deepEqual(Array.from(branchTreeRestoreCollapsed(
+    model, ['a1', 'prompt:p1', 'gone'],
+  )), ['a1', 'prompt:p1'])
+  assert.deepEqual(Array.from(branchTreeRestoreCollapsed(model, undefined)), ['prompt:p2'])
+  assert.equal(branchTreeResolveSelection(model, null, { selectedId: 'missing' }), model.lastActiveBranch2Id)
+  assert.equal(branchTreeResolveSelection(model, null, { selectedId: 'a3' }), 'a3')
+  assert.equal(branchTreeResolveSelection(model, 'a4', { selectedId: 'missing' }), 'a4')
+  assert.equal(branchTreeResolveSelection(model, null, undefined), model.lastActiveBranch2Id)
+  const rootInactive = branchTreeModel({
+    ...tree,
+    records: tree.records.map((record, index) => (index === 0 ? { ...record, active: false } : record)),
+  })
+  assert.equal(rootInactive.lastActiveBranch2Id, 'a4')
+  assert.equal(model.byBranch2.get('a1').reachable, true)
+  assert.equal(model.byBranch2.get('a4').reachable, true)
+  assert.equal(model.byBranch2.get('a5').reachable, false)
+  assert.equal(model.byBranch2.get('a5').root.id, 'r3')
+  assert.equal(model.byBranch2.get('a2').record.id, 'r1')
+  assert.equal(model.byBranch2.get('a2').branch1.id, 'p1')
+  assert.equal(model.byBranch2.get('a4').branch2.active, true)
+  assert.equal(branchTreeSearchEntries(model).length, 9)
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(model, 'PROMPT', 'all'), entry => entry.nodeId),
+    ['p1', 'p2', 'c1', 'd1'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(model, 'EDITED', 'all'), entry => entry.nodeId),
+    ['a2'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(model, '', 'current'), entry => entry.nodeId),
+    ['p1', 'a1', 'c1', 'a4'],
+  )
+  const searchTree = structuredClone(tree)
+  searchTree.records[0].branch1s[0].branch2s[1].hidden = true
+  searchTree.records[0].branch1s[0].branch2s[1].unfinished = true
+  searchTree.records[0].branch1s[1].branch2s[0].goalLocked = true
+  searchTree.records[0].branch1s[0].name = '正式版'
+  searchTree.records[0].branch1s[0].note = '适合稳定发布'
+  searchTree.records[0].branch1s[0].branch2s[1].name = '思路 A'
+  searchTree.records[0].branch1s[0].branch2s[1].note = '实验性的回答'
+  searchTree.records[0].branch1s[0].attachmentCount = 1
+  searchTree.records[1].branch1s[0].attachmentCount = 2
+  const localTime = (day) => new Date(2026, 0, day, 12).getTime()
+  searchTree.records[0].branch1s[0].createdAt = localTime(1)
+  searchTree.records[0].branch1s[0].branch2s[0].createdAt = localTime(1)
+  searchTree.records[0].branch1s[0].branch2s[1].createdAt = localTime(2)
+  searchTree.records[0].branch1s[1].createdAt = localTime(2)
+  searchTree.records[0].branch1s[1].branch2s[0].createdAt = localTime(2)
+  searchTree.records[1].branch1s[0].createdAt = localTime(3)
+  searchTree.records[1].branch1s[0].branch2s[0].createdAt = localTime(3)
+  searchTree.records[2].branch1s[0].createdAt = localTime(4)
+  searchTree.records[2].branch1s[0].branch2s[0].createdAt = localTime(4)
+  const searchModel = branchTreeModel(searchTree)
+  assert.deepEqual(Array.from(branchTreeSearchMatches(searchModel, '', 'hidden'), entry => entry.nodeId), ['a2'])
+  assert.deepEqual(Array.from(branchTreeSearchMatches(searchModel, '', 'unfinished'), entry => entry.nodeId), ['a2'])
+  assert.deepEqual(Array.from(branchTreeSearchMatches(searchModel, '', 'goal'), entry => entry.nodeId), ['a3'])
+  assert.deepEqual(Array.from(branchTreeSearchMatches(searchModel, '正式版', 'all'), entry => entry.nodeId), ['p1'])
+  assert.deepEqual(Array.from(branchTreeSearchMatches(searchModel, '稳定发布', 'all'), entry => entry.nodeId), ['p1'])
+  assert.deepEqual(Array.from(branchTreeSearchMatches(searchModel, '思路', 'all'), entry => entry.nodeId), ['a2'])
+  assert.deepEqual(Array.from(branchTreeSearchMatches(searchModel, '实验性', 'all'), entry => entry.nodeId), ['a2'])
+  assert.equal(branchTreeSearchMatches(searchModel, 'no such text', 'all').length, 0)
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', { turnFrom: '2', turnTo: '2' }), entry => entry.nodeId),
+    ['c1', 'a4'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', { dateFrom: '2026-01-02', dateTo: '2026-01-02' }), entry => entry.nodeId),
+    ['a2', 'p2', 'a3'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', { role: 'prompt' }), entry => entry.nodeId),
+    ['p1', 'p2', 'c1', 'd1'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', { role: 'reply' }), entry => entry.nodeId),
+    ['a1', 'a2', 'a3', 'a4', 'a5'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', { attachments: true }), entry => entry.nodeId),
+    ['p1', 'c1'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', { shape: 'branch' }), entry => entry.nodeId),
+    ['p1', 'a1', 'a2', 'p2'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', { shape: 'leaf' }), entry => entry.nodeId),
+    ['a2', 'a3', 'a4', 'a5'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', { statuses: ['hidden', 'goal'] }), entry => entry.nodeId),
+    ['a2', 'a3'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeSearchMatches(searchModel, '', {
+      role: 'reply', shape: 'leaf', turnFrom: '2', turnTo: '2',
+    }), entry => entry.nodeId),
+    ['a4'],
+  )
+  assert.equal(branchTreeSearchActive(branchTreeEmptySearch()), false)
+  assert.equal(branchTreeSearchFilterCount(branchTreeEmptySearch()), 0)
+  assert.equal(branchTreeSearchFilterCount({
+    ...branchTreeEmptySearch(), turnFrom: '2', role: 'prompt', attachments: true, statuses: ['hidden'],
+  }), 4)
+  assert.deepEqual(new Set(branchTreeSearchRevealKeys(model, 'a4')), new Set(['prompt:c1', 'a4', 'prompt:p1', 'a1']))
+  assert.deepEqual(new Set(branchTreeSearchRevealKeys(model, 'a2')), new Set(['prompt:p1', 'a2']))
+  assert.equal(branchTreeSearchRevealKeys(model, 'missing').length, 0)
+  const localTree = branchTreeApplyAnnotation(structuredClone(tree), 'p1', null, '  新名字  ', ' 新的备注 ')
+  assert.equal(localTree.records[0].branch1s[0].name, '新名字')
+  assert.equal(localTree.records[0].branch1s[0].note, '新的备注')
+  assert.equal(tree.records[0].branch1s[0].name, undefined)
+  const localReply = branchTreeApplyAnnotation(localTree, 'p1', 'a2', ' 实验版 ', '')
+  assert.equal(localReply.records[0].branch1s[0].branch2s[1].name, '实验版')
+  assert.equal(localReply.records[0].branch1s[0].branch2s[1].note, undefined)
+  assert.equal(localReply.records[0].branch1s[0].name, '新名字')
+  const localCleared = branchTreeApplyAnnotation(localReply, 'p1', null, '', '')
+  assert.equal('name' in localCleared.records[0].branch1s[0], false)
+  assert.equal('note' in localCleared.records[0].branch1s[0], false)
+  assert.equal(branchTreeNoteLine(''), '')
+  assert.equal(branchTreeNoteLine(undefined), '')
+  assert.equal(branchTreeNoteLine('hello'), '//hello')
+  const focusTree = structuredClone(tree)
+  focusTree.records[0].branch1s[0].branch2s[0].messageId = 'assistant-a1'
+  focusTree.records[1].branch1s[0].branch2s[0].messageId = 'assistant-a4'
+  const focusModel = branchTreeModel(focusTree)
+  assert.equal(branchTreeBranch2IdForMessage(focusModel, 'assistant-a4'), 'a4')
+  assert.equal(branchTreeBranch2IdForMessage(focusModel, 'a1'), 'a1')
+  assert.equal(branchTreeBranch2IdForMessage(focusModel, 'missing'), null)
+  let clickedTreeTab = 0
+  sandbox.document = {
+    querySelectorAll() {
+      return [{ textContent: 'Tree', click() { clickedTreeTab += 1 } }]
+    },
+  }
+  assert.equal(branchTreeOpenForMessage('s1', 'assistant-a4', 'Tree'), true)
+  assert.equal(clickedTreeTab, 1)
+  assert.ok(source.includes("ctx.slots.inject('conversation.view', () =>"))
+  assert.ok(source.includes("id: 'chatlike-tree'"))
+})
+
+test('branch tree rail filtering removes hidden turns from both the loaded navigation and turnOutline data', () => {
+  let loaded
+  const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const {
+    branchTreeFilteredRailItems, branchTreeApplyNavigationFilter, branchTreeApplyOutlineFilter,
+  } = plugin.__chatlikeTree
+  const items = [{ turn: 1 }, { turn: 2 }, { turn: 3 }, { turn: 4 }]
+  const turns = value => value.map(item => item.turn)
+  const hidden = new Set([2, 4])
+  assert.deepEqual(turns(branchTreeFilteredRailItems(items, hidden)), [1, 3])
+  assert.equal(branchTreeFilteredRailItems(items, new Set()), items)
+
+  const navigation = { current: items, calls: 0, items() { this.calls += 1; return this.current } }
+  branchTreeApplyNavigationFilter(navigation, hidden)
+  const filtered = navigation.items()
+  assert.deepEqual(turns(filtered), [1, 3])
+  assert.equal(navigation.items(), filtered)
+  branchTreeApplyNavigationFilter(navigation, new Set([2]))
+  assert.deepEqual(turns(navigation.items()), [1, 3, 4])
+
+  const store = {
+    rows: new Map([['turnOutline', { kind: 'sequenced', value: items }]]),
+    changedKeys: [],
+    apply(key, value, seq) {
+      this.rows.set(key, { kind: 'sequenced', value, seq })
+      this.changed(key)
+    },
+    changed(key) { this.changedKeys.push(key) },
+  }
+  branchTreeApplyOutlineFilter(store, hidden)
+  assert.deepEqual(turns(store.rows.get('turnOutline').value), [1, 3])
+  assert.equal(store.changedKeys.length, 1)
+  const nextItems = [{ turn: 1 }, { turn: 2 }, { turn: 3 }, { turn: 4 }, { turn: 5 }]
+  store.apply('turnOutline', nextItems, 2)
+  assert.deepEqual(turns(store.rows.get('turnOutline').value), [1, 3, 5])
+  branchTreeApplyOutlineFilter(store, new Set())
+  assert.equal(store.rows.get('turnOutline').value, nextItems)
+})
+
+test('the branch tree view renders reply nodes, current-path border styling, and a switch action', () => {
+  let loaded
+  const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const snapshot = {
+    writable: true,
+    busy: false,
+    roots: ['r1'],
+    totals: { exchanges: 1, branch1s: 1, branch2s: 2 },
+    records: [{
+      id: 'r1', turn: 1, active: true, parentBranch2Id: null,
+      branch1s: [{
+        id: 'p1', text: 'first prompt', active: true, activeBranch2Id: 'a1', attachmentCount: 0,
+        name: '稳定版', note: '母版备注',
+        branch2s: [
+          { id: 'a1', kind: 'original', active: true, text: 'first answer', hidden: false, unfinished: false, tokens: null },
+          {
+            id: 'a2', kind: 'edit', active: false, text: 'edited answer', hidden: true, unfinished: false, tokens: null,
+            name: '实验版',
+            fullText: 'edited answer full body',
+          },
+        ],
+      }],
+    }],
+  }
+  const liveState = { writable: true, busy: false, generation: null }
+  const hookValues = [
+    snapshot, false, null, 'a2', new Set(), null, null, null, liveState, new Set(),
+    new Set(['node:reply:a2', 'detail:reply:a2']),
+    {
+      query: '', turnFrom: '', turnTo: '', dateFrom: '', dateTo: '',
+      role: 'all', attachments: false, shape: 'all', current: false, statuses: [],
+    },
+  ]
+  let hookIndex = 0
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState() { return [hookValues[hookIndex++], () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const component = registrations.find(item => item.key === 'conversation.view').value.component
+  const rendered = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  assert.equal(hookIndex, hookValues.length)
+  assert.equal(rendered.props['data-dshcl-branch-tree'], '1')
+  assert.equal(rendered.props['data-conversation-composer-overlay'], '')
+  assert.ok(source.includes('.dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px 24px;overscroll-behavior-y:none}'))
+  assert.ok(source.includes('.dshcl-tree-layout{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) 288px;align-items:stretch;gap:20px;width:100%;max-width:none;min-height:0;margin:0}'))
+  assert.ok(source.includes('.dshcl-tree-tree-pane{width:100%;max-width:100%;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}'))
+  assert.ok(source.includes('dshcl-tree-search-input'))
+  assert.equal(source.includes('dshcl-tree-subtitle'), false)
+  assert.equal(source.includes("'tree.subtitle'"), false)
+  assert.ok(source.includes('.dshcl-tree-detail{align-self:start;box-sizing:border-box;min-width:0;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;'))
+  assert.ok(source.includes('.dshcl-tree-forest{width:max-content;min-width:100%}'))
+  assert.ok(source.includes('.dshcl-tree-text-collapsed{display:-webkit-box;overflow:hidden;white-space:pre-wrap;text-overflow:ellipsis;-webkit-box-orient:vertical;-webkit-line-clamp:3}'))
+  assert.ok(source.includes('.dshcl-tree-turn-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-height:22px;margin-bottom:4px;padding-left:22px}'))
+  assert.ok(source.includes('.dshcl-tree-answer{display:block;flex:0 1 auto;box-sizing:border-box;width:fit-content;max-width:720px;'))
+  const nodes = []
+  const visit = value => {
+    if (Array.isArray(value)) { for (const item of value) visit(item); return }
+    if (value === null || typeof value !== 'object') return
+    nodes.push(value)
+    visit(value.children)
+  }
+  visit(rendered)
+  const answerButtons = nodes.filter(node =>
+    node.props?.role === 'button' && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-answer'))
+  assert.equal(answerButtons.length, 2)
+  assert.equal(answerButtons.filter(node => node.props['aria-pressed'] === 'true').length, 1)
+  assert.equal(answerButtons.filter(node => node.props['data-dshcl-tree-current'] === '1').length, 1)
+  assert.equal(answerButtons.filter(node => node.props['aria-current'] === 'true').length, 1)
+  // Two tree-node badges plus the two labels in the details panel.
+  assert.equal(nodes.filter(node => String(node.props?.className ?? '').split(' ').includes('dshcl-tree-name')).length, 4)
+  assert.ok(JSON.stringify(rendered).includes('稳定版'))
+  assert.ok(JSON.stringify(rendered).includes('实验版'))
+  assert.ok(JSON.stringify(rendered).includes('母版备注'))
+  assert.ok(JSON.stringify(rendered).includes('//母版备注'))
+  const noteInput = nodes.find(node => node.type === 'textarea' && node.props?.name === 'note')
+  assert.equal(noteInput.props.defaultValue, '母版备注')
+  assert.ok(source.includes('dshcl-tree-annotation'))
+  const promptButton = nodes.find(node => node.props?.role === 'button'
+    && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-prompt-button'))
+  assert.equal(promptButton.props['data-dshcl-tree-current'], undefined)
+  assert.equal(promptButton.props['aria-current'], undefined)
+  assert.equal(JSON.stringify(rendered).includes('tree.current'), false)
+  assert.ok(source.includes('.dshcl-tree-prompt-button[data-dshcl-tree-current="1"],.dshcl-tree-answer[data-dshcl-tree-current="1"]{border-color:var(--dsw-alias-state-business-primary)}'))
+  assert.ok(source.includes('.dshcl-tree-answer[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover)}'))
+  assert.equal(source.includes('.dshcl-tree-prompt-button[aria-pressed="true"]'), false)
+  assert.equal(source.includes('dshcl-tree-pill-current'), false)
+  assert.ok(source.includes('.dshcl-tree-children{min-width:0;margin-top:2px;margin-left:12px;padding-left:12px;border-left:1px solid var(--dsw-alias-border-l1)}'))
+  assert.ok(source.includes('.dshcl-tree-replies-flat{margin-left:0;padding-left:0;border-left:0}'))
+  const sectionToggles = nodes.filter(node => node.type === 'button'
+    && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-section-toggle'))
+  assert.equal(sectionToggles.length, 1)
+  assert.equal(sectionToggles.every(node => node.props['aria-expanded'] === 'true'), true)
+  assert.equal(nodes.some(node => node.props?.role === 'alert'), false)
+  assert.ok(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.switch')))
+  assert.ok(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.showVersion')))
+  assert.ok(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.deleteVersion')))
+  assert.ok(source.includes('simpleDelete || active.treeNote === undefined'))
+  assert.ok(source.includes("kind !== 'user' && kind !== 'assistant-step'"))
+  assert.ok(source.includes('branchTreeOutlineRows(rows)'))
+  assert.ok(source.includes("row.closest('[data-conversation-scroll]')"))
+  assert.ok(source.includes('if (!inView(user) && typeof user.scrollIntoView'))
+  assert.ok(source.includes('const deadline = startedAt + 800'))
+  assert.ok(source.includes("window.addEventListener(type, stopWatching, { capture: true, passive: true })"))
+  assert.ok(source.includes('.dshcl-tree-locate-outline{position:fixed;'))
+  assert.ok(source.includes("requestJson('/tree-visibility'"))
+  assert.ok(source.includes("requestJson('/tree-delete'"))
+  assert.ok(nodes.some(node => String(node.props?.className ?? '').split(' ').includes('dshcl-tree-detail')))
+  const textToggles = nodes.filter(node => node.type === 'button'
+    && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-toggle'))
+  assert.ok(textToggles.length >= 1)
+  assert.equal(textToggles.every(node => node.props['aria-expanded'] === 'false'), true)
+  const collapsedTexts = nodes.filter(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-collapsed'))
+  assert.ok(collapsedTexts.length >= 2)
+  assert.equal(collapsedTexts.some(node => String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-expanded')), false)
+
+  hookIndex = 0
+  hookValues[9] = new Set(['reply:a2'])
+  const expandedView = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  nodes.length = 0
+  visit(expandedView)
+  assert.equal(JSON.stringify(expandedView).includes('edited answer full body'), true)
+  assert.equal(nodes.filter(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-answer-text')
+    && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-expanded')).length, 1)
+  assert.equal(nodes.some(node => node.type === 'button'
+    && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-toggle')
+    && node.props['aria-expanded'] === 'true'), true)
+
+  hookIndex = 0
+  hookValues[9] = new Set()
+  hookValues[11] = { ...hookValues[11], query: 'edited' }
+  const searchView = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  nodes.length = 0
+  visit(searchView)
+  assert.equal(nodes.filter(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-search-input')).length, 1)
+  const searchHits = nodes.filter(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-search-hit'))
+  assert.equal(searchHits.length, 1)
+  assert.equal(JSON.stringify(searchHits[0]).includes('edited answer'), true)
 })
 
 test('hiding a version no longer disables edit, regenerate, or unfinished retry actions', () => {
@@ -367,6 +838,26 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   const assistantButtons = buttons(assistantActions, { messageId: 'a1' })
   assert.notEqual(byLabel(assistantButtons, 'action.edit').disabled, true)
   assert.notEqual(byLabel(assistantButtons, 'action.regenerate').disabled, true)
+  assert.notEqual(byLabel(assistantButtons, 'action.viewInTree'), undefined)
+  assert.equal(byLabel(buttons(userActions, { messageId: 'u1' }), 'action.viewInTree'), undefined)
+  const quickPreferences = plugin.__chatlikeEditor.uiPreferences
+  const originalQuickPreferences = quickPreferences.get()
+  quickPreferences.set({ ...originalQuickPreferences, enabledQuickButtons: ['viewInTree'] })
+  const onlyTreeAssistant = buttons(assistantActions, { messageId: 'a1' })
+  assert.notEqual(byLabel(onlyTreeAssistant, 'action.viewInTree'), undefined)
+  assert.equal(byLabel(onlyTreeAssistant, 'action.edit'), undefined)
+  assert.equal(byLabel(onlyTreeAssistant, 'action.regenerate'), undefined)
+  assert.equal(byLabel(onlyTreeAssistant, 'action.hideTurn'), undefined)
+  assert.equal(byLabel(onlyTreeAssistant, 'action.showTurn'), undefined)
+  assert.equal(byLabel(buttons(userActions, { messageId: 'u1' }), 'action.edit'), undefined)
+  assert.equal(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry'), undefined)
+  quickPreferences.set({ ...originalQuickPreferences, enabledQuickButtons: ['editUser'] })
+  assert.notEqual(byLabel(buttons(userActions, { messageId: 'u1' }), 'action.edit'), undefined)
+  assert.equal(byLabel(buttons(assistantActions, { messageId: 'a1' }), 'action.edit'), undefined)
+  quickPreferences.set({ ...originalQuickPreferences, enabledQuickButtons: ['editAssistant'] })
+  assert.equal(byLabel(buttons(userActions, { messageId: 'u1' }), 'action.edit'), undefined)
+  assert.notEqual(byLabel(buttons(assistantActions, { messageId: 'a1' }), 'action.edit'), undefined)
+  quickPreferences.set(originalQuickPreferences)
   assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry').disabled, true)
 
   const injected = registrations.find(item => item.key === 'conversation.chat.user-actions').value.options.inject('session-x')
@@ -1378,7 +1869,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   let snapshot = {
     status: 'ready',
     value: {
-      boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: false,
+      boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
       assistantImageInsertionEnabled: false,
       assistantImageTextEnabled: true, assistantImageText: '[image]',
     },
@@ -1386,7 +1877,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
     revision: 1,
   }
   const defaults = {
-    boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: false,
+    boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
     assistantImageInsertionEnabled: false,
     assistantImageTextEnabled: true, assistantImageText: '[image]',
   }
@@ -1471,7 +1962,18 @@ test('bold Chatlike icons default on and follow the live config form setting', a
     const visit = node => {
       if (node === null || node === undefined || typeof node !== 'object') return
       if (Array.isArray(node)) { for (const child of node) visit(child); return }
-      if (node.type === 'input') found.push(node)
+      if (node.type === 'input' && node.props?.type !== 'checkbox') found.push(node)
+      if (node.children !== undefined) visit(node.children)
+    }
+    visit(row)
+    return found
+  }
+  const checkboxesOf = (row) => {
+    const found = []
+    const visit = node => {
+      if (node === null || node === undefined || typeof node !== 'object') return
+      if (Array.isArray(node)) { for (const child of node) visit(child); return }
+      if (node.type === 'input' && node.props?.type === 'checkbox') found.push(node)
       if (node.children !== undefined) visit(node.children)
     }
     visit(row)
@@ -1491,10 +1993,17 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(switchWithLabel(row, 'settings.boldUi.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
-  assert.equal(switchWithLabel(row, 'settings.confirmContinue.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(row, 'settings.confirmContinue.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.assistantImageTextEnabled.title'), undefined)
   assert.equal(inputsOf(row).length, 0)
+  assert.equal(checkboxesOf(row).length, 8)
+  assert.equal(checkboxesOf(row).every(item => item.props.checked === true), true)
+  assert.equal(hasText(row, 'settings.quickButtons.title'), true)
+  assert.deepEqual(
+    Array.from(plugin.__chatlikeEditor.uiPreferences.get().enabledQuickButtons),
+    ['editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree'],
+  )
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, false)
   assert.equal(setting.value.component({ configForm, view: 'summary', t: key => key }), null)
   switchWithLabel(row, 'settings.boldUi.title').props.onClick()
@@ -1515,8 +2024,8 @@ test('bold Chatlike icons default on and follow the live config form setting', a
 
   switchWithLabel(renderRow(), 'settings.confirmContinue.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true], ['confirmRegenerate', true], ['confirmContinue', true]])
-  assert.equal(switchWithLabel(renderRow(), 'settings.confirmContinue.title').props['aria-checked'], 'true')
+  assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true], ['confirmRegenerate', true], ['confirmContinue', false]])
+  assert.equal(switchWithLabel(renderRow(), 'settings.confirmContinue.title').props['aria-checked'], 'false')
 
   switchWithLabel(renderRow(), 'settings.assistantImageInsertionEnabled.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -1524,17 +2033,37 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, true)
   assert.equal(switchWithLabel(renderRow(), 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(renderRow(), 'settings.assistantImageTextEnabled.title').props['aria-checked'], 'true')
-  assert.equal(inputsOf(renderRow())[0].props['aria-label'], 'settings.assistantImageText.title')
-  assert.equal(inputsOf(renderRow())[0].props.value, '[image]')
+  assert.equal(inputsOf(renderRow()).length, 0)
 
   switchWithLabel(renderRow(), 'settings.assistantImageTextEnabled.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(writes.at(-1), ['assistantImageTextEnabled', false])
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageTextEnabled, false)
   assert.equal(inputsOf(renderRow()).length, 0)
   switchWithLabel(renderRow(), 'settings.assistantImageTextEnabled.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(writes.at(-1), ['assistantImageTextEnabled', true])
-  assert.equal(inputsOf(renderRow()).length, 1)
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageTextEnabled, true)
+  assert.equal(inputsOf(renderRow()).length, 0)
+
+  const editQuickBox = checkboxesOf(renderRow())
+    .find(item => item.props['aria-label'] === 'settings.quickButtons.editUser')
+  assert.equal(editQuickBox.props.checked, true)
+  editQuickBox.props.onChange({ target: { checked: false } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(writes.at(-1)[0], 'quickButtons')
+  assert.deepEqual(
+    Array.from(writes.at(-1)[1]),
+    ['editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree'],
+  )
+  assert.deepEqual(
+    Array.from(plugin.__chatlikeEditor.uiPreferences.get().enabledQuickButtons),
+    ['editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree'],
+  )
+  assert.equal(checkboxesOf(renderRow())
+    .find(item => item.props['aria-label'] === 'settings.quickButtons.editUser').props.checked, false)
+  assert.equal(checkboxesOf(renderRow())
+    .find(item => item.props['aria-label'] === 'settings.quickButtons.editAssistant').props.checked, true)
 
   const buttonWithText = (node, text) => {
     if (node === null || node === undefined || typeof node !== 'object') return undefined
@@ -1552,18 +2081,19 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(writes.slice(-7), [
     ['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate'],
-    ['unset', 'confirmContinue'],
-    ['unset', 'assistantImageInsertionEnabled'],
-    ['unset', 'assistantImageTextEnabled'], ['unset', 'assistantImageText'],
+    ['unset', 'confirmContinue'], ['unset', 'quickButtons'],
+    ['unset', 'assistantImageInsertionEnabled'], ['unset', 'assistantImageTextEnabled'],
   ])
   const resetRow = renderRow()
   assert.equal(switchesOf(resetRow).some(item => item.props['aria-checked'] === 'true' && item.props['aria-label'] === 'settings.boldUi.title'), true)
   assert.equal(switchWithLabel(resetRow, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
-  assert.equal(switchWithLabel(resetRow, 'settings.confirmContinue.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(resetRow, 'settings.confirmContinue.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageTextEnabled.title'), undefined)
   assert.equal(inputsOf(resetRow).length, 0)
+  assert.equal(checkboxesOf(resetRow).length, 8)
+  assert.equal(checkboxesOf(resetRow).every(item => item.props.checked === true), true)
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, false)
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
 
@@ -1573,7 +2103,8 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   const readOnlyRow = renderRow()
   assert.equal(switchesOf(readOnlyRow).every(item => item.props.disabled === true), true)
-  assert.equal(inputsOf(readOnlyRow)[0].props.disabled, true)
+  assert.equal(inputsOf(readOnlyRow).length, 0)
+  assert.equal(checkboxesOf(readOnlyRow).every(item => item.props.disabled === true), true)
   assert.equal(buttonWithText(readOnlyRow, 'settings.reset.label').props.disabled, true)
 
   for (const cleanup of effects.reverse()) cleanup()
@@ -1862,28 +2393,29 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   assert.deepEqual(calls, ['a1', 'a1', 'u2'])
   activeDialog = null
 
-  // Continue confirmation defaults off and runs the existing continuation flow.
+  // Continue confirmation defaults on and shows the chat-only caution.
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.continue').props.onClick()
+  assert.deepEqual(continueCalls, [])
+  assert.equal(activeDialog.kind, 'continueConfirm')
+  const continueDialog = renderDialog()
+  const continueContent = findNode(continueDialog, node => String(node.props?.className ?? '').split(' ').includes('dshcl-dialog'))
+  assert.equal(continueContent.props.className.includes('dshcl-dialog-confirm'), true)
+  assert.deepEqual(Array.from(visibleText(continueContent)), [
+    'continueConfirm.title', 'continueConfirm.note', 'dialog.cancel', 'continueConfirm.confirm',
+  ])
+  const cancelContinue = findNode(continueDialog, node =>
+    node.type === 'button' && Array.isArray(node.children) && node.children.includes('dialog.cancel'))
+  cancelContinue.props.onClick()
+  assert.equal(activeDialog, null)
+  assert.deepEqual(continueCalls, [])
+
+  await configForm.set('confirmContinue', false)
   buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.continue').props.onClick()
   await tick()
   assert.deepEqual(continueCalls, ['a1'])
   assert.equal(activeDialog, null)
 
   await configForm.set('confirmContinue', true)
-  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.continue').props.onClick()
-  assert.deepEqual(continueCalls, ['a1'])
-  assert.equal(activeDialog.kind, 'continueConfirm')
-  const continueDialog = renderDialog()
-  const continueContent = findNode(continueDialog, node => String(node.props?.className ?? '').split(' ').includes('dshcl-dialog'))
-  assert.equal(continueContent.props.className.includes('dshcl-dialog-confirm'), true)
-  assert.deepEqual(Array.from(visibleText(continueContent)), [
-    'continueConfirm.title', 'dialog.cancel', 'continueConfirm.confirm',
-  ])
-  const cancelContinue = findNode(continueDialog, node =>
-    node.type === 'button' && Array.isArray(node.children) && node.children.includes('dialog.cancel'))
-  cancelContinue.props.onClick()
-  assert.equal(activeDialog, null)
-  assert.deepEqual(continueCalls, ['a1'])
-
   buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.continue').props.onClick()
   assert.equal(activeDialog.kind, 'continueConfirm')
   primaryButton(renderDialog()).props.onClick()
@@ -1963,6 +2495,61 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   finishExport()
   await tick()
   assert.equal(activeDialog, null)
+
+  // A childless message uses a compact confirmation with no delete-scope choices.
+  const deleteModes = []
+  activeDialog = {
+    kind: 'delete', sessionId: 'session-x', turn: 1, hasChildren: false,
+    submit: async (mode) => { deleteModes.push(mode); return { flushed: true } },
+    reload: async () => {},
+  }
+  const simpleDeleteView = renderDialog()
+  const simpleDeleteContent = findNode(simpleDeleteView, node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-dialog'))
+  assert.equal(simpleDeleteContent.props.className.includes('dshcl-dialog-confirm'), true)
+  assert.equal(findNode(simpleDeleteContent, node => node.type === 'fieldset'), undefined)
+  assert.equal(findNode(simpleDeleteContent, node => node.props?.type === 'radio'), undefined)
+  assert.deepEqual(Array.from(visibleText(simpleDeleteContent)), [
+    'delete.confirmTitle', 'delete.warning', 'dialog.cancel', 'delete.confirm',
+  ])
+  const simpleDeleteWarning = findNode(simpleDeleteContent, node => node.props?.id === 'dshcl-delete-warning')
+  assert.equal(simpleDeleteWarning.props.className, 'dshcl-dialog-note')
+  const simpleDeleteConfirm = findNode(simpleDeleteContent, node =>
+    node.type === 'button' && Array.isArray(node.children) && node.children.includes('delete.confirm'))
+  simpleDeleteConfirm.props.onClick()
+  await tick()
+  assert.deepEqual(deleteModes, ['only'])
+  assert.equal(activeDialog, null)
+
+  // A message with child messages keeps the original scope dialog.
+  activeDialog = {
+    kind: 'delete', sessionId: 'session-x', turn: 1, hasChildren: true,
+    treeNote: 'tree.deleteNote',
+    submit: async () => ({ flushed: true }),
+    reload: async () => {},
+  }
+  const scopedDeleteView = renderDialog()
+  const scopedDeleteContent = findNode(scopedDeleteView, node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-dialog'))
+  assert.equal(scopedDeleteContent.props.className.includes('dshcl-dialog-confirm'), false)
+  assert.deepEqual(Array.from(visibleText(scopedDeleteContent)), [
+    'delete.title', '×', 'tree.deleteNote', 'delete.scope',
+    'delete.option.current', 'delete.option.currentAndDependents',
+    'delete.warning', 'dialog.cancel', 'action.deleteTurn',
+  ])
+  assert.equal(findNode(scopedDeleteContent, node => node.props?.type === 'radio') !== undefined, true)
+  activeDialog = null
+
+  // Message actions hand the dialog the child flag that came from state.
+  actionState.messages.a1.hasChildren = false
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.deleteTurn').props.onClick()
+  assert.equal(activeDialog.kind, 'delete')
+  assert.equal(activeDialog.hasChildren, false)
+  activeDialog = null
+  actionState.messages.a1.hasChildren = true
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.deleteTurn').props.onClick()
+  assert.equal(activeDialog.hasChildren, true)
+  activeDialog = null
 
 })
 
@@ -3074,7 +3661,9 @@ test('editor HTML converts top-level Tiptap images into ordered text/image block
     setTimeout,
     clearTimeout,
   }, { filename: 'client.js' })
-  const { editorBlocksFromEditorHtml, editorImageFit } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const {
+    editorBlocksFromEditorHtml, editorContentBlocks, editorImageTextsForSave, editorImageFit,
+  } = loaded.factory(() => reactStub()).__chatlikeEditor
   const html = [
     '<p>before <strong>bold</strong></p>',
     '<img src="" alt="diagram.png" data-dshcl-attachment-id="reply-image-1" class="dshcl-inline-image-node">',
@@ -3090,6 +3679,36 @@ test('editor HTML converts top-level Tiptap images into ordered text/image block
     { type: 'text', text: 'end' },
   ])
   assert.equal(editorBlocksFromEditorHtml('<blockquote><p>x</p><img src="" data-dshcl-attachment-id="id"></blockquote>'), undefined)
+  const mappedBlocks = editorBlocksFromEditorHtml(
+    '<img src="" alt="diagram.png" data-dshcl-attachment-id="reply-image-1" data-dshcl-image-text="第一张 &amp; 第二张">'
+    + '<img src="data:image/png;base64,AQID" alt="new.png" data-dshcl-image-text="新的">',
+  )
+  assert.deepEqual(JSON.parse(JSON.stringify(mappedBlocks)), [
+    { type: 'image', attachment: { attachmentId: 'reply-image-1' }, imageText: '第一张 & 第二张' },
+    { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'new.png', imageText: '新的' },
+  ])
+  assert.deepEqual(JSON.parse(JSON.stringify(editorContentBlocks(mappedBlocks))), [
+    { type: 'image', attachment: { attachmentId: 'reply-image-1' } },
+    { type: 'image', mediaType: 'image/png', data: 'AQID', name: 'new.png' },
+  ])
+  const originalContent = [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'before' },
+    { type: 'image', attachment: { attachmentId: 'one' } },
+    { type: 'text', text: 'after' },
+    { type: 'image', attachment: { attachmentId: 'two' } },
+    { type: 'tool-call', id: 'call' },
+    { type: 'image', attachment: { attachmentId: 'outside' } },
+  ]
+  const savedTexts = editorImageTextsForSave(originalContent, ['old-one', 'old-two', 'outside-text'], [
+    { type: 'text', text: 'new' },
+    { type: 'image', attachment: { attachmentId: 'one' }, imageText: ' new-one ' },
+    { type: 'image', attachment: { attachmentId: 'two' }, imageText: '' },
+    { type: 'image', attachment: { attachmentId: 'new' } },
+  ])
+  assert.deepEqual(JSON.parse(JSON.stringify(savedTexts)), [' new-one ', '', '', 'outside-text'])
+  assert.equal(source.includes('data-dshcl-image-text'), true)
+  assert.equal(source.includes("'editor.imageMapText': '映射文本'"), true)
   // Match DSH MessageImage's singleFit long-edge 240px rule, including its
   // [1/4, 4] aspect clamp and its never-upscale-small-images rule.
   const fit = (...args) => JSON.parse(JSON.stringify(editorImageFit(...args)))

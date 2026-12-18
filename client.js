@@ -416,7 +416,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
 ?)[ \r	]*`,zc="[̀-ͯ]",Kb=new RegExp(zc+"+$"),Gb="("+p4+"+)|"+(Ub+"|")+"([!-\\[\\]-‧‪-퟿豈-￿]"+(zc+"*")+"|[\uD800-\uDBFF][\uDC00-\uDFFF]"+(zc+"*")+"|\\\\verb\\*([^]).*?\\4|\\\\verb([^*a-zA-Z]).*?\\5"+("|"+Wb)+("|"+Vb+")"),fa=class{constructor(e,t){this.input=void 0,this.settings=void 0,this.tokenRegex=void 0,this.catcodes=void 0,this.input=e,this.settings=t,this.tokenRegex=new RegExp(Gb,"g"),this.catcodes={"%":14,"~":13}}setCatcode(e,t){this.catcodes[e]=t}lex(){var e=this.input,t=this.tokenRegex.lastIndex;if(t===e.length)return new ut("EOF",new st(this,t,t));var n=this.tokenRegex.exec(e);if(n===null||n.index!==t)throw new D("Unexpected character: '"+e[t]+"'",new ut(e[t],new st(this,t,t+1)));var i=n[6]||n[3]||(n[2]?"\\ ":" ");if(this.catcodes[i]===14){var s=e.indexOf(`
 `,this.tokenRegex.lastIndex);return s===-1?(this.tokenRegex.lastIndex=e.length,this.settings.reportNonstrict("commentAtEnd","% comment has no terminating newline; LaTeX would fail because of commenting the end of math mode (e.g. $)")):this.tokenRegex.lastIndex=s+1,this.lex()}return new ut(i,new st(this,t,this.tokenRegex.lastIndex))}},Lc=class{constructor(e,t){e===void 0&&(e={}),t===void 0&&(t={}),this.current=void 0,this.builtins=void 0,this.undefStack=void 0,this.current=t,this.builtins=e,this.undefStack=[]}beginGroup(){this.undefStack.push({})}endGroup(){if(this.undefStack.length===0)throw new D("Unbalanced namespace destruction: attempt to pop global namespace; please report this as a bug");var e=this.undefStack.pop();for(var t of Object.keys(e))e[t]===void 0?delete this.current[t]:this.current[t]=e[t]}endGroups(){for(;this.undefStack.length>0;)this.endGroup()}has(e){return Object.prototype.hasOwnProperty.call(this.current,e)||Object.prototype.hasOwnProperty.call(this.builtins,e)}get(e){return Object.prototype.hasOwnProperty.call(this.current,e)?this.current[e]:Object.prototype.hasOwnProperty.call(this.builtins,e)?this.builtins[e]:void 0}set(e,t,n){if(n===void 0&&(n=!1),n){for(var i=0;i<this.undefStack.length;i++)delete this.undefStack[i][e];this.undefStack.length>0&&(this.undefStack[this.undefStack.length-1][e]=t)}else{var s=this.undefStack[this.undefStack.length-1];s&&!Object.prototype.hasOwnProperty.call(s,e)&&(s[e]=Object.prototype.hasOwnProperty.call(this.current,e)?this.current[e]:void 0)}t==null?delete this.current[e]:this.current[e]=t}},Jb=n4;x("\\noexpand",function(r){var e=r.popToken();return r.isExpandable(e.text)&&(e.noexpand=!0,e.treatAsRelax=!0),{tokens:[e],numArgs:0}});x("\\expandafter",function(r){var e=r.popToken();return r.expandOnce(!0),{tokens:[e],numArgs:0}});x("\\@firstoftwo",function(r){var e=r.consumeArgs(2);return{tokens:e[0],numArgs:0}});x("\\@secondoftwo",function(r){var e=r.consumeArgs(2);return{tokens:e[1],numArgs:0}});x("\\@ifnextchar",function(r){var e=r.consumeArgs(3);r.consumeSpaces();var t=r.future();return e[0].length===1&&e[0][0].text===t.text?{tokens:e[1],numArgs:0}:{tokens:e[2],numArgs:0}});x("\\@ifstar","\\@ifnextchar *{\\@firstoftwo{#1}}");x("\\TextOrMath",function(r){var e=r.consumeArgs(2);return r.mode==="text"?{tokens:e[0],numArgs:0}:{tokens:e[1],numArgs:0}});var C1={0:0,1:1,2:2,3:3,4:4,5:5,6:6,7:7,8:8,9:9,a:10,A:10,b:11,B:11,c:12,C:12,d:13,D:13,e:14,E:14,f:15,F:15};x("\\char",function(r){var e=r.popToken(),t,n=0;if(e.text==="'")t=8,e=r.popToken();else if(e.text==='"')t=16,e=r.popToken();else if(e.text==="`")if(e=r.popToken(),e.text[0]==="\\")n=e.text.charCodeAt(1);else{if(e.text==="EOF")throw new D("\\char` missing argument");n=e.text.charCodeAt(0)}else t=10;if(t){if(n=C1[e.text],n==null||n>=t)throw new D("Invalid base-"+t+" digit "+e.text);for(var i;(i=C1[r.future().text])!=null&&i<t;)n*=t,n+=i,r.popToken()}return"\\@char{"+n+"}"});var Jc=(r,e,t,n)=>{var i=r.consumeArg().tokens;if(i.length!==1)throw new D("\\newcommand's first argument must be a macro name");var s=i[0].text,o=r.isDefined(s);if(o&&!e)throw new D("\\newcommand{"+s+"} attempting to redefine "+(s+"; use \\renewcommand"));if(!o&&!t)throw new D("\\renewcommand{"+s+"} when command "+s+" does not yet exist; use \\newcommand");var a=0;if(i=r.consumeArg().tokens,i.length===1&&i[0].text==="["){for(var l="",c=r.expandNextToken();c.text!=="]"&&c.text!=="EOF";)l+=c.text,c=r.expandNextToken();if(!l.match(/^\s*[0-9]+\s*$/))throw new D("Invalid number of arguments: "+l);a=parseInt(l),i=r.consumeArg().tokens}return o&&n||r.macros.set(s,{tokens:i,numArgs:a}),""};x("\\newcommand",r=>Jc(r,!1,!0,!1));x("\\renewcommand",r=>Jc(r,!0,!1,!1));x("\\providecommand",r=>Jc(r,!0,!0,!0));x("\\message",r=>{var e=r.consumeArgs(1)[0];return console.log(e.reverse().map(t=>t.text).join("")),""});x("\\errmessage",r=>{var e=r.consumeArgs(1)[0];return console.error(e.reverse().map(t=>t.text).join("")),""});x("\\show",r=>{var e=r.popToken(),t=e.text;return console.log(e,r.macros.get(t),Er[t],ve.math[t],ve.text[t]),""});x("\\bgroup","{");x("\\egroup","}");x("~","\\nobreakspace");x("\\lq","`");x("\\rq","'");x("\\aa","\\r a");x("\\AA","\\r A");x("\\textcopyright","\\html@mathml{\\textcircled{c}}{\\char`©}");x("\\copyright","\\TextOrMath{\\textcopyright}{\\text{\\textcopyright}}");x("\\textregistered","\\html@mathml{\\textcircled{\\scriptsize R}}{\\char`®}");x("ℬ","\\mathscr{B}");x("ℰ","\\mathscr{E}");x("ℱ","\\mathscr{F}");x("ℋ","\\mathscr{H}");x("ℐ","\\mathscr{I}");x("ℒ","\\mathscr{L}");x("ℳ","\\mathscr{M}");x("ℛ","\\mathscr{R}");x("ℭ","\\mathfrak{C}");x("ℌ","\\mathfrak{H}");x("ℨ","\\mathfrak{Z}");x("\\Bbbk","\\Bbb{k}");x("\\llap","\\mathllap{\\textrm{#1}}");x("\\rlap","\\mathrlap{\\textrm{#1}}");x("\\clap","\\mathclap{\\textrm{#1}}");x("\\mathstrut","\\vphantom{(}");x("\\underbar","\\underline{\\text{#1}}");x("\\not",'\\html@mathml{\\mathrel{\\mathrlap\\@not}\\nobreak}{\\char"338}');x("\\neq","\\html@mathml{\\mathrel{\\not=}}{\\mathrel{\\char`≠}}");x("\\ne","\\neq");x("≠","\\neq");x("\\notin","\\html@mathml{\\mathrel{{\\in}\\mathllap{/\\mskip1mu}}}{\\mathrel{\\char`∉}}");x("∉","\\notin");x("≘","\\html@mathml{\\mathrel{=\\kern{-1em}\\raisebox{0.4em}{$\\scriptsize\\frown$}}}{\\mathrel{\\char`≘}}");x("≙","\\html@mathml{\\stackrel{\\tiny\\wedge}{=}}{\\mathrel{\\char`≘}}");x("≚","\\html@mathml{\\stackrel{\\tiny\\vee}{=}}{\\mathrel{\\char`≚}}");x("≛","\\html@mathml{\\stackrel{\\scriptsize\\star}{=}}{\\mathrel{\\char`≛}}");x("≝","\\html@mathml{\\stackrel{\\tiny\\mathrm{def}}{=}}{\\mathrel{\\char`≝}}");x("≞","\\html@mathml{\\stackrel{\\tiny\\mathrm{m}}{=}}{\\mathrel{\\char`≞}}");x("≟","\\html@mathml{\\stackrel{\\tiny?}{=}}{\\mathrel{\\char`≟}}");x("⟂","\\perp");x("‼","\\mathclose{!\\mkern-0.8mu!}");x("∌","\\notni");x("⌜","\\ulcorner");x("⌝","\\urcorner");x("⌞","\\llcorner");x("⌟","\\lrcorner");x("©","\\copyright");x("®","\\textregistered");x("\\ulcorner",'\\html@mathml{\\@ulcorner}{\\mathop{\\char"231c}}');x("\\urcorner",'\\html@mathml{\\@urcorner}{\\mathop{\\char"231d}}');x("\\llcorner",'\\html@mathml{\\@llcorner}{\\mathop{\\char"231e}}');x("\\lrcorner",'\\html@mathml{\\@lrcorner}{\\mathop{\\char"231f}}');x("\\vdots","{\\varvdots\\rule{0pt}{15pt}}");x("⋮","\\vdots");x("\\varGamma","\\mathit{\\Gamma}");x("\\varDelta","\\mathit{\\Delta}");x("\\varTheta","\\mathit{\\Theta}");x("\\varLambda","\\mathit{\\Lambda}");x("\\varXi","\\mathit{\\Xi}");x("\\varPi","\\mathit{\\Pi}");x("\\varSigma","\\mathit{\\Sigma}");x("\\varUpsilon","\\mathit{\\Upsilon}");x("\\varPhi","\\mathit{\\Phi}");x("\\varPsi","\\mathit{\\Psi}");x("\\varOmega","\\mathit{\\Omega}");x("\\substack","\\begin{subarray}{c}#1\\end{subarray}");x("\\colon","\\nobreak\\mskip2mu\\mathpunct{}\\mathchoice{\\mkern-3mu}{\\mkern-3mu}{}{}{:}\\mskip6mu\\relax");x("\\boxed","\\fbox{$\\displaystyle{#1}$}");x("\\iff","\\DOTSB\\;\\Longleftrightarrow\\;");x("\\implies","\\DOTSB\\;\\Longrightarrow\\;");x("\\impliedby","\\DOTSB\\;\\Longleftarrow\\;");x("\\dddot","{\\overset{\\raisebox{-0.1ex}{\\normalsize ...}}{#1}}");x("\\ddddot","{\\overset{\\raisebox{-0.1ex}{\\normalsize ....}}{#1}}");var A1={",":"\\dotsc","\\not":"\\dotsb","+":"\\dotsb","=":"\\dotsb","<":"\\dotsb",">":"\\dotsb","-":"\\dotsb","*":"\\dotsb",":":"\\dotsb","\\DOTSB":"\\dotsb","\\coprod":"\\dotsb","\\bigvee":"\\dotsb","\\bigwedge":"\\dotsb","\\biguplus":"\\dotsb","\\bigcap":"\\dotsb","\\bigcup":"\\dotsb","\\prod":"\\dotsb","\\sum":"\\dotsb","\\bigotimes":"\\dotsb","\\bigoplus":"\\dotsb","\\bigodot":"\\dotsb","\\bigsqcup":"\\dotsb","\\And":"\\dotsb","\\longrightarrow":"\\dotsb","\\Longrightarrow":"\\dotsb","\\longleftarrow":"\\dotsb","\\Longleftarrow":"\\dotsb","\\longleftrightarrow":"\\dotsb","\\Longleftrightarrow":"\\dotsb","\\mapsto":"\\dotsb","\\longmapsto":"\\dotsb","\\hookrightarrow":"\\dotsb","\\doteq":"\\dotsb","\\mathbin":"\\dotsb","\\mathrel":"\\dotsb","\\relbar":"\\dotsb","\\Relbar":"\\dotsb","\\xrightarrow":"\\dotsb","\\xleftarrow":"\\dotsb","\\DOTSI":"\\dotsi","\\int":"\\dotsi","\\oint":"\\dotsi","\\iint":"\\dotsi","\\iiint":"\\dotsi","\\iiiint":"\\dotsi","\\idotsint":"\\dotsi","\\DOTSX":"\\dotsx"},Xb=new Set(["bin","rel"]);x("\\dots",function(r){var e="\\dotso",t=r.expandAfterFuture().text;return t in A1?e=A1[t]:(t.slice(0,4)==="\\not"||t in ve.math&&Xb.has(ve.math[t].group))&&(e="\\dotsb"),e});var Xc={")":!0,"]":!0,"\\rbrack":!0,"\\}":!0,"\\rbrace":!0,"\\rangle":!0,"\\rceil":!0,"\\rfloor":!0,"\\rgroup":!0,"\\rmoustache":!0,"\\right":!0,"\\bigr":!0,"\\biggr":!0,"\\Bigr":!0,"\\Biggr":!0,$:!0,";":!0,".":!0,",":!0};x("\\dotso",function(r){var e=r.future().text;return e in Xc?"\\ldots\\,":"\\ldots"});x("\\dotsc",function(r){var e=r.future().text;return e in Xc&&e!==","?"\\ldots\\,":"\\ldots"});x("\\cdots",function(r){var e=r.future().text;return e in Xc?"\\@cdots\\,":"\\@cdots"});x("\\dotsb","\\cdots");x("\\dotsm","\\cdots");x("\\dotsi","\\!\\cdots");x("\\dotsx","\\ldots\\,");x("\\DOTSI","\\relax");x("\\DOTSB","\\relax");x("\\DOTSX","\\relax");x("\\tmspace","\\TextOrMath{\\kern#1#3}{\\mskip#1#2}\\relax");x("\\,","\\tmspace+{3mu}{.1667em}");x("\\thinspace","\\,");x("\\>","\\mskip{4mu}");x("\\:","\\tmspace+{4mu}{.2222em}");x("\\medspace","\\:");x("\\;","\\tmspace+{5mu}{.2777em}");x("\\thickspace","\\;");x("\\!","\\tmspace-{3mu}{.1667em}");x("\\negthinspace","\\!");x("\\negmedspace","\\tmspace-{4mu}{.2222em}");x("\\negthickspace","\\tmspace-{5mu}{.277em}");x("\\enspace","\\kern.5em ");x("\\enskip","\\hskip.5em\\relax");x("\\quad","\\hskip1em\\relax");x("\\qquad","\\hskip2em\\relax");x("\\tag","\\@ifstar\\tag@literal\\tag@paren");x("\\tag@paren","\\tag@literal{({#1})}");x("\\tag@literal",r=>{if(r.macros.get("\\df@tag"))throw new D("Multiple \\tag");return"\\gdef\\df@tag{\\text{#1}}"});x("\\bmod","\\mathchoice{\\mskip1mu}{\\mskip1mu}{\\mskip5mu}{\\mskip5mu}\\mathbin{\\rm mod}\\mathchoice{\\mskip1mu}{\\mskip1mu}{\\mskip5mu}{\\mskip5mu}");x("\\pod","\\allowbreak\\mathchoice{\\mkern18mu}{\\mkern8mu}{\\mkern8mu}{\\mkern8mu}(#1)");x("\\pmod","\\pod{{\\rm mod}\\mkern6mu#1}");x("\\mod","\\allowbreak\\mathchoice{\\mkern18mu}{\\mkern12mu}{\\mkern12mu}{\\mkern12mu}{\\rm mod}\\,\\,#1");x("\\newline","\\\\\\relax");x("\\TeX","\\textrm{\\html@mathml{T\\kern-.1667em\\raisebox{-.5ex}{E}\\kern-.125emX}{TeX}}");var m4=L(qt["Main-Regular"][84][1]-.7*qt["Main-Regular"][65][1]);x("\\LaTeX","\\textrm{\\html@mathml{"+("L\\kern-.36em\\raisebox{"+m4+"}{\\scriptstyle A}")+"\\kern-.15em\\TeX}{LaTeX}}");x("\\KaTeX","\\textrm{\\html@mathml{"+("K\\kern-.17em\\raisebox{"+m4+"}{\\scriptstyle A}")+"\\kern-.15em\\TeX}{KaTeX}}");x("\\hspace","\\@ifstar\\@hspacer\\@hspace");x("\\@hspace","\\hskip #1\\relax");x("\\@hspacer","\\rule{0pt}{0pt}\\hskip #1\\relax");x("\\ordinarycolon",":");x("\\vcentcolon","\\mathrel{\\mathop\\ordinarycolon}");x("\\dblcolon",'\\html@mathml{\\mathrel{\\vcentcolon\\mathrel{\\mkern-.9mu}\\vcentcolon}}{\\mathop{\\char"2237}}');x("\\coloneqq",'\\html@mathml{\\mathrel{\\vcentcolon\\mathrel{\\mkern-1.2mu}=}}{\\mathop{\\char"2254}}');x("\\Coloneqq",'\\html@mathml{\\mathrel{\\dblcolon\\mathrel{\\mkern-1.2mu}=}}{\\mathop{\\char"2237\\char"3d}}');x("\\coloneq",'\\html@mathml{\\mathrel{\\vcentcolon\\mathrel{\\mkern-1.2mu}\\mathrel{-}}}{\\mathop{\\char"3a\\char"2212}}');x("\\Coloneq",'\\html@mathml{\\mathrel{\\dblcolon\\mathrel{\\mkern-1.2mu}\\mathrel{-}}}{\\mathop{\\char"2237\\char"2212}}');x("\\eqqcolon",'\\html@mathml{\\mathrel{=\\mathrel{\\mkern-1.2mu}\\vcentcolon}}{\\mathop{\\char"2255}}');x("\\Eqqcolon",'\\html@mathml{\\mathrel{=\\mathrel{\\mkern-1.2mu}\\dblcolon}}{\\mathop{\\char"3d\\char"2237}}');x("\\eqcolon",'\\html@mathml{\\mathrel{\\mathrel{-}\\mathrel{\\mkern-1.2mu}\\vcentcolon}}{\\mathop{\\char"2239}}');x("\\Eqcolon",'\\html@mathml{\\mathrel{\\mathrel{-}\\mathrel{\\mkern-1.2mu}\\dblcolon}}{\\mathop{\\char"2212\\char"2237}}');x("\\colonapprox",'\\html@mathml{\\mathrel{\\vcentcolon\\mathrel{\\mkern-1.2mu}\\approx}}{\\mathop{\\char"3a\\char"2248}}');x("\\Colonapprox",'\\html@mathml{\\mathrel{\\dblcolon\\mathrel{\\mkern-1.2mu}\\approx}}{\\mathop{\\char"2237\\char"2248}}');x("\\colonsim",'\\html@mathml{\\mathrel{\\vcentcolon\\mathrel{\\mkern-1.2mu}\\sim}}{\\mathop{\\char"3a\\char"223c}}');x("\\Colonsim",'\\html@mathml{\\mathrel{\\dblcolon\\mathrel{\\mkern-1.2mu}\\sim}}{\\mathop{\\char"2237\\char"223c}}');x("∷","\\dblcolon");x("∹","\\eqcolon");x("≔","\\coloneqq");x("≕","\\eqqcolon");x("⩴","\\Coloneqq");x("\\ratio","\\vcentcolon");x("\\coloncolon","\\dblcolon");x("\\colonequals","\\coloneqq");x("\\coloncolonequals","\\Coloneqq");x("\\equalscolon","\\eqqcolon");x("\\equalscoloncolon","\\Eqqcolon");x("\\colonminus","\\coloneq");x("\\coloncolonminus","\\Coloneq");x("\\minuscolon","\\eqcolon");x("\\minuscoloncolon","\\Eqcolon");x("\\coloncolonapprox","\\Colonapprox");x("\\coloncolonsim","\\Colonsim");x("\\simcolon","\\mathrel{\\sim\\mathrel{\\mkern-1.2mu}\\vcentcolon}");x("\\simcoloncolon","\\mathrel{\\sim\\mathrel{\\mkern-1.2mu}\\dblcolon}");x("\\approxcolon","\\mathrel{\\approx\\mathrel{\\mkern-1.2mu}\\vcentcolon}");x("\\approxcoloncolon","\\mathrel{\\approx\\mathrel{\\mkern-1.2mu}\\dblcolon}");x("\\notni","\\html@mathml{\\not\\ni}{\\mathrel{\\char`∌}}");x("\\limsup","\\DOTSB\\operatorname*{lim\\,sup}");x("\\liminf","\\DOTSB\\operatorname*{lim\\,inf}");x("\\injlim","\\DOTSB\\operatorname*{inj\\,lim}");x("\\projlim","\\DOTSB\\operatorname*{proj\\,lim}");x("\\varlimsup","\\DOTSB\\operatorname*{\\overline{lim}}");x("\\varliminf","\\DOTSB\\operatorname*{\\underline{lim}}");x("\\varinjlim","\\DOTSB\\operatorname*{\\underrightarrow{lim}}");x("\\varprojlim","\\DOTSB\\operatorname*{\\underleftarrow{lim}}");x("\\gvertneqq","\\html@mathml{\\@gvertneqq}{≩}");x("\\lvertneqq","\\html@mathml{\\@lvertneqq}{≨}");x("\\ngeqq","\\html@mathml{\\@ngeqq}{≱}");x("\\ngeqslant","\\html@mathml{\\@ngeqslant}{≱}");x("\\nleqq","\\html@mathml{\\@nleqq}{≰}");x("\\nleqslant","\\html@mathml{\\@nleqslant}{≰}");x("\\nshortmid","\\html@mathml{\\@nshortmid}{∤}");x("\\nshortparallel","\\html@mathml{\\@nshortparallel}{∦}");x("\\nsubseteqq","\\html@mathml{\\@nsubseteqq}{⊈}");x("\\nsupseteqq","\\html@mathml{\\@nsupseteqq}{⊉}");x("\\varsubsetneq","\\html@mathml{\\@varsubsetneq}{⊊}");x("\\varsubsetneqq","\\html@mathml{\\@varsubsetneqq}{⫋}");x("\\varsupsetneq","\\html@mathml{\\@varsupsetneq}{⊋}");x("\\varsupsetneqq","\\html@mathml{\\@varsupsetneqq}{⫌}");x("\\imath","\\html@mathml{\\@imath}{ı}");x("\\jmath","\\html@mathml{\\@jmath}{ȷ}");x("\\llbracket","\\html@mathml{\\mathopen{[\\mkern-3.2mu[}}{\\mathopen{\\char`⟦}}");x("\\rrbracket","\\html@mathml{\\mathclose{]\\mkern-3.2mu]}}{\\mathclose{\\char`⟧}}");x("⟦","\\llbracket");x("⟧","\\rrbracket");x("\\lBrace","\\html@mathml{\\mathopen{\\{\\mkern-3.2mu[}}{\\mathopen{\\char`⦃}}");x("\\rBrace","\\html@mathml{\\mathclose{]\\mkern-3.2mu\\}}}{\\mathclose{\\char`⦄}}");x("↤","\\mapsfrom");x("\\mapsfrom","\\html@mathml{\\mathrel{\\mathreflectbox{\\mapsto}}}{\\mathrel{\\char`↤}}");x("⦃","\\lBrace");x("⦄","\\rBrace");x("\\minuso","\\mathbin{\\html@mathml{{\\mathrlap{\\mathchoice{\\kern{0.145em}}{\\kern{0.145em}}{\\kern{0.1015em}}{\\kern{0.0725em}}\\circ}{-}}}{\\char`⦵}}");x("⦵","\\minuso");x("\\darr","\\downarrow");x("\\dArr","\\Downarrow");x("\\Darr","\\Downarrow");x("\\lang","\\langle");x("\\rang","\\rangle");x("\\uarr","\\uparrow");x("\\uArr","\\Uparrow");x("\\Uarr","\\Uparrow");x("\\N","\\mathbb{N}");x("\\R","\\mathbb{R}");x("\\Z","\\mathbb{Z}");x("\\alef","\\aleph");x("\\alefsym","\\aleph");x("\\Alpha","\\mathrm{A}");x("\\Beta","\\mathrm{B}");x("\\bull","\\bullet");x("\\Chi","\\mathrm{X}");x("\\clubs","\\clubsuit");x("\\cnums","\\mathbb{C}");x("\\Complex","\\mathbb{C}");x("\\Dagger","\\ddagger");x("\\diamonds","\\diamondsuit");x("\\empty","\\emptyset");x("\\Epsilon","\\mathrm{E}");x("\\Eta","\\mathrm{H}");x("\\exist","\\exists");x("\\harr","\\leftrightarrow");x("\\hArr","\\Leftrightarrow");x("\\Harr","\\Leftrightarrow");x("\\hearts","\\heartsuit");x("\\image","\\Im");x("\\infin","\\infty");x("\\Iota","\\mathrm{I}");x("\\isin","\\in");x("\\Kappa","\\mathrm{K}");x("\\larr","\\leftarrow");x("\\lArr","\\Leftarrow");x("\\Larr","\\Leftarrow");x("\\lrarr","\\leftrightarrow");x("\\lrArr","\\Leftrightarrow");x("\\Lrarr","\\Leftrightarrow");x("\\Mu","\\mathrm{M}");x("\\natnums","\\mathbb{N}");x("\\Nu","\\mathrm{N}");x("\\Omicron","\\mathrm{O}");x("\\plusmn","\\pm");x("\\rarr","\\rightarrow");x("\\rArr","\\Rightarrow");x("\\Rarr","\\Rightarrow");x("\\real","\\Re");x("\\reals","\\mathbb{R}");x("\\Reals","\\mathbb{R}");x("\\Rho","\\mathrm{P}");x("\\sdot","\\cdot");x("\\sect","\\S");x("\\spades","\\spadesuit");x("\\sub","\\subset");x("\\sube","\\subseteq");x("\\supe","\\supseteq");x("\\Tau","\\mathrm{T}");x("\\thetasym","\\vartheta");x("\\weierp","\\wp");x("\\Zeta","\\mathrm{Z}");x("\\argmin","\\DOTSB\\operatorname*{arg\\,min}");x("\\argmax","\\DOTSB\\operatorname*{arg\\,max}");x("\\plim","\\DOTSB\\mathop{\\operatorname{plim}}\\limits");x("\\bra","\\mathinner{\\langle{#1}|}");x("\\ket","\\mathinner{|{#1}\\rangle}");x("\\braket","\\mathinner{\\langle{#1}\\rangle}");x("\\Bra","\\left\\langle#1\\right|");x("\\Ket","\\left|#1\\right\\rangle");var g4=r=>e=>{var t=e.consumeArg().tokens,n=e.consumeArg().tokens,i=e.consumeArg().tokens,s=e.consumeArg().tokens,o=e.macros.get("|"),a=e.macros.get("\\|");e.macros.beginGroup();var l=d=>h=>{r&&(h.macros.set("|",o),i.length&&h.macros.set("\\|",a));var f=d;if(!d&&i.length){var g=h.future();g.text==="|"&&(h.popToken(),f=!0)}return{tokens:f?i:n,numArgs:0}};e.macros.set("|",l(!1)),i.length&&e.macros.set("\\|",l(!0));var c=e.consumeArg().tokens,u=e.expandTokens([...s,...c,...t]);return e.macros.endGroup(),{tokens:u.reverse(),numArgs:0}};x("\\bra@ket",g4(!1));x("\\bra@set",g4(!0));x("\\Braket","\\bra@ket{\\left\\langle}{\\,\\middle\\vert\\,}{\\,\\middle\\vert\\,}{\\right\\rangle}");x("\\Set","\\bra@set{\\left\\{\\:}{\\;\\middle\\vert\\;}{\\;\\middle\\Vert\\;}{\\:\\right\\}}");x("\\set","\\bra@set{\\{\\,}{\\mid}{}{\\,\\}}");x("\\angln","{\\angl n}");x("\\blue","\\textcolor{##6495ed}{#1}");x("\\orange","\\textcolor{##ffa500}{#1}");x("\\pink","\\textcolor{##ff00af}{#1}");x("\\red","\\textcolor{##df0030}{#1}");x("\\green","\\textcolor{##28ae7b}{#1}");x("\\gray","\\textcolor{gray}{#1}");x("\\purple","\\textcolor{##9d38bd}{#1}");x("\\blueA","\\textcolor{##ccfaff}{#1}");x("\\blueB","\\textcolor{##80f6ff}{#1}");x("\\blueC","\\textcolor{##63d9ea}{#1}");x("\\blueD","\\textcolor{##11accd}{#1}");x("\\blueE","\\textcolor{##0c7f99}{#1}");x("\\tealA","\\textcolor{##94fff5}{#1}");x("\\tealB","\\textcolor{##26edd5}{#1}");x("\\tealC","\\textcolor{##01d1c1}{#1}");x("\\tealD","\\textcolor{##01a995}{#1}");x("\\tealE","\\textcolor{##208170}{#1}");x("\\greenA","\\textcolor{##b6ffb0}{#1}");x("\\greenB","\\textcolor{##8af281}{#1}");x("\\greenC","\\textcolor{##74cf70}{#1}");x("\\greenD","\\textcolor{##1fab54}{#1}");x("\\greenE","\\textcolor{##0d923f}{#1}");x("\\goldA","\\textcolor{##ffd0a9}{#1}");x("\\goldB","\\textcolor{##ffbb71}{#1}");x("\\goldC","\\textcolor{##ff9c39}{#1}");x("\\goldD","\\textcolor{##e07d10}{#1}");x("\\goldE","\\textcolor{##a75a05}{#1}");x("\\redA","\\textcolor{##fca9a9}{#1}");x("\\redB","\\textcolor{##ff8482}{#1}");x("\\redC","\\textcolor{##f9685d}{#1}");x("\\redD","\\textcolor{##e84d39}{#1}");x("\\redE","\\textcolor{##bc2612}{#1}");x("\\maroonA","\\textcolor{##ffbde0}{#1}");x("\\maroonB","\\textcolor{##ff92c6}{#1}");x("\\maroonC","\\textcolor{##ed5fa6}{#1}");x("\\maroonD","\\textcolor{##ca337c}{#1}");x("\\maroonE","\\textcolor{##9e034e}{#1}");x("\\purpleA","\\textcolor{##ddd7ff}{#1}");x("\\purpleB","\\textcolor{##c6b9fc}{#1}");x("\\purpleC","\\textcolor{##aa87ff}{#1}");x("\\purpleD","\\textcolor{##7854ab}{#1}");x("\\purpleE","\\textcolor{##543b78}{#1}");x("\\mintA","\\textcolor{##f5f9e8}{#1}");x("\\mintB","\\textcolor{##edf2df}{#1}");x("\\mintC","\\textcolor{##e0e5cc}{#1}");x("\\grayA","\\textcolor{##f6f7f7}{#1}");x("\\grayB","\\textcolor{##f0f1f2}{#1}");x("\\grayC","\\textcolor{##e3e5e6}{#1}");x("\\grayD","\\textcolor{##d6d8da}{#1}");x("\\grayE","\\textcolor{##babec2}{#1}");x("\\grayF","\\textcolor{##888d93}{#1}");x("\\grayG","\\textcolor{##626569}{#1}");x("\\grayH","\\textcolor{##3b3e40}{#1}");x("\\grayI","\\textcolor{##21242c}{#1}");x("\\kaBlue","\\textcolor{##314453}{#1}");x("\\kaGreen","\\textcolor{##71B307}{#1}");var y4={"^":!0,_:!0,"\\limits":!0,"\\nolimits":!0},Bc=class{constructor(e,t,n){this.settings=void 0,this.expansionCount=void 0,this.lexer=void 0,this.macros=void 0,this.stack=void 0,this.mode=void 0,this.settings=t,this.expansionCount=0,this.feed(e),this.macros=new Lc(Jb,t.macros),this.mode=n,this.stack=[]}feed(e){this.lexer=new fa(e,this.settings)}switchMode(e){this.mode=e}beginGroup(){this.macros.beginGroup()}endGroup(){this.macros.endGroup()}endGroups(){this.macros.endGroups()}future(){return this.stack.length===0&&this.pushToken(this.lexer.lex()),this.stack[this.stack.length-1]}popToken(){return this.future(),this.stack.pop()}pushToken(e){this.stack.push(e)}pushTokens(e){this.stack.push(...e)}scanArgument(e){var t,n,i;if(e){if(this.consumeSpaces(),this.future().text!=="[")return null;t=this.popToken();var s=this.consumeArg(["]"]);i=s.tokens,n=s.end}else{var o=this.consumeArg();i=o.tokens,t=o.start,n=o.end}return this.pushToken(new ut("EOF",n.loc)),this.pushTokens(i),new ut("",st.range(t,n))}consumeSpaces(){for(;;){var e=this.future();if(e.text===" ")this.stack.pop();else break}}consumeArg(e){var t=[],n=e&&e.length>0;n||this.consumeSpaces();var i=this.future(),s,o=0,a=0;do{if(s=this.popToken(),t.push(s),s.text==="{")++o;else if(s.text==="}"){if(--o,o===-1)throw new D("Extra }",s)}else if(s.text==="EOF")throw new D("Unexpected end of input in a macro argument, expected '"+(e&&n?e[a]:"}")+"'",s);if(e&&n)if((o===0||o===1&&e[a]==="{")&&s.text===e[a]){if(++a,a===e.length){t.splice(-a,a);break}}else a=0}while(o!==0||n);return i.text==="{"&&t[t.length-1].text==="}"&&(t.pop(),t.shift()),t.reverse(),{tokens:t,start:i,end:s}}consumeArgs(e,t){if(t){if(t.length!==e+1)throw new D("The length of delimiters doesn't match the number of args!");for(var n=t[0],i=0;i<n.length;i++){var s=this.popToken();if(n[i]!==s.text)throw new D("Use of the macro doesn't match its definition",s)}}for(var o=[],a=0;a<e;a++)o.push(this.consumeArg(t&&t[a+1]).tokens);return o}countExpansion(e){if(this.expansionCount+=e,this.expansionCount>this.settings.maxExpand)throw new D("Too many expansions: infinite loop or need to increase maxExpand setting")}expandOnce(e){var t=this.popToken(),n=t.text,i=t.noexpand?null:this._getExpansion(n);if(i==null||e&&i.unexpandable){if(e&&i==null&&n[0]==="\\"&&!this.isDefined(n))throw new D("Undefined control sequence: "+n);return this.pushToken(t),!1}this.countExpansion(1);var s=i.tokens,o=this.consumeArgs(i.numArgs,i.delimiters);if(i.numArgs){s=s.slice();for(var a=s.length-1;a>=0;--a){var l=s[a];if(l.text==="#"){if(a===0)throw new D("Incomplete placeholder at end of macro body",l);if(l=s[--a],l.text==="#")s.splice(a+1,1);else if(/^[1-9]$/.test(l.text))s.splice(a,2,...o[+l.text-1]);else throw new D("Not a valid argument number",l)}}}return this.pushTokens(s),s.length}expandAfterFuture(){return this.expandOnce(),this.future()}expandNextToken(){for(;;)if(this.expandOnce()===!1){var e=this.stack.pop();return e.treatAsRelax&&(e.text="\\relax"),e}}expandMacro(e){return this.macros.has(e)?this.expandTokens([new ut(e)]):void 0}expandTokens(e){var t=[],n=this.stack.length;for(this.pushTokens(e);this.stack.length>n;)if(this.expandOnce(!0)===!1){var i=this.stack.pop();i.treatAsRelax&&(i.noexpand=!1,i.treatAsRelax=!1),t.push(i)}return this.countExpansion(t.length),t}expandMacroAsText(e){var t=this.expandMacro(e);return t&&t.map(n=>n.text).join("")}_getExpansion(e){var t=this.macros.get(e);if(t==null)return t;if(e.length===1){var n=this.lexer.catcodes[e];if(n!=null&&n!==13)return}var i=typeof t=="function"?t(this):t;if(typeof i=="string"){var s=0;if(i.includes("#"))for(var o=i.replace(/##/g,"");o.includes("#"+(s+1));)++s;for(var a=new fa(i,this.settings),l=[],c=a.lex();c.text!=="EOF";)l.push(c),c=a.lex();l.reverse();var u={tokens:l,numArgs:s};return u}return i}isDefined(e){return this.macros.has(e)||Object.prototype.hasOwnProperty.call(Er,e)||Object.prototype.hasOwnProperty.call(ve.math,e)||Object.prototype.hasOwnProperty.call(ve.text,e)||Object.prototype.hasOwnProperty.call(y4,e)}isExpandable(e){var t=this.macros.get(e);return t!=null?typeof t=="string"||typeof t=="function"||!t.unexpandable:Object.prototype.hasOwnProperty.call(Er,e)&&!Er[e].primitive}},T1=/^[₊₋₌₍₎₀₁₂₃₄₅₆₇₈₉ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵦᵧᵨᵩᵪ]/,oa=Object.freeze({"₊":"+","₋":"-","₌":"=","₍":"(","₎":")","₀":"0","₁":"1","₂":"2","₃":"3","₄":"4","₅":"5","₆":"6","₇":"7","₈":"8","₉":"9","ₐ":"a","ₑ":"e","ₕ":"h","ᵢ":"i","ⱼ":"j","ₖ":"k","ₗ":"l","ₘ":"m","ₙ":"n","ₒ":"o","ₚ":"p","ᵣ":"r","ₛ":"s","ₜ":"t","ᵤ":"u","ᵥ":"v","ₓ":"x","ᵦ":"β","ᵧ":"γ","ᵨ":"ρ","ᵩ":"ϕ","ᵪ":"χ","⁺":"+","⁻":"-","⁼":"=","⁽":"(","⁾":")","⁰":"0","¹":"1","²":"2","³":"3","⁴":"4","⁵":"5","⁶":"6","⁷":"7","⁸":"8","⁹":"9","ᴬ":"A","ᴮ":"B","ᴰ":"D","ᴱ":"E","ᴳ":"G","ᴴ":"H","ᴵ":"I","ᴶ":"J","ᴷ":"K","ᴸ":"L","ᴹ":"M","ᴺ":"N","ᴼ":"O","ᴾ":"P","ᴿ":"R","ᵀ":"T","ᵁ":"U","ⱽ":"V","ᵂ":"W","ᵃ":"a","ᵇ":"b","ᶜ":"c","ᵈ":"d","ᵉ":"e","ᶠ":"f","ᵍ":"g",ʰ:"h","ⁱ":"i",ʲ:"j","ᵏ":"k",ˡ:"l","ᵐ":"m",ⁿ:"n","ᵒ":"o","ᵖ":"p",ʳ:"r",ˢ:"s","ᵗ":"t","ᵘ":"u","ᵛ":"v",ʷ:"w",ˣ:"x",ʸ:"y","ᶻ":"z","ᵝ":"β","ᵞ":"γ","ᵟ":"δ","ᵠ":"ϕ","ᵡ":"χ","ᶿ":"θ"}),mc={"́":{text:"\\'",math:"\\acute"},"̀":{text:"\\`",math:"\\grave"},"̈":{text:'\\"',math:"\\ddot"},"̃":{text:"\\~",math:"\\tilde"},"̄":{text:"\\=",math:"\\bar"},"̆":{text:"\\u",math:"\\breve"},"̌":{text:"\\v",math:"\\check"},"̂":{text:"\\^",math:"\\hat"},"̇":{text:"\\.",math:"\\dot"},"̊":{text:"\\r",math:"\\mathring"},"̋":{text:"\\H"},"̧":{text:"\\c"}},E1={á:"á",à:"à",ä:"ä",ǟ:"ǟ",ã:"ã",ā:"ā",ă:"ă",ắ:"ắ",ằ:"ằ",ẵ:"ẵ",ǎ:"ǎ",â:"â",ấ:"ấ",ầ:"ầ",ẫ:"ẫ",ȧ:"ȧ",ǡ:"ǡ",å:"å",ǻ:"ǻ",ḃ:"ḃ",ć:"ć",ḉ:"ḉ",č:"č",ĉ:"ĉ",ċ:"ċ",ç:"ç",ď:"ď",ḋ:"ḋ",ḑ:"ḑ",é:"é",è:"è",ë:"ë",ẽ:"ẽ",ē:"ē",ḗ:"ḗ",ḕ:"ḕ",ĕ:"ĕ",ḝ:"ḝ",ě:"ě",ê:"ê",ế:"ế",ề:"ề",ễ:"ễ",ė:"ė",ȩ:"ȩ",ḟ:"ḟ",ǵ:"ǵ",ḡ:"ḡ",ğ:"ğ",ǧ:"ǧ",ĝ:"ĝ",ġ:"ġ",ģ:"ģ",ḧ:"ḧ",ȟ:"ȟ",ĥ:"ĥ",ḣ:"ḣ",ḩ:"ḩ",í:"í",ì:"ì",ï:"ï",ḯ:"ḯ",ĩ:"ĩ",ī:"ī",ĭ:"ĭ",ǐ:"ǐ",î:"î",ǰ:"ǰ",ĵ:"ĵ",ḱ:"ḱ",ǩ:"ǩ",ķ:"ķ",ĺ:"ĺ",ľ:"ľ",ļ:"ļ",ḿ:"ḿ",ṁ:"ṁ",ń:"ń",ǹ:"ǹ",ñ:"ñ",ň:"ň",ṅ:"ṅ",ņ:"ņ",ó:"ó",ò:"ò",ö:"ö",ȫ:"ȫ",õ:"õ",ṍ:"ṍ",ṏ:"ṏ",ȭ:"ȭ",ō:"ō",ṓ:"ṓ",ṑ:"ṑ",ŏ:"ŏ",ǒ:"ǒ",ô:"ô",ố:"ố",ồ:"ồ",ỗ:"ỗ",ȯ:"ȯ",ȱ:"ȱ",ő:"ő",ṕ:"ṕ",ṗ:"ṗ",ŕ:"ŕ",ř:"ř",ṙ:"ṙ",ŗ:"ŗ",ś:"ś",ṥ:"ṥ",š:"š",ṧ:"ṧ",ŝ:"ŝ",ṡ:"ṡ",ş:"ş",ẗ:"ẗ",ť:"ť",ṫ:"ṫ",ţ:"ţ",ú:"ú",ù:"ù",ü:"ü",ǘ:"ǘ",ǜ:"ǜ",ǖ:"ǖ",ǚ:"ǚ",ũ:"ũ",ṹ:"ṹ",ū:"ū",ṻ:"ṻ",ŭ:"ŭ",ǔ:"ǔ",û:"û",ů:"ů",ű:"ű",ṽ:"ṽ",ẃ:"ẃ",ẁ:"ẁ",ẅ:"ẅ",ŵ:"ŵ",ẇ:"ẇ",ẘ:"ẘ",ẍ:"ẍ",ẋ:"ẋ",ý:"ý",ỳ:"ỳ",ÿ:"ÿ",ỹ:"ỹ",ȳ:"ȳ",ŷ:"ŷ",ẏ:"ẏ",ẙ:"ẙ",ź:"ź",ž:"ž",ẑ:"ẑ",ż:"ż",Á:"Á",À:"À",Ä:"Ä",Ǟ:"Ǟ",Ã:"Ã",Ā:"Ā",Ă:"Ă",Ắ:"Ắ",Ằ:"Ằ",Ẵ:"Ẵ",Ǎ:"Ǎ",Â:"Â",Ấ:"Ấ",Ầ:"Ầ",Ẫ:"Ẫ",Ȧ:"Ȧ",Ǡ:"Ǡ",Å:"Å",Ǻ:"Ǻ",Ḃ:"Ḃ",Ć:"Ć",Ḉ:"Ḉ",Č:"Č",Ĉ:"Ĉ",Ċ:"Ċ",Ç:"Ç",Ď:"Ď",Ḋ:"Ḋ",Ḑ:"Ḑ",É:"É",È:"È",Ë:"Ë",Ẽ:"Ẽ",Ē:"Ē",Ḗ:"Ḗ",Ḕ:"Ḕ",Ĕ:"Ĕ",Ḝ:"Ḝ",Ě:"Ě",Ê:"Ê",Ế:"Ế",Ề:"Ề",Ễ:"Ễ",Ė:"Ė",Ȩ:"Ȩ",Ḟ:"Ḟ",Ǵ:"Ǵ",Ḡ:"Ḡ",Ğ:"Ğ",Ǧ:"Ǧ",Ĝ:"Ĝ",Ġ:"Ġ",Ģ:"Ģ",Ḧ:"Ḧ",Ȟ:"Ȟ",Ĥ:"Ĥ",Ḣ:"Ḣ",Ḩ:"Ḩ",Í:"Í",Ì:"Ì",Ï:"Ï",Ḯ:"Ḯ",Ĩ:"Ĩ",Ī:"Ī",Ĭ:"Ĭ",Ǐ:"Ǐ",Î:"Î",İ:"İ",Ĵ:"Ĵ",Ḱ:"Ḱ",Ǩ:"Ǩ",Ķ:"Ķ",Ĺ:"Ĺ",Ľ:"Ľ",Ļ:"Ļ",Ḿ:"Ḿ",Ṁ:"Ṁ",Ń:"Ń",Ǹ:"Ǹ",Ñ:"Ñ",Ň:"Ň",Ṅ:"Ṅ",Ņ:"Ņ",Ó:"Ó",Ò:"Ò",Ö:"Ö",Ȫ:"Ȫ",Õ:"Õ",Ṍ:"Ṍ",Ṏ:"Ṏ",Ȭ:"Ȭ",Ō:"Ō",Ṓ:"Ṓ",Ṑ:"Ṑ",Ŏ:"Ŏ",Ǒ:"Ǒ",Ô:"Ô",Ố:"Ố",Ồ:"Ồ",Ỗ:"Ỗ",Ȯ:"Ȯ",Ȱ:"Ȱ",Ő:"Ő",Ṕ:"Ṕ",Ṗ:"Ṗ",Ŕ:"Ŕ",Ř:"Ř",Ṙ:"Ṙ",Ŗ:"Ŗ",Ś:"Ś",Ṥ:"Ṥ",Š:"Š",Ṧ:"Ṧ",Ŝ:"Ŝ",Ṡ:"Ṡ",Ş:"Ş",Ť:"Ť",Ṫ:"Ṫ",Ţ:"Ţ",Ú:"Ú",Ù:"Ù",Ü:"Ü",Ǘ:"Ǘ",Ǜ:"Ǜ",Ǖ:"Ǖ",Ǚ:"Ǚ",Ũ:"Ũ",Ṹ:"Ṹ",Ū:"Ū",Ṻ:"Ṻ",Ŭ:"Ŭ",Ǔ:"Ǔ",Û:"Û",Ů:"Ů",Ű:"Ű",Ṽ:"Ṽ",Ẃ:"Ẃ",Ẁ:"Ẁ",Ẅ:"Ẅ",Ŵ:"Ŵ",Ẇ:"Ẇ",Ẍ:"Ẍ",Ẋ:"Ẋ",Ý:"Ý",Ỳ:"Ỳ",Ÿ:"Ÿ",Ỹ:"Ỹ",Ȳ:"Ȳ",Ŷ:"Ŷ",Ẏ:"Ẏ",Ź:"Ź",Ž:"Ž",Ẑ:"Ẑ",Ż:"Ż",ά:"ά",ὰ:"ὰ",ᾱ:"ᾱ",ᾰ:"ᾰ",έ:"έ",ὲ:"ὲ",ή:"ή",ὴ:"ὴ",ί:"ί",ὶ:"ὶ",ϊ:"ϊ",ΐ:"ΐ",ῒ:"ῒ",ῑ:"ῑ",ῐ:"ῐ",ό:"ό",ὸ:"ὸ",ύ:"ύ",ὺ:"ὺ",ϋ:"ϋ",ΰ:"ΰ",ῢ:"ῢ",ῡ:"ῡ",ῠ:"ῠ",ώ:"ώ",ὼ:"ὼ",Ύ:"Ύ",Ὺ:"Ὺ",Ϋ:"Ϋ",Ῡ:"Ῡ",Ῠ:"Ῠ",Ώ:"Ώ",Ὼ:"Ὼ"},pa=class r{constructor(e,t){this.mode=void 0,this.gullet=void 0,this.settings=void 0,this.leftrightDepth=void 0,this.nextToken=void 0,this.mode="math",this.gullet=new Bc(e,t,this.mode),this.settings=t,this.leftrightDepth=0,this.nextToken=null}expect(e,t){if(t===void 0&&(t=!0),this.fetch().text!==e)throw new D("Expected '"+e+"', got '"+this.fetch().text+"'",this.fetch());t&&this.consume()}consume(){this.nextToken=null}fetch(){return this.nextToken==null&&(this.nextToken=this.gullet.expandNextToken()),this.nextToken}switchMode(e){this.mode=e,this.gullet.switchMode(e)}parse(){this.settings.globalGroup||this.gullet.beginGroup(),this.settings.colorIsTextColor&&this.gullet.macros.set("\\color","\\textcolor");try{var e=this.parseExpression(!1);return this.expect("EOF"),this.settings.globalGroup||this.gullet.endGroup(),e}finally{this.gullet.endGroups()}}subparse(e){var t=this.nextToken;this.consume(),this.gullet.pushToken(new ut("}")),this.gullet.pushTokens(e);var n=this.parseExpression(!1);return this.expect("}"),this.nextToken=t,n}parseExpression(e,t){for(var n=[];;){this.mode==="math"&&this.consumeSpaces();var i=this.fetch();if(r.endOfExpression.has(i.text)||t&&i.text===t||e&&Er[i.text]&&Er[i.text].infix)break;var s=this.parseAtom(t);if(s){if(s.type==="internal")continue}else break;n.push(s)}return this.mode==="text"&&this.formLigatures(n),this.handleInfixNodes(n)}handleInfixNodes(e){for(var t=-1,n,i=0;i<e.length;i++){var s=e[i];if(s.type==="infix"){if(t!==-1)throw new D("only one infix operator per group",s.token);t=i,n=s.replaceWith}}if(t!==-1&&n){var o,a,l=e.slice(0,t),c=e.slice(t+1);l.length===1&&l[0].type==="ordgroup"?o=l[0]:o={type:"ordgroup",mode:this.mode,body:l},c.length===1&&c[0].type==="ordgroup"?a=c[0]:a={type:"ordgroup",mode:this.mode,body:c};var u;return n==="\\\\abovefrac"?u=this.callFunction(n,[o,e[t],a],[]):u=this.callFunction(n,[o,a],[]),[u]}else return e}handleSupSubscript(e){var t=this.fetch(),n=t.text;this.consume(),this.consumeSpaces();var i;do{var s;i=this.parseGroup(e)}while(((s=i)==null?void 0:s.type)==="internal");if(!i)throw new D("Expected group after '"+n+"'",t);return i}formatUnsupportedCmd(e){for(var t=[],n=0;n<e.length;n++)t.push({type:"textord",mode:"text",text:e[n]});var i={type:"text",mode:this.mode,body:t},s={type:"color",mode:this.mode,color:this.settings.errorColor,body:[i]};return s}parseAtom(e){var t=this.parseGroup("atom",e);if(t?.type==="internal"||this.mode==="text")return t;for(var n,i;;){this.consumeSpaces();var s=this.fetch();if(s.text==="\\limits"||s.text==="\\nolimits"){if(t&&t.type==="op")t.limits=s.text==="\\limits",t.alwaysHandleSupSub=!0;else if(t&&t.type==="operatorname")t.alwaysHandleSupSub&&(t.limits=s.text==="\\limits");else throw new D("Limit controls must follow a math operator",s);this.consume()}else if(s.text==="^"){if(n)throw new D("Double superscript",s);n=this.handleSupSubscript("superscript")}else if(s.text==="_"){if(i)throw new D("Double subscript",s);i=this.handleSupSubscript("subscript")}else if(s.text==="'"){if(n)throw new D("Double superscript",s);var o={type:"textord",mode:this.mode,text:"\\prime"},a=[o];for(this.consume();this.fetch().text==="'";)a.push(o),this.consume();this.fetch().text==="^"&&a.push(this.handleSupSubscript("superscript")),n={type:"ordgroup",mode:this.mode,body:a}}else if(oa[s.text]){var l=T1.test(s.text),c=[];for(c.push(new ut(oa[s.text])),this.consume();;){var u=this.fetch().text;if(!oa[u]||T1.test(u)!==l)break;c.unshift(new ut(oa[u])),this.consume()}var d=this.subparse(c);l?i={type:"ordgroup",mode:"math",body:d}:n={type:"ordgroup",mode:"math",body:d}}else break}return n&&i?{type:"supsub",mode:this.mode,base:t,sup:n,sub:i}:n?{type:"supsub",mode:this.mode,base:t,sup:n}:i?{type:"supsub",mode:this.mode,base:t,sub:i}:t}parseFunction(e,t){var n=this.fetch(),i=n.text,s=Er[i];if(!s)return null;if(this.consume(),t&&t!=="atom"&&!s.allowedInArgument)throw new D("Got function '"+i+"' with no arguments"+(t?" as "+t:""),n);if(this.mode==="text"&&!s.allowedInText)throw new D("Can't use function '"+i+"' in text mode",n);if(this.mode==="math"&&s.allowedInMath===!1)throw new D("Can't use function '"+i+"' in math mode",n);var o=this.parseArguments(i,s),a=o.args,l=o.optArgs;return this.callFunction(i,a,l,n,e)}callFunction(e,t,n,i,s){var o={funcName:e,parser:this,token:i,breakOnTokenText:s},a=Er[e];if(a&&a.handler)return a.handler(o,t,n);throw new D("No function handler for "+e)}parseArguments(e,t){var n,i=(n=t.numOptionalArgs)!=null?n:0,s=t.numArgs+i;if(s===0)return{args:[],optArgs:[]};for(var o=[],a=[],l=0;l<s;l++){var c,u=(c=t.argTypes)==null?void 0:c[l],d=l<i;("primitive"in t&&t.primitive&&u==null||t.type==="sqrt"&&l===1&&a[0]==null)&&(u="primitive");var h=this.parseGroupOfType("argument to '"+e+"'",u,d);if(d)a.push(h);else if(h!=null)o.push(h);else throw new D("Null argument, please report this as a bug")}return{args:o,optArgs:a}}parseGroupOfType(e,t,n){switch(t){case"color":return this.parseColorGroup(n);case"size":return this.parseSizeGroup(n);case"url":return this.parseUrlGroup(n);case"math":case"text":return this.parseArgumentGroup(n,t);case"hbox":{var i=this.parseArgumentGroup(n,"text");return i!=null?{type:"styling",mode:i.mode,body:[i],style:"text",resetFont:!0}:null}case"raw":{var s=this.parseStringGroup(n);return s!=null?{type:"raw",mode:"text",string:s.text}:null}case"primitive":{if(n)throw new D("A primitive argument cannot be optional");var o=this.parseGroup(e);if(o==null)throw new D("Expected group as "+e,this.fetch());return o}case"original":case void 0:return this.parseArgumentGroup(n);default:throw new D("Unknown group type as "+e,this.fetch())}}consumeSpaces(){for(;this.fetch().text===" ";)this.consume()}parseStringGroup(e){var t=this.gullet.scanArgument(e);if(t==null)return null;for(var n="",i;(i=this.fetch()).text!=="EOF";)n+=i.text,this.consume();return this.consume(),t.text=n,t}parseRegexGroup(e,t){for(var n=this.fetch(),i=n,s="",o;(o=this.fetch()).text!=="EOF"&&e.test(s+o.text);)i=o,s+=i.text,this.consume();if(s==="")throw new D("Invalid "+t+": '"+n.text+"'",n);return n.range(i,s)}parseColorGroup(e){var t=this.parseStringGroup(e);if(t==null)return null;var n=/^(#[a-f0-9]{3,4}|#[a-f0-9]{6}|#[a-f0-9]{8}|[a-f0-9]{6}|[a-z]+)$/i.exec(t.text);if(!n)throw new D("Invalid color: '"+t.text+"'",t);var i=n[0];return/^[0-9a-f]{6}$/i.test(i)&&(i="#"+i),{type:"color-token",mode:this.mode,color:i}}parseSizeGroup(e){var t,n=!1;if(this.gullet.consumeSpaces(),!e&&this.gullet.future().text!=="{"?t=this.parseRegexGroup(/^[-+]? *(?:$|\d+|\d+\.\d*|\.\d*) *[a-z]{0,2} *$/,"size"):t=this.parseStringGroup(e),!t)return null;!e&&t.text.length===0&&(t.text="0pt",n=!0);var i=/([-+]?) *(\d+(?:\.\d*)?|\.\d+) *([a-z]{2})/.exec(t.text);if(!i)throw new D("Invalid size: '"+t.text+"'",t);var s={number:+(i[1]+i[2]),unit:i[3]};if(!O1(s))throw new D("Invalid unit: '"+s.unit+"'",t);return{type:"size",mode:this.mode,value:s,isBlank:n}}parseUrlGroup(e){this.gullet.lexer.setCatcode("%",13),this.gullet.lexer.setCatcode("~",12);var t=this.parseStringGroup(e);if(this.gullet.lexer.setCatcode("%",14),this.gullet.lexer.setCatcode("~",13),t==null)return null;var n=t.text.replace(/\\([#$%&~_^{}])/g,"$1");return{type:"url",mode:this.mode,url:n}}parseArgumentGroup(e,t){var n=this.gullet.scanArgument(e);if(n==null)return null;var i=this.mode;t&&this.switchMode(t),this.gullet.beginGroup();var s=this.parseExpression(!1,"EOF");this.expect("EOF"),this.gullet.endGroup();var o={type:"ordgroup",mode:this.mode,loc:n.loc,body:s};return t&&this.switchMode(i),o}parseGroup(e,t){var n=this.fetch(),i=n.text,s;if(i==="{"||i==="\\begingroup"){this.consume();var o=i==="{"?"}":"\\endgroup";this.gullet.beginGroup();var a=this.parseExpression(!1,o),l=this.fetch();this.expect(o),this.gullet.endGroup(),s={type:"ordgroup",mode:this.mode,loc:st.range(n,l),body:a,semisimple:i==="\\begingroup"||void 0}}else if(s=this.parseFunction(t,e)||this.parseSymbol(),s==null&&i[0]==="\\"&&!Object.prototype.hasOwnProperty.call(y4,i)){if(this.settings.throwOnError)throw new D("Undefined control sequence: "+i,n);s=this.formatUnsupportedCmd(i),this.consume()}return s}formLigatures(e){for(var t=e.length-1,n=0;n<t;++n){var i=e[n];if(i.type==="textord"){var s=i.text,o=e[n+1];if(!(!o||o.type!=="textord")){if(s==="-"&&o.text==="-"){var a=e[n+2];n+1<t&&a&&a.type==="textord"&&a.text==="-"?(e.splice(n,3,{type:"textord",mode:"text",loc:st.range(i,a),text:"---"}),t-=2):(e.splice(n,2,{type:"textord",mode:"text",loc:st.range(i,o),text:"--"}),t-=1)}(s==="'"||s==="`")&&o.text===s&&(e.splice(n,2,{type:"textord",mode:"text",loc:st.range(i,o),text:s+s}),t-=1)}}}}parseSymbol(){var e=this.fetch(),t=e.text;if(/^\\verb[^a-zA-Z]/.test(t)){this.consume();var n=t.slice(5),i=n.charAt(0)==="*";if(i&&(n=n.slice(1)),n.length<2||n.charAt(0)!==n.slice(-1))throw new D(`\\verb assertion failed --
                     please report what input caused this bug`);return n=n.slice(1,-1),{type:"verb",mode:"text",body:n,star:i}}Object.prototype.hasOwnProperty.call(E1,t[0])&&!ve[this.mode][t[0]]&&(this.settings.strict&&this.mode==="math"&&this.settings.reportNonstrict("unicodeTextInMathMode",'Accented Unicode text character "'+t[0]+'" used in math mode',e),t=E1[t[0]]+t.slice(1));var s=Kb.exec(t);s&&(t=t.substring(0,s.index),t==="i"?t="ı":t==="j"&&(t="ȷ"));var o;if(ve[this.mode][t]){this.settings.strict&&this.mode==="math"&&xc.includes(t)&&this.settings.reportNonstrict("unicodeTextInMathMode",'Latin-1/Unicode text character "'+t[0]+'" used in math mode',e);var a=ve[this.mode][t].group,l=st.range(e),c;nb(a)?c={type:"atom",mode:this.mode,family:a,loc:l,text:t}:c={type:a,mode:this.mode,loc:l,text:t},o=c}else if(t.charCodeAt(0)>=128)this.settings.strict&&(N1(t.charCodeAt(0))?this.mode==="math"&&this.settings.reportNonstrict("unicodeTextInMathMode",'Unicode text character "'+t[0]+'" used in math mode',e):this.settings.reportNonstrict("unknownSymbol",'Unrecognized Unicode character "'+t[0]+'"'+(" ("+t.charCodeAt(0)+")"),e)),o={type:"textord",mode:"text",loc:st.range(e),text:t};else return null;if(this.consume(),s)for(var u=0;u<s[0].length;u++){var d=s[0][u];if(!mc[d])throw new D("Unknown accent ' "+d+"'",e);var h=mc[d][this.mode]||mc[d].text;if(!h)throw new D("Accent "+d+" unsupported in "+this.mode+" mode",e);o={type:"accent",mode:this.mode,loc:st.range(e),label:h,isStretchy:!1,isShifty:!0,base:o}}return o}};pa.endOfExpression=new Set(["}","\\endgroup","\\end","\\right","&"]);var _c=function(e,t){if(!(typeof e=="string"||e instanceof String))throw new TypeError("KaTeX can only parse string typed expression");var n=new pa(e,t);delete n.gullet.macros.current["\\df@tag"];var i=n.parse();if(delete n.gullet.macros.current["\\current@color"],delete n.gullet.macros.current["\\color"],n.gullet.macros.get("\\df@tag")){if(!t.displayMode)throw new D("\\tag works only in display equations");i=[{type:"tag",mode:"text",body:i,tag:n.subparse([new ut("\\df@tag")])}]}return i},v4=function(e,t,n){t.textContent="";var i=Yc(e,n).toNode();t.appendChild(i)};typeof document<"u"&&document.compatMode!=="CSS1Compat"&&(typeof console<"u"&&console.warn("Warning: KaTeX doesn't work in quirks mode. Make sure your website has a suitable doctype."),v4=function(){throw new D("KaTeX doesn't work in quirks mode.")});var _b=function(e,t){var n=Yc(e,t).toMarkup();return n},Yb=function(e,t){var n=new Ji(t);return _c(e,n)},b4=function(e,t,n){if(n.throwOnError||!(e instanceof D))throw e;var i=O(["katex-error"],[new rt(t)]);return i.setAttribute("title",e.toString()),i.setAttribute("style","color:"+n.errorColor),i},Yc=function(e,t){var n=new Ji(t);try{var i=_c(e,n);return Gv(i,e,n)}catch(s){return b4(s,e,n)}},Zb=function(e,t){var n=new Ji(t);try{var i=_c(e,n);return Jv(i,e,n)}catch(s){return b4(s,e,n)}},Qb="0.18.10",e9={Span:Rr,Anchor:Kn,SymbolNode:rt,SvgNode:Et,PathNode:jt,LineNode:_i},Zc={version:Qb,render:v4,renderToString:_b,ParseError:D,SETTINGS_SCHEMA:gc,__parse:Yb,__renderToDomTree:Yc,__renderToHTMLTree:Zb,__setFontMetrics:Ev,__defineSymbol:p,__defineFunction:H,__defineMacro:x,__domTree:e9};var t9=oe.create({name:"blockMath",group:"block",atom:!0,addOptions(){return{onClick:void 0,katexOptions:void 0}},addAttributes(){return{latex:{default:"",parseHTML:r=>r.getAttribute("data-latex"),renderHTML:r=>({"data-latex":r.latex})}}},addCommands(){return{insertBlockMath:r=>({commands:e,editor:t})=>{let{latex:n,pos:i}=r;return n?e.insertContentAt(i??t.state.selection.from,{type:this.name,attrs:{latex:n}}):!1},deleteBlockMath:r=>({editor:e,tr:t})=>{var n;let i=(n=r?.pos)!==null&&n!==void 0?n:e.state.selection.$from.pos,s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.delete(i,i+s.nodeSize),!0)},updateBlockMath:r=>({editor:e,tr:t})=>{let n=r?.latex,i=r?.pos;i===void 0&&(i=e.state.selection.$from.pos);let s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.setNodeMarkup(i,this.type,{...s.attrs,latex:n??s.attrs.latex}),!0)}}},parseHTML(){return[{tag:'div[data-type="block-math"]'}]},renderHTML({HTMLAttributes:r}){return["div",Z(r,{"data-type":"block-math"})]},parseMarkdown:r=>({type:"blockMath",attrs:{latex:r.latex}}),renderMarkdown:r=>{var e;return["$$",((e=r.attrs)===null||e===void 0?void 0:e.latex)||"","$$"].join(`
-`)},markdownTokenizer:{name:"blockMath",level:"block",start:r=>r.indexOf("$$"),tokenize:r=>{let e=r.match(/^\$\$([^$]+)\$\$/);if(!e)return;let[t,n]=e;return{type:"blockMath",raw:t,latex:n.trim()}}},addInputRules(){return[new tr({find:/^\$\$\$([^$]+)\$\$\$$/,handler:({state:r,range:e,match:t})=>{let[,n]=t,{tr:i}=r,s=r.doc.resolve(e.from),o=this.type.create({latex:n}),a=s.depth>0&&s.parent.isTextblock&&e.from===s.start()&&e.to===s.end()&&s.node(-1).canReplaceWith(s.index(-1),s.indexAfter(-1),this.type)?{from:s.before(),to:s.after()}:e;i.replaceWith(a.from,a.to,o)}})]},addNodeView(){let{katexOptions:r}=this.options;return({node:e,getPos:t})=>{let n=document.createElement("div"),i=document.createElement("div");n.className="tiptap-mathematics-render",this.editor.isEditable&&n.classList.add("tiptap-mathematics-render--editable"),i.className="block-math-inner",n.dataset.type="block-math",n.setAttribute("data-latex",e.attrs.latex),n.appendChild(i);function s(){try{Zc.render(e.attrs.latex,i,r),n.classList.remove("block-math-error")}catch{n.textContent=e.attrs.latex,n.classList.add("block-math-error")}}let o=a=>{a.preventDefault(),a.stopPropagation();let l=t();l!=null&&this.options.onClick&&this.options.onClick(e,l)};return this.options.onClick&&n.addEventListener("click",o),s(),{dom:n,destroy(){n.removeEventListener("click",o)}}}}}),r9=r=>{let e=/\$\$([^$\n]+?)\$\$(?!\$)/g,t=e.exec(r);for(;t!==null;){if(t.index===0||r[t.index-1]!=="$")return{index:t.index,text:t[0],data:{latex:t[1]}};e.lastIndex=t.index+1,t=e.exec(r)}return null},n9=oe.create({name:"inlineMath",group:"inline",inline:!0,atom:!0,addOptions(){return{onClick:void 0,katexOptions:void 0}},addAttributes(){return{latex:{default:"",parseHTML:r=>r.getAttribute("data-latex"),renderHTML:r=>({"data-latex":r.latex})}}},addCommands(){return{insertInlineMath:r=>({editor:e,tr:t})=>{var n;let i=r.latex,s=(n=r?.pos)!==null&&n!==void 0?n:e.state.selection.from;return i?(t.replaceWith(s,s,this.type.create({latex:i})),!0):!1},deleteInlineMath:r=>({editor:e,tr:t})=>{var n;let i=(n=r?.pos)!==null&&n!==void 0?n:e.state.selection.$from.pos,s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.delete(i,i+s.nodeSize),!0)},updateInlineMath:r=>({editor:e,tr:t})=>{let n=r?.latex,i=r?.pos;i===void 0&&(i=e.state.selection.$from.pos);let s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.setNodeMarkup(i,this.type,{...s.attrs,latex:n}),!0)}}},parseHTML(){return[{tag:'span[data-type="inline-math"]'}]},renderHTML({HTMLAttributes:r}){return["span",Z(r,{"data-type":"inline-math"})]},parseMarkdown:r=>({type:"inlineMath",attrs:{latex:r.latex}}),renderMarkdown:r=>{var e;return`$${((e=r.attrs)===null||e===void 0?void 0:e.latex)||""}$`},markdownTokenizer:{name:"inlineMath",level:"inline",start:r=>r.indexOf("$"),tokenize:r=>{let e=r.match(/^\$([^$]+)\$(?!\$)/);if(!e)return;let[t,n]=e;return{type:"inlineMath",raw:t,latex:n.trim()}}},addInputRules(){return[new tr({find:r9,handler:({state:r,range:e,match:t})=>{var n;let i=(n=t.data)===null||n===void 0?void 0:n.latex;if(typeof i!="string")return null;let{tr:s}=r,o=e.from,a=e.to;s.replaceWith(o,a,this.type.create({latex:i}))}})]},addNodeView(){let{katexOptions:r}=this.options;return({node:e,getPos:t})=>{let n=document.createElement("span");n.className="tiptap-mathematics-render",this.editor.isEditable&&n.classList.add("tiptap-mathematics-render--editable"),n.dataset.type="inline-math",n.setAttribute("data-latex",e.attrs.latex);function i(){try{Zc.render(e.attrs.latex,n,r),n.classList.remove("inline-math-error")}catch{n.textContent=e.attrs.latex,n.classList.add("inline-math-error")}}let s=o=>{o.preventDefault(),o.stopPropagation();let a=t();a!=null&&this.options.onClick&&this.options.onClick(e,a)};return this.options.onClick&&n.addEventListener("click",s),i(),{dom:n,destroy(){n.removeEventListener("click",s)}}}}}),x4=ce.create({name:"Mathematics",addOptions(){return{inlineOptions:void 0,blockOptions:void 0,katexOptions:void 0}},addExtensions(){return[t9.configure({...this.options.blockOptions,katexOptions:this.options.katexOptions}),n9.configure({...this.options.inlineOptions,katexOptions:this.options.katexOptions})]}});var i9=ro.extend({addOptions(){return{...this.parent?.(),copyLabel:"Copy",copiedLabel:"Copied"}},addAttributes(){let r=this.parent?.()??{};return{...r,language:{...r.language,rendered:!0,parseHTML:e=>e.getAttribute("data-dshcl-lang")??null,renderHTML:e=>e.language?{"data-dshcl-lang":e.language}:{}}}},addNodeView(){return({node:r})=>{let e=globalThis.document,t=e.createElement("div");t.className="dshcl-code-block";let n=e.createElement("div");n.className="dshcl-code-banner",n.setAttribute("data-code-block-banner",""),n.contentEditable="false";let i=e.createElement("div");i.className="dshcl-code-language",i.setAttribute("data-text-interaction-exclude","");let s=e.createElement("div");s.className="dshcl-code-actions";let o=e.createElement("button");o.type="button",o.className="dshcl-code-copy",s.appendChild(o),n.append(i,s);let a=e.createElement("pre");a.className="dshcl-code-pre",a.tabIndex=0;let l=e.createElement("code");a.appendChild(l),t.append(n,a);let c=!1,u=null,d=!1,h=()=>{o.textContent=c?this.options.copiedLabel:this.options.copyLabel},f=w=>{let C=String(w.attrs.language??"").trim();i.textContent=C===""?"":C.split(/[ \t]+/)[0]};h(),f(r);let g=w=>{let C=globalThis.navigator?.clipboard;if(C?.writeText)return C.writeText(w).then(()=>!0,()=>!1);try{let A=e.createElement("textarea");A.value=w,A.style.position="fixed",A.style.opacity="0",e.body.appendChild(A),A.select();let T=e.execCommand("copy");return A.remove(),Promise.resolve(T)}catch{return Promise.resolve(!1)}},y=()=>{c||g(l.textContent??"").then(w=>{!w||d||(c=!0,h(),u=globalThis.setTimeout(()=>{c=!1,h(),u=null},1e3))})},b=w=>{w.preventDefault(),w.stopPropagation()};return o.addEventListener("mousedown",b),o.addEventListener("click",w=>{w.preventDefault(),w.stopPropagation(),y()}),{dom:t,contentDOM:l,update(w){return w.type!==r.type?!1:(f(w),!0)},stopEvent(w){return n.contains(w.target)},destroy(){d=!0,u!==null&&globalThis.clearTimeout(u)}}}}}),s9=Um.extend({addAttributes(){return{...this.parent?.(),attachmentId:{default:null,parseHTML:r=>r.getAttribute("data-dshcl-attachment-id")??null,renderHTML:r=>r.attachmentId?{"data-dshcl-attachment-id":r.attachmentId}:{}}}}});return I4(o9);})();
+`)},markdownTokenizer:{name:"blockMath",level:"block",start:r=>r.indexOf("$$"),tokenize:r=>{let e=r.match(/^\$\$([^$]+)\$\$/);if(!e)return;let[t,n]=e;return{type:"blockMath",raw:t,latex:n.trim()}}},addInputRules(){return[new tr({find:/^\$\$\$([^$]+)\$\$\$$/,handler:({state:r,range:e,match:t})=>{let[,n]=t,{tr:i}=r,s=r.doc.resolve(e.from),o=this.type.create({latex:n}),a=s.depth>0&&s.parent.isTextblock&&e.from===s.start()&&e.to===s.end()&&s.node(-1).canReplaceWith(s.index(-1),s.indexAfter(-1),this.type)?{from:s.before(),to:s.after()}:e;i.replaceWith(a.from,a.to,o)}})]},addNodeView(){let{katexOptions:r}=this.options;return({node:e,getPos:t})=>{let n=document.createElement("div"),i=document.createElement("div");n.className="tiptap-mathematics-render",this.editor.isEditable&&n.classList.add("tiptap-mathematics-render--editable"),i.className="block-math-inner",n.dataset.type="block-math",n.setAttribute("data-latex",e.attrs.latex),n.appendChild(i);function s(){try{Zc.render(e.attrs.latex,i,r),n.classList.remove("block-math-error")}catch{n.textContent=e.attrs.latex,n.classList.add("block-math-error")}}let o=a=>{a.preventDefault(),a.stopPropagation();let l=t();l!=null&&this.options.onClick&&this.options.onClick(e,l)};return this.options.onClick&&n.addEventListener("click",o),s(),{dom:n,destroy(){n.removeEventListener("click",o)}}}}}),r9=r=>{let e=/\$\$([^$\n]+?)\$\$(?!\$)/g,t=e.exec(r);for(;t!==null;){if(t.index===0||r[t.index-1]!=="$")return{index:t.index,text:t[0],data:{latex:t[1]}};e.lastIndex=t.index+1,t=e.exec(r)}return null},n9=oe.create({name:"inlineMath",group:"inline",inline:!0,atom:!0,addOptions(){return{onClick:void 0,katexOptions:void 0}},addAttributes(){return{latex:{default:"",parseHTML:r=>r.getAttribute("data-latex"),renderHTML:r=>({"data-latex":r.latex})}}},addCommands(){return{insertInlineMath:r=>({editor:e,tr:t})=>{var n;let i=r.latex,s=(n=r?.pos)!==null&&n!==void 0?n:e.state.selection.from;return i?(t.replaceWith(s,s,this.type.create({latex:i})),!0):!1},deleteInlineMath:r=>({editor:e,tr:t})=>{var n;let i=(n=r?.pos)!==null&&n!==void 0?n:e.state.selection.$from.pos,s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.delete(i,i+s.nodeSize),!0)},updateInlineMath:r=>({editor:e,tr:t})=>{let n=r?.latex,i=r?.pos;i===void 0&&(i=e.state.selection.$from.pos);let s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.setNodeMarkup(i,this.type,{...s.attrs,latex:n}),!0)}}},parseHTML(){return[{tag:'span[data-type="inline-math"]'}]},renderHTML({HTMLAttributes:r}){return["span",Z(r,{"data-type":"inline-math"})]},parseMarkdown:r=>({type:"inlineMath",attrs:{latex:r.latex}}),renderMarkdown:r=>{var e;return`$${((e=r.attrs)===null||e===void 0?void 0:e.latex)||""}$`},markdownTokenizer:{name:"inlineMath",level:"inline",start:r=>r.indexOf("$"),tokenize:r=>{let e=r.match(/^\$([^$]+)\$(?!\$)/);if(!e)return;let[t,n]=e;return{type:"inlineMath",raw:t,latex:n.trim()}}},addInputRules(){return[new tr({find:r9,handler:({state:r,range:e,match:t})=>{var n;let i=(n=t.data)===null||n===void 0?void 0:n.latex;if(typeof i!="string")return null;let{tr:s}=r,o=e.from,a=e.to;s.replaceWith(o,a,this.type.create({latex:i}))}})]},addNodeView(){let{katexOptions:r}=this.options;return({node:e,getPos:t})=>{let n=document.createElement("span");n.className="tiptap-mathematics-render",this.editor.isEditable&&n.classList.add("tiptap-mathematics-render--editable"),n.dataset.type="inline-math",n.setAttribute("data-latex",e.attrs.latex);function i(){try{Zc.render(e.attrs.latex,n,r),n.classList.remove("inline-math-error")}catch{n.textContent=e.attrs.latex,n.classList.add("inline-math-error")}}let s=o=>{o.preventDefault(),o.stopPropagation();let a=t();a!=null&&this.options.onClick&&this.options.onClick(e,a)};return this.options.onClick&&n.addEventListener("click",s),i(),{dom:n,destroy(){n.removeEventListener("click",s)}}}}}),x4=ce.create({name:"Mathematics",addOptions(){return{inlineOptions:void 0,blockOptions:void 0,katexOptions:void 0}},addExtensions(){return[t9.configure({...this.options.blockOptions,katexOptions:this.options.katexOptions}),n9.configure({...this.options.inlineOptions,katexOptions:this.options.katexOptions})]}});var i9=ro.extend({addOptions(){return{...this.parent?.(),copyLabel:"Copy",copiedLabel:"Copied"}},addAttributes(){let r=this.parent?.()??{};return{...r,language:{...r.language,rendered:!0,parseHTML:e=>e.getAttribute("data-dshcl-lang")??null,renderHTML:e=>e.language?{"data-dshcl-lang":e.language}:{}}}},addNodeView(){return({node:r})=>{let e=globalThis.document,t=e.createElement("div");t.className="dshcl-code-block";let n=e.createElement("div");n.className="dshcl-code-banner",n.setAttribute("data-code-block-banner",""),n.contentEditable="false";let i=e.createElement("div");i.className="dshcl-code-language",i.setAttribute("data-text-interaction-exclude","");let s=e.createElement("div");s.className="dshcl-code-actions";let o=e.createElement("button");o.type="button",o.className="dshcl-code-copy",s.appendChild(o),n.append(i,s);let a=e.createElement("pre");a.className="dshcl-code-pre",a.tabIndex=0;let l=e.createElement("code");a.appendChild(l),t.append(n,a);let c=!1,u=null,d=!1,h=()=>{o.textContent=c?this.options.copiedLabel:this.options.copyLabel},f=w=>{let C=String(w.attrs.language??"").trim();i.textContent=C===""?"":C.split(/[ \t]+/)[0]};h(),f(r);let g=w=>{let C=globalThis.navigator?.clipboard;if(C?.writeText)return C.writeText(w).then(()=>!0,()=>!1);try{let A=e.createElement("textarea");A.value=w,A.style.position="fixed",A.style.opacity="0",e.body.appendChild(A),A.select();let T=e.execCommand("copy");return A.remove(),Promise.resolve(T)}catch{return Promise.resolve(!1)}},y=()=>{c||g(l.textContent??"").then(w=>{!w||d||(c=!0,h(),u=globalThis.setTimeout(()=>{c=!1,h(),u=null},1e3))})},b=w=>{w.preventDefault(),w.stopPropagation()};return o.addEventListener("mousedown",b),o.addEventListener("click",w=>{w.preventDefault(),w.stopPropagation(),y()}),{dom:t,contentDOM:l,update(w){return w.type!==r.type?!1:(f(w),!0)},stopEvent(w){return n.contains(w.target)},destroy(){d=!0,u!==null&&globalThis.clearTimeout(u)}}}}}),s9=Um.extend({addAttributes(){return{...this.parent?.(),attachmentId:{default:null,parseHTML:r=>r.getAttribute("data-dshcl-attachment-id")??null,renderHTML:r=>r.attachmentId?{"data-dshcl-attachment-id":r.attachmentId}:{}},imageText:{default:"",parseHTML:r=>r.getAttribute("data-dshcl-image-text")??"",renderHTML:r=>r.imageText?{"data-dshcl-image-text":r.imageText}:{}}}}});return I4(o9);})();
 /* dsh-chatlike tiptap runtime end */
 /* dsh-chatlike share runtime begin */
 var __DshChatlikeShareImageRuntime=(()=>{function F(t,e){if(t.match(/^[a-z]+:\/\//i))return t;if(t.match(/^\/\//))return window.location.protocol+t;if(t.match(/^[a-z]+:/i))return t;let r=document.implementation.createHTMLDocument(),n=r.createElement("base"),o=r.createElement("a");return r.head.appendChild(n),r.body.appendChild(o),e&&(n.href=e),o.href=t,o.href}var A=(()=>{let t=0,e=()=>`0000${(Math.random()*36**4<<0).toString(36)}`.slice(-4);return()=>(t+=1,`u${e()}${t}`)})();function f(t){let e=[];for(let r=0,n=t.length;r<n;r++)e.push(t[r]);return e}var g=null;function E(t={}){return g||(t.includeStyleProperties?(g=t.includeStyleProperties,g):(g=f(window.getComputedStyle(document.documentElement)),g))}function S(t,e){let n=(t.ownerDocument.defaultView||window).getComputedStyle(t).getPropertyValue(e);return n?parseFloat(n.replace("px","")):0}function Z(t){let e=S(t,"border-left-width"),r=S(t,"border-right-width");return t.clientWidth+e+r}function N(t){let e=S(t,"border-top-width"),r=S(t,"border-bottom-width");return t.clientHeight+e+r}function P(t,e={}){let r=e.width||Z(t),n=e.height||N(t);return{width:r,height:n}}function U(){let t,e;try{e=process}catch{}let r=e&&e.env?e.env.devicePixelRatio:null;return r&&(t=parseInt(r,10),Number.isNaN(t)&&(t=1)),t||window.devicePixelRatio||1}var u=16384;function v(t){(t.width>u||t.height>u)&&(t.width>u&&t.height>u?t.width>t.height?(t.height*=u/t.width,t.width=u):(t.width*=u/t.height,t.height=u):t.width>u?(t.height*=u/t.width,t.width=u):(t.width*=u/t.height,t.height=u))}function d(t){return new Promise((e,r)=>{let n=new Image;n.onload=()=>{n.decode().then(()=>{requestAnimationFrame(()=>e(n))})},n.onerror=r,n.crossOrigin="anonymous",n.decoding="async",n.src=t})}async function tt(t){return Promise.resolve().then(()=>new XMLSerializer().serializeToString(t)).then(encodeURIComponent).then(e=>`data:image/svg+xml;charset=utf-8,${e}`)}async function k(t,e,r){let n="http://www.w3.org/2000/svg",o=document.createElementNS(n,"svg"),i=document.createElementNS(n,"foreignObject");return o.setAttribute("width",`${e}`),o.setAttribute("height",`${r}`),o.setAttribute("viewBox",`0 0 ${e} ${r}`),i.setAttribute("width","100%"),i.setAttribute("height","100%"),i.setAttribute("x","0"),i.setAttribute("y","0"),i.setAttribute("externalResourcesRequired","true"),o.appendChild(i),i.appendChild(t),tt(o)}var l=(t,e)=>{if(t instanceof e)return!0;let r=Object.getPrototypeOf(t);return r===null?!1:r.constructor.name===e.name||l(r,e)};function et(t){let e=t.getPropertyValue("content");return`${t.cssText} content: '${e.replace(/'|"/g,"")}';`}function rt(t,e){return E(e).map(r=>{let n=t.getPropertyValue(r),o=t.getPropertyPriority(r);return`${r}: ${n}${o?" !important":""};`}).join(" ")}function nt(t,e,r,n){let o=`.${t}:${e}`,i=r.cssText?et(r):rt(r,n);return document.createTextNode(`${o}{${i}}`)}function M(t,e,r,n){let o=window.getComputedStyle(t,r),i=o.getPropertyValue("content");if(i===""||i==="none")return;let a=A();try{e.className=`${e.className} ${a}`}catch{return}let s=document.createElement("style");s.appendChild(nt(a,r,o,n)),e.appendChild(s)}function H(t,e,r){M(t,e,":before",r),M(t,e,":after",r)}var V="application/font-woff",O="image/jpeg",it={woff:V,woff2:V,ttf:"application/font-truetype",eot:"application/vnd.ms-fontobject",png:"image/png",jpg:O,jpeg:O,gif:"image/gif",tiff:"image/tiff",svg:"image/svg+xml",webp:"image/webp"};function ot(t){let e=/\.([^./]*?)$/g.exec(t);return e?e[1]:""}function p(t){let e=ot(t).toLowerCase();return it[e]||""}function at(t){return t.split(/,/)[1]}function x(t){return t.search(/^(data:)/)!==-1}function L(t,e){return`data:${e};base64,${t}`}async function $(t,e,r){let n=await fetch(t,e);if(n.status===404)throw new Error(`Resource "${n.url}" not found`);let o=await n.blob();return new Promise((i,a)=>{let s=new FileReader;s.onerror=a,s.onloadend=()=>{try{i(r({res:n,result:s.result}))}catch(c){a(c)}},s.readAsDataURL(o)})}var T={};function st(t,e,r){let n=t.replace(/\?.*/,"");return r&&(n=t),/ttf|otf|eot|woff2?/i.test(n)&&(n=n.replace(/.*\//,"")),e?`[${e}]${n}`:n}async function y(t,e,r){let n=st(t,e,r.includeQueryParams);if(T[n]!=null)return T[n];r.cacheBust&&(t+=(/\?/.test(t)?"&":"?")+new Date().getTime());let o;try{let i=await $(t,r.fetchRequestInit,({res:a,result:s})=>(e||(e=a.headers.get("Content-Type")||""),at(s)));o=L(i,e)}catch(i){o=r.imagePlaceholder||"";let a=`Failed to fetch resource: ${t}`;i&&(a=typeof i=="string"?i:i.message),a&&console.warn(a)}return T[n]=o,o}async function ct(t){let e=t.toDataURL();return e==="data:,"?t.cloneNode(!1):d(e)}async function lt(t,e){if(t.currentSrc){let i=document.createElement("canvas"),a=i.getContext("2d");i.width=t.clientWidth,i.height=t.clientHeight,a?.drawImage(t,0,0,i.width,i.height);let s=i.toDataURL();return d(s)}let r=t.poster,n=p(r),o=await y(r,n,e);return d(o)}async function ut(t,e){var r;try{if(!((r=t?.contentDocument)===null||r===void 0)&&r.body)return await b(t.contentDocument.body,e,!0)}catch{}return t.cloneNode(!1)}async function ft(t,e){return l(t,HTMLCanvasElement)?ct(t):l(t,HTMLVideoElement)?lt(t,e):l(t,HTMLIFrameElement)?ut(t,e):t.cloneNode(_(t))}var mt=t=>t.tagName!=null&&t.tagName.toUpperCase()==="SLOT",_=t=>t.tagName!=null&&t.tagName.toUpperCase()==="SVG";async function ht(t,e,r){var n,o;if(_(e))return e;let i=[];return mt(t)&&t.assignedNodes?i=f(t.assignedNodes()):l(t,HTMLIFrameElement)&&(!((n=t.contentDocument)===null||n===void 0)&&n.body)?i=f(t.contentDocument.body.childNodes):i=f(((o=t.shadowRoot)!==null&&o!==void 0?o:t).childNodes),i.length===0||l(t,HTMLVideoElement)||await i.reduce((a,s)=>a.then(()=>b(s,r)).then(c=>{c&&e.appendChild(c)}),Promise.resolve()),e}function gt(t,e,r){let n=e.style;if(!n)return;let o=window.getComputedStyle(t);o.cssText?(n.cssText=o.cssText,n.transformOrigin=o.transformOrigin):E(r).forEach(i=>{let a=o.getPropertyValue(i);i==="font-size"&&a.endsWith("px")&&(a=`${Math.floor(parseFloat(a.substring(0,a.length-2)))-.1}px`),l(t,HTMLIFrameElement)&&i==="display"&&a==="inline"&&(a="block"),i==="d"&&e.getAttribute("d")&&(a=`path(${e.getAttribute("d")})`),n.setProperty(i,a,o.getPropertyPriority(i))})}function dt(t,e){l(t,HTMLTextAreaElement)&&(e.innerHTML=t.value),l(t,HTMLInputElement)&&e.setAttribute("value",t.value)}function pt(t,e){if(l(t,HTMLSelectElement)){let n=Array.from(e.children).find(o=>t.value===o.getAttribute("value"));n&&n.setAttribute("selected","")}}function yt(t,e,r){return l(e,Element)&&(gt(t,e,r),H(t,e,r),dt(t,e),pt(t,e)),e}async function wt(t,e){let r=t.querySelectorAll?t.querySelectorAll("use"):[];if(r.length===0)return t;let n={};for(let i=0;i<r.length;i++){let s=r[i].getAttribute("xlink:href");if(s){let c=t.querySelector(s),m=document.querySelector(s);!c&&m&&!n[s]&&(n[s]=await b(m,e,!0))}}let o=Object.values(n);if(o.length){let i="http://www.w3.org/1999/xhtml",a=document.createElementNS(i,"svg");a.setAttribute("xmlns",i),a.style.position="absolute",a.style.width="0",a.style.height="0",a.style.overflow="hidden",a.style.display="none";let s=document.createElementNS(i,"defs");a.appendChild(s);for(let c=0;c<o.length;c++)s.appendChild(o[c]);t.appendChild(a)}return t}async function b(t,e,r){return!r&&e.filter&&!e.filter(t)?null:Promise.resolve(t).then(n=>ft(n,e)).then(n=>ht(t,n,e)).then(n=>yt(t,n,e)).then(n=>wt(n,e))}var W=/url\((['"]?)([^'"]+?)\1\)/g,xt=/url\([^)]+\)\s*format\((["']?)([^"']+)\1\)/g,bt=/src:\s*(?:url\([^)]+\)\s*format\([^)]+\)[,;]\s*)+/g;function St(t){let e=t.replace(/([.*+?^${}()|\[\]\/\\])/g,"\\$1");return new RegExp(`(url\\(['"]?)(${e})(['"]?\\))`,"g")}function Et(t){let e=[];return t.replace(W,(r,n,o)=>(e.push(o),r)),e.filter(r=>!x(r))}async function Rt(t,e,r,n,o){try{let i=r?F(e,r):e,a=p(e),s;if(o){let c=await o(i);s=L(c,a)}else s=await y(i,a,n);return t.replace(St(e),`$1${s}$3`)}catch{}return t}function Ct(t,{preferredFontFormat:e}){return e?t.replace(bt,r=>{for(;;){let[n,,o]=xt.exec(r)||[];if(!o)return"";if(o===e)return`src: ${n};`}}):t}function I(t){return t.search(W)!==-1}async function R(t,e,r){if(!I(t))return t;let n=Ct(t,r);return Et(n).reduce((i,a)=>i.then(s=>Rt(s,a,e,r)),Promise.resolve(n))}async function w(t,e,r){var n;let o=(n=e.style)===null||n===void 0?void 0:n.getPropertyValue(t);if(o){let i=await R(o,null,r);return e.style.setProperty(t,i,e.style.getPropertyPriority(t)),!0}return!1}async function Pt(t,e){await w("background",t,e)||await w("background-image",t,e),await w("mask",t,e)||await w("-webkit-mask",t,e)||await w("mask-image",t,e)||await w("-webkit-mask-image",t,e)}async function Tt(t,e){let r=l(t,HTMLImageElement);if(!(r&&!x(t.src))&&!(l(t,SVGImageElement)&&!x(t.href.baseVal)))return;let n=r?t.src:t.href.baseVal,o=await y(n,p(n),e);await new Promise((i,a)=>{t.onload=i,t.onerror=e.onImageErrorHandler?(...c)=>{try{i(e.onImageErrorHandler(...c))}catch(m){a(m)}}:a;let s=t;s.decode&&(s.decode=i),s.loading==="lazy"&&(s.loading="eager"),r?(t.srcset="",t.src=o):t.href.baseVal=o})}async function Lt(t,e){let n=f(t.childNodes).map(o=>D(o,e));await Promise.all(n).then(()=>t)}async function D(t,e){l(t,Element)&&(await Pt(t,e),await Tt(t,e),await Lt(t,e))}function q(t,e){let{style:r}=t;e.backgroundColor&&(r.backgroundColor=e.backgroundColor),e.width&&(r.width=`${e.width}px`),e.height&&(r.height=`${e.height}px`);let n=e.style;return n!=null&&Object.keys(n).forEach(o=>{r[o]=n[o]}),t}var B={};async function j(t){let e=B[t];if(e!=null)return e;let n=await(await fetch(t)).text();return e={url:t,cssText:n},B[t]=e,e}async function z(t,e){let r=t.cssText,n=/url\(["']?([^"')]+)["']?\)/g,i=(r.match(/url\([^)]+\)/g)||[]).map(async a=>{let s=a.replace(n,"$1");return s.startsWith("https://")||(s=new URL(s,t.url).href),$(s,e.fetchRequestInit,({result:c})=>(r=r.replace(a,`url(${c})`),[a,c]))});return Promise.all(i).then(()=>r)}function G(t){if(t==null)return[];let e=[],r=/(\/\*[\s\S]*?\*\/)/gi,n=t.replace(r,""),o=new RegExp("((@.*?keyframes [\\s\\S]*?){([\\s\\S]*?}\\s*?)})","gi");for(;;){let c=o.exec(n);if(c===null)break;e.push(c[0])}n=n.replace(o,"");let i=/@import[\s\S]*?url\([^)]*\)[\s\S]*?;/gi,a="((\\s*?(?:\\/\\*[\\s\\S]*?\\*\\/)?\\s*?@media[\\s\\S]*?){([\\s\\S]*?)}\\s*?})|(([\\s\\S]*?){([\\s\\S]*?)})",s=new RegExp(a,"gi");for(;;){let c=i.exec(n);if(c===null){if(c=s.exec(n),c===null)break;i.lastIndex=s.lastIndex}else s.lastIndex=i.lastIndex;e.push(c[0])}return e}async function $t(t,e){let r=[],n=[];return t.forEach(o=>{if("cssRules"in o)try{f(o.cssRules||[]).forEach((i,a)=>{if(i.type===CSSRule.IMPORT_RULE){let s=a+1,c=i.href,m=j(c).then(h=>z(h,e)).then(h=>G(h).forEach(C=>{try{o.insertRule(C,C.startsWith("@import")?s+=1:o.cssRules.length)}catch(Y){console.error("Error inserting rule from remote css",{rule:C,error:Y})}})).catch(h=>{console.error("Error loading remote css",h.toString())});n.push(m)}})}catch(i){let a=t.find(s=>s.href==null)||document.styleSheets[0];o.href!=null&&n.push(j(o.href).then(s=>z(s,e)).then(s=>G(s).forEach(c=>{a.insertRule(c,a.cssRules.length)})).catch(s=>{console.error("Error loading remote stylesheet",s)})),console.error("Error inlining remote css file",i)}}),Promise.all(n).then(()=>(t.forEach(o=>{if("cssRules"in o)try{f(o.cssRules||[]).forEach(i=>{r.push(i)})}catch(i){console.error(`Error while reading CSS rules from ${o.href}`,i)}}),r))}function It(t){return t.filter(e=>e.type===CSSRule.FONT_FACE_RULE).filter(e=>I(e.style.getPropertyValue("src")))}async function Dt(t,e){if(t.ownerDocument==null)throw new Error("Provided element is not within a Document");let r=f(t.ownerDocument.styleSheets),n=await $t(r,e);return It(n)}function X(t){return t.trim().replace(/["']/g,"")}function Ft(t){let e=new Set;function r(n){(n.style.fontFamily||getComputedStyle(n).fontFamily).split(",").forEach(i=>{e.add(X(i))}),Array.from(n.children).forEach(i=>{i instanceof HTMLElement&&r(i)})}return r(t),e}async function J(t,e){let r=await Dt(t,e),n=Ft(t);return(await Promise.all(r.filter(i=>n.has(X(i.style.fontFamily))).map(i=>{let a=i.parentStyleSheet?i.parentStyleSheet.href:null;return R(i.cssText,a,e)}))).join(`
@@ -438,15 +438,33 @@ window.__ModuleLoader__.load({
     const CHAT_MODE_ONLY_FIELD = 'chatModeOnly'
     const CONFIRM_REGENERATE_FIELD = 'confirmRegenerate'
     const CONFIRM_CONTINUE_FIELD = 'confirmContinue'
+    const QUICK_BUTTONS_FIELD = 'quickButtons'
+    const DEFAULT_ENABLED_QUICK_BUTTONS = [
+      'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
+    ]
     const ASSISTANT_IMAGE_INSERTION_ENABLED_FIELD = 'assistantImageInsertionEnabled'
     const ASSISTANT_IMAGE_TEXT_ENABLED_FIELD = 'assistantImageTextEnabled'
-    const ASSISTANT_IMAGE_TEXT_FIELD = 'assistantImageText'
-    const DEFAULT_ASSISTANT_IMAGE_TEXT = '[image]'
     const UI_SETTING_FIELDS = [
       BOLD_UI_FIELD, CHAT_MODE_ONLY_FIELD, CONFIRM_REGENERATE_FIELD, CONFIRM_CONTINUE_FIELD,
+      QUICK_BUTTONS_FIELD,
       ASSISTANT_IMAGE_INSERTION_ENABLED_FIELD,
-      ASSISTANT_IMAGE_TEXT_ENABLED_FIELD, ASSISTANT_IMAGE_TEXT_FIELD,
+      ASSISTANT_IMAGE_TEXT_ENABLED_FIELD,
     ]
+
+    function normalizeQuickButtons(value) {
+      if (!Array.isArray(value)) return [...DEFAULT_ENABLED_QUICK_BUTTONS]
+      const enabled = new Set(value)
+      if (enabled.has('edit')) {
+        enabled.add('editUser')
+        enabled.add('editAssistant')
+      }
+      return DEFAULT_ENABLED_QUICK_BUTTONS.filter(id => enabled.has(id))
+    }
+
+    function quickButtonEnabled(preferences, id) {
+      return !Array.isArray(preferences?.enabledQuickButtons)
+        || preferences.enabledQuickButtons.includes(id)
+    }
     const BUILT_IN_LOCALES = ['en', 'zh', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
 
     const EN = {
@@ -456,6 +474,7 @@ window.__ModuleLoader__.load({
       'action.stopContinue': 'Stop continuation',
       'action.share': 'Share',
       'action.retry': 'Retry',
+      'action.viewInTree': 'View in tree',
       'action.hideTurn': 'Hide',
       'action.showTurn': 'Show',
       'hidden.badge': 'Hidden from model',
@@ -554,11 +573,14 @@ window.__ModuleLoader__.load({
       'editor.addImage': 'Add images',
       'editor.removeImage': 'Remove image',
       'editor.image': 'Image',
+      'editor.imageMapText': 'Mapping text',
       'editor.imageInvalid': 'Only PNG, JPEG, WebP, or GIF images can be added here.',
       'editor.imageReadFailed': 'Could not read the selected image.',
       'editor.imageTopLevelOnly': 'Place the cursor in a top-level paragraph before inserting images (not inside a list, quote, table or code block).',
       'editor.imageWarning': 'Experimental: images stay visible in this reply, but DeepSeek requests receive [image] text placeholders and the model cannot see the picture content.',
       'delete.title': 'Delete',
+      'delete.confirmTitle': 'Delete this message?',
+      'delete.confirm': 'Confirm',
       'delete.scope': 'What to delete',
       'delete.option.current': 'Delete this message',
       'delete.option.currentAndDependents': 'Delete this message and its dependent messages',
@@ -634,24 +656,30 @@ window.__ModuleLoader__.load({
       'settings.confirmRegenerate.error': 'Could not save this setting. Try again.',
       'settings.confirmRegenerate.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.confirmContinue.title': 'Confirm before continuing',
-      'settings.confirmContinue.description': 'Ask for confirmation when Continue is clicked before sending the continuation request. Nothing is sent until you choose Start. Default: off.',
+      'settings.confirmContinue.description': 'Ask for confirmation when Continue is clicked before sending the continuation request. Nothing is sent until you choose Start. Default: on.',
       'settings.confirmContinue.error': 'Could not save this setting. Try again.',
       'settings.confirmContinue.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.quickButtons.title': 'Enable quick buttons',
+      'settings.quickButtons.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.quickButtons.error': 'Could not save this setting. Try again.',
+      'settings.quickButtons.editUser': 'Edit user message',
+      'settings.quickButtons.editAssistant': 'Edit model message',
+      'settings.quickButtons.regenerate': 'Regenerate / Retry',
+      'settings.quickButtons.continue': 'Continue',
+      'settings.quickButtons.hide': 'Hide / Show',
+      'settings.quickButtons.share': 'Share',
+      'settings.quickButtons.delete': 'Delete',
+      'settings.quickButtons.viewInTree': 'View in tree',
       'settings.group.general': 'General settings',
       'settings.group.experimental': 'Experimental features',
       'settings.assistantImageInsertionEnabled.title': 'Allow inserting images in model messages',
-      'settings.assistantImageInsertionEnabled.description': 'Warning: inserting images into model messages is not fully supported by DSH, and enabling this may corrupt messages. Off by default. When enabled, the editor shows Add images and the image mapping settings below become available.',
+      'settings.assistantImageInsertionEnabled.description': 'Warning: inserting images into model messages is not fully supported by DSH, and enabling this may corrupt messages. Off by default. When enabled, the editor shows Add images and enabling text mapping is available below.',
       'settings.assistantImageInsertionEnabled.error': 'Could not save this setting. Try again.',
       'settings.assistantImageInsertionEnabled.readOnly': 'This setting is read-only in this DSH deployment.',
-      'settings.assistantImageTextEnabled.title': 'Map images in model messages to text',
-      'settings.assistantImageTextEnabled.description': 'Recommended on. For DeepSeek requests only, replace each image block in assistant messages with the replacement text below before sending. This avoids UNSUPPORTED_CONTENT. The transcript, editor and other providers stay unchanged, but the model sees only the text and not the image. If off, later DeepSeek turns with assistant images will likely fail. Default: on.',
+      'settings.assistantImageTextEnabled.title': 'Enable text mapping',
+      'settings.assistantImageTextEnabled.description': 'Recommended on. For DeepSeek requests only, replace each image block in assistant messages with that image’s own mapping text before sending (blank uses [image]). Set each image’s mapping text in the model message editor. This avoids UNSUPPORTED_CONTENT. The transcript, editor and other providers stay unchanged, but the model sees only the mapping text and not the image. If off, later DeepSeek turns with assistant images will likely fail. Default: on.',
       'settings.assistantImageTextEnabled.error': 'Could not save this setting. Try again.',
       'settings.assistantImageTextEnabled.readOnly': 'This setting is read-only in this DSH deployment.',
-      'settings.assistantImageText.title': 'Replacement text',
-      'settings.assistantImageText.description': 'Text used for each assistant image when mapping is on. Default: [image].',
-      'settings.assistantImageText.saveLabel': 'Save text',
-      'settings.assistantImageText.error': 'Could not save this setting. Try again.',
-      'settings.assistantImageText.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.reset.label': 'Restore default settings',
       'settings.reset.note': 'Resets only Chatlike’s settings. Conversations and branch history are not changed.',
       'settings.reset.error': 'Could not restore the defaults. Try again.',
@@ -669,6 +697,7 @@ window.__ModuleLoader__.load({
       'regenerateConfirm.confirm': 'Confirm',
       'continueConfirm.title': 'Start continuation?',
       'continueConfirm.confirm': 'Confirm',
+      'continueConfirm.note': 'The continuation model cannot read or edit workspace content; use it for chat only.',
       'share.title': 'Share message',
       'share.description': 'Preview the current selected reply as an image. Reasoning and tool calls are not included.',
       'share.previewAlt': 'Share image preview',
@@ -689,6 +718,90 @@ window.__ModuleLoader__.load({
       'share.rendering': 'Generating image preview…',
       'share.exportImage': 'Export image',
       'share.error': 'Could not generate or export this image. Try again.',
+      'tree.tab': 'Tree',
+      'tree.title': 'Branch tree',
+      'tree.loading': 'Loading branch tree…',
+      'tree.refresh': 'Refresh',
+      'tree.retry': 'Retry',
+      'tree.loadError': 'Could not load the branch tree.',
+      'tree.empty': 'This conversation has no versions to show yet.',
+      'tree.count': '{turns} turns · {prompts} prompt versions · {answers} reply versions',
+      'tree.expandAll': 'Expand all',
+      'tree.collapseAll': 'Collapse all',
+      'tree.expand': 'Expand replies below this answer',
+      'tree.collapse': 'Collapse replies below this answer',
+      'tree.expandNode': 'Expand this node',
+      'tree.collapseNode': 'Collapse this node',
+      'tree.otherRoots': 'Earlier history fragments ({count})',
+      'tree.otherRootNote': 'These fragments are no longer on the conversation surface, so they are read-only.',
+      'tree.turn': 'Turn {turn}',
+      'tree.prompt': 'Prompt',
+      'tree.reply': 'Reply',
+      'tree.promptVersion': 'Prompt {index} of {total}',
+      'tree.replyVersion': 'Reply {index} of {total}',
+      'tree.hidden': 'Hidden from model',
+      'tree.unfinished': 'Unfinished',
+      'tree.attachments': '{count} attachments',
+      'tree.tokens': '{count} tokens',
+      'tree.detailTitle': 'Version details',
+      'tree.detailEmpty': 'Select a prompt or reply version to see its preview here.',
+      'tree.selectedPrompt': 'Prompt version',
+      'tree.selectedReply': 'Reply version',
+      'tree.switch': 'Switch to this version',
+      'tree.switching': 'Switching…',
+      'tree.activeVersion': 'This version is already active.',
+      'tree.switched': 'Version switched. Open Chat to read it.',
+      'tree.switchError': 'Could not switch to this version.',
+      'tree.hideVersion': 'Hide this version',
+      'tree.showVersion': 'Restore this version',
+      'tree.deleteVersion': 'Delete this version…',
+      'tree.visibilityBusy': 'Saving…',
+      'tree.hiddenDone': 'This version is hidden from the model.',
+      'tree.shownDone': 'This version is visible again.',
+      'tree.deletedDone': 'Version deleted.',
+      'tree.deleteNote': 'Tree deletion follows the same rules as deletion in Chat. If this version is not active, it will be selected first.',
+      'tree.openInChat': 'Open in Chat',
+      'tree.openInChatFailed': 'Could not open the Chat view.',
+      'tree.openInTreeFailed': 'Could not open the Tree view.',
+      'tree.goalLocked': 'Goal protected',
+      'tree.actionFailed': 'Could not complete this action.',
+      'tree.readOnly': 'This conversation is read-only.',
+      'tree.detached': 'History fragment — read-only',
+      'tree.noText': '(No text preview)',
+      'tree.selectAria': 'Select reply {reply} of prompt {prompt}',
+      'tree.textMore': 'Expand',
+      'tree.textLess': 'Collapse',
+      'tree.searchPlaceholder': 'Search prompts and replies…',
+      'tree.searchFilter': 'Filter search results',
+      'tree.searchAll': 'All messages',
+      'tree.searchCurrent': 'Current branch only',
+      'tree.searchHidden': 'Hidden versions',
+      'tree.searchUnfinished': 'Unfinished',
+      'tree.searchGoal': 'Goal protected',
+      'tree.searchResults': '{count} matching messages',
+      'tree.searchNoResults': 'No matching messages.',
+      'tree.searchClear': 'Clear',
+      'tree.filterButton': 'Filters',
+      'tree.filterTurns': 'Turns',
+      'tree.filterTurnFrom': 'From turn',
+      'tree.filterTurnTo': 'To turn',
+      'tree.filterDates': 'Date range',
+      'tree.filterDateFrom': 'From date',
+      'tree.filterDateTo': 'To date',
+      'tree.filterRole': 'Message type',
+      'tree.rolePrompt': 'Prompts only',
+      'tree.roleReply': 'Replies only',
+      'tree.filterShape': 'Branch shape',
+      'tree.filterBranch': 'Branch points only',
+      'tree.filterLeaf': 'Leaf nodes only',
+      'tree.filterAttachments': 'Attachments only',
+      'tree.filterStatus': 'Status',
+      'tree.filterReset': 'Reset filters',
+      'tree.filterRemove': 'Remove this filter',
+      'tree.annotationTitle': 'Name and note',
+      'tree.annotationName': 'Short name',
+      'tree.annotationNote': 'Note',
+      'tree.annotationFailed': 'Could not save the name and note.',
     }
 
     const ZH = {
@@ -698,6 +811,7 @@ window.__ModuleLoader__.load({
       'action.stopContinue': '停止续写',
       'action.share': '分享',
       'action.retry': '重试',
+      'action.viewInTree': '在树中查看',
       'action.hideTurn': '隐藏',
       'action.showTurn': '显示',
       'hidden.badge': '已对模型隐藏',
@@ -796,11 +910,14 @@ window.__ModuleLoader__.load({
       'editor.addImage': '添加图片',
       'editor.removeImage': '移除图片',
       'editor.image': '图片',
+      'editor.imageMapText': '映射文本',
       'editor.imageInvalid': '这里只能添加 PNG、JPEG、WebP 或 GIF 图片。',
       'editor.imageReadFailed': '无法读取所选图片。',
       'editor.imageTopLevelOnly': '请先把光标放在顶层段落中再插入图片（不能在列表、引用、表格或代码块内插入）。',
       'editor.imageWarning': '实验性：图片仍会保留在回答里并可见，但发往 DeepSeek 时只会以 [image] 文本占位，模型看不到图片内容。',
       'delete.title': '删除',
+      'delete.confirmTitle': '确认删除消息？',
+      'delete.confirm': '确认',
       'delete.scope': '删除范围',
       'delete.option.current': '删除当前消息',
       'delete.option.currentAndDependents': '删除当前以及后续依赖消息',
@@ -876,24 +993,30 @@ window.__ModuleLoader__.load({
       'settings.confirmRegenerate.error': '无法保存这个设置，请重试。',
       'settings.confirmRegenerate.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.confirmContinue.title': '续写前确认',
-      'settings.confirmContinue.description': '点击“续写”时先弹出确认窗口，选择“开始”后才发送续写请求。默认关闭。',
+      'settings.confirmContinue.description': '点击“续写”时先弹出确认窗口，选择“开始”后才发送续写请求。默认开启。',
       'settings.confirmContinue.error': '无法保存这个设置，请重试。',
       'settings.confirmContinue.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.quickButtons.title': '快捷按钮启用',
+      'settings.quickButtons.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.quickButtons.error': '无法保存这个设置，请重试。',
+      'settings.quickButtons.editUser': '编辑用户消息',
+      'settings.quickButtons.editAssistant': '编辑模型消息',
+      'settings.quickButtons.regenerate': '重新生成 / 重试',
+      'settings.quickButtons.continue': '续写',
+      'settings.quickButtons.hide': '隐藏／显示',
+      'settings.quickButtons.share': '分享',
+      'settings.quickButtons.delete': '删除',
+      'settings.quickButtons.viewInTree': '在树中查看',
       'settings.group.general': '通用设置',
       'settings.group.experimental': '实验性功能',
       'settings.assistantImageInsertionEnabled.title': '允许模型消息中插入图片',
-      'settings.assistantImageInsertionEnabled.description': '警告：模型消息内插入图片并不完全被 DSH 支持，开启后可能损坏消息。默认关闭。开启后编辑器才会显示“添加图片”按钮，并可使用下方的图片文本映射设置。',
+      'settings.assistantImageInsertionEnabled.description': '警告：模型消息内插入图片并不完全被 DSH 支持，开启后可能损坏消息。默认关闭。开启后编辑器才会显示“添加图片”按钮，并可启用下方的文本映射。',
       'settings.assistantImageInsertionEnabled.error': '无法保存这个设置，请重试。',
       'settings.assistantImageInsertionEnabled.readOnly': '当前 DSH 部署将此设置设为只读。',
-      'settings.assistantImageTextEnabled.title': '将模型消息中的图片映射成文本',
-      'settings.assistantImageTextEnabled.description': '建议开启。仅对 DeepSeek 请求生效：发送前把 assistant 消息中的每个图片块原位替换成下方的文本，避免 UNSUPPORTED_CONTENT。聊天记录、编辑器和其他 provider 不变，但模型只看到替换文本，看不到图片内容。关闭后，后续包含 assistant 图片的 DeepSeek 轮次很可能报错。默认开启。',
+      'settings.assistantImageTextEnabled.title': '启用文本映射',
+      'settings.assistantImageTextEnabled.description': '建议开启。仅对 DeepSeek 请求生效：发送前把 assistant 消息中的每个图片块原位替换为该图片自己的映射文本（留空默认 [image]），避免 UNSUPPORTED_CONTENT。在模型消息编辑器中为每张图片填写映射文本。聊天记录、编辑器和其他 provider 不变，但模型只看到映射文本，看不到图片内容。关闭后，后续包含 assistant 图片的 DeepSeek 轮次很可能报错。默认开启。',
       'settings.assistantImageTextEnabled.error': '无法保存这个设置，请重试。',
       'settings.assistantImageTextEnabled.readOnly': '当前 DSH 部署将此设置设为只读。',
-      'settings.assistantImageText.title': '替换文本',
-      'settings.assistantImageText.description': '开启映射时用来替代每张 assistant 图片的文本。默认：[image]。',
-      'settings.assistantImageText.saveLabel': '保存文本',
-      'settings.assistantImageText.error': '无法保存这个设置，请重试。',
-      'settings.assistantImageText.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.reset.label': '恢复默认设置',
       'settings.reset.note': '只恢复 Chatlike 的设置，不会改动对话内容或分支历史。',
       'settings.reset.error': '无法恢复默认设置，请重试。',
@@ -911,6 +1034,7 @@ window.__ModuleLoader__.load({
       'regenerateConfirm.confirm': '确认',
       'continueConfirm.title': '确认开始续写？',
       'continueConfirm.confirm': '确认',
+      'continueConfirm.note': '续写模型无法读取或编辑工作区内容，只建议聊天使用。',
       'share.title': '分享消息',
       'share.description': '把当前选中的回答版本生成为图片并预览；不包含思考过程和工具调用。',
       'share.previewAlt': '分享图片预览',
@@ -931,6 +1055,90 @@ window.__ModuleLoader__.load({
       'share.rendering': '正在生成图片预览…',
       'share.exportImage': '导出图片',
       'share.error': '无法生成或导出这张图片，请重试。',
+      'tree.tab': '树',
+      'tree.title': '分支树',
+      'tree.loading': '正在加载分支树…',
+      'tree.refresh': '刷新',
+      'tree.retry': '重试',
+      'tree.loadError': '无法加载分支树。',
+      'tree.empty': '这段会话还没有可显示的版本。',
+      'tree.count': '{turns} 轮 · {prompts} 个提问版本 · {answers} 个回答版本',
+      'tree.expandAll': '展开全部',
+      'tree.collapseAll': '收起全部',
+      'tree.expand': '展开此回答下的后续回复',
+      'tree.collapse': '收起此回答下的后续回复',
+      'tree.expandNode': '展开此节点',
+      'tree.collapseNode': '收起此节点',
+      'tree.otherRoots': '更早的历史片段（{count}）',
+      'tree.otherRootNote': '这些片段已不在当前对话表面上，仅作只读预览。',
+      'tree.turn': '第 {turn} 轮',
+      'tree.prompt': '提问',
+      'tree.reply': '回答',
+      'tree.promptVersion': '提问 {index}/{total}',
+      'tree.replyVersion': '回答 {index}/{total}',
+      'tree.hidden': '已隐藏',
+      'tree.unfinished': '未完成',
+      'tree.attachments': '附件 {count}',
+      'tree.tokens': '{count} tokens',
+      'tree.detailTitle': '版本详情',
+      'tree.detailEmpty': '在左侧点选提问或回答版本，这里会显示预览与操作。',
+      'tree.selectedPrompt': '提问版本',
+      'tree.selectedReply': '回答版本',
+      'tree.switch': '切换到此版本',
+      'tree.switching': '正在切换…',
+      'tree.activeVersion': '当前正在查看此版本。',
+      'tree.switched': '已切换到该版本，点“对话”即可查看。',
+      'tree.switchError': '无法切换到该版本。',
+      'tree.hideVersion': '隐藏此版本',
+      'tree.showVersion': '恢复此版本',
+      'tree.deleteVersion': '删除此版本…',
+      'tree.visibilityBusy': '正在保存…',
+      'tree.hiddenDone': '已对模型隐藏此版本。',
+      'tree.shownDone': '已恢复此版本的可见性。',
+      'tree.deletedDone': '已删除此版本。',
+      'tree.deleteNote': '树内删除与对话内删除规则相同；如果此版本不是当前版本，会先切换到它。',
+      'tree.openInChat': '在对话中查看',
+      'tree.openInChatFailed': '无法打开对话视图。',
+      'tree.openInTreeFailed': '无法打开分支树。',
+      'tree.goalLocked': 'Goal 保护',
+      'tree.actionFailed': '无法完成此操作。',
+      'tree.readOnly': '此会话当前为只读，暂时无法切换版本。',
+      'tree.detached': '历史片段，仅可预览',
+      'tree.noText': '（没有文本预览）',
+      'tree.selectAria': '选择提问 {prompt} 的回答 {reply}',
+      'tree.textMore': '展开',
+      'tree.textLess': '收起',
+      'tree.searchPlaceholder': '搜索提问和回答…',
+      'tree.searchFilter': '筛选搜索结果',
+      'tree.searchAll': '全部消息',
+      'tree.searchCurrent': '只看当前分支',
+      'tree.searchHidden': '隐藏版本',
+      'tree.searchUnfinished': '未完成',
+      'tree.searchGoal': 'Goal 保护',
+      'tree.searchResults': '{count} 条匹配消息',
+      'tree.searchNoResults': '没有匹配的消息。',
+      'tree.searchClear': '清除',
+      'tree.filterButton': '筛选',
+      'tree.filterTurns': '轮次',
+      'tree.filterTurnFrom': '起始轮次',
+      'tree.filterTurnTo': '结束轮次',
+      'tree.filterDates': '时间范围',
+      'tree.filterDateFrom': '开始日期',
+      'tree.filterDateTo': '结束日期',
+      'tree.filterRole': '消息类型',
+      'tree.rolePrompt': '仅提问',
+      'tree.roleReply': '仅回答',
+      'tree.filterShape': '分支结构',
+      'tree.filterBranch': '仅分支点',
+      'tree.filterLeaf': '仅叶子节点',
+      'tree.filterAttachments': '仅带附件',
+      'tree.filterStatus': '状态',
+      'tree.filterReset': '清除筛选',
+      'tree.filterRemove': '移除这个筛选条件',
+      'tree.annotationTitle': '名称与备注',
+      'tree.annotationName': '短名称',
+      'tree.annotationNote': '备注',
+      'tree.annotationFailed': '无法保存名称和备注。',
     }
 
     const CSS = `
@@ -971,11 +1179,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-setting-switch:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 .dshcl-setting-thumb{display:block;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-switch-thumb);transition:transform .12s}
 .dshcl-setting-switch[aria-checked="true"] .dshcl-setting-thumb{background:var(--dsw-alias-label-primary-foreground);transform:translate(16px)}
-.dshcl-setting-row-text{flex-wrap:wrap}
-.dshcl-setting-text-control{display:flex;align-items:center;flex:none;gap:8px;max-width:100%}
-.dshcl-setting-input{box-sizing:border-box;width:180px;max-width:60vw;height:32px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
-.dshcl-setting-input:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
-.dshcl-setting-input:disabled{opacity:.5}
+.dshcl-setting-row-quick-buttons{flex-wrap:wrap;align-items:flex-start}
+.dshcl-setting-quick-buttons{display:flex;flex:1 1 320px;flex-wrap:wrap;justify-content:flex-end;gap:6px 14px;max-width:max-content}
+.dshcl-setting-quick-button{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}
+.dshcl-setting-quick-button input{margin:0}
 .dshcl-settings-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding-top:12px}
 .dshcl-settings-note{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .dshcl-settings-section+.dshcl-settings-section{margin-top:24px;padding-top:20px;border-top:.5px solid var(--dsw-alias-border-l2)}
@@ -1023,6 +1230,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-dialog-close:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dshcl-dialog-close[aria-disabled="true"]{opacity:.45;cursor:default}
 .dshcl-dialog p{margin:0 0 10px;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-secondary)}
+.dshcl-dialog p.dshcl-dialog-note{margin-bottom:0;font-size:12px;line-height:1.5}
 .dshcl-dialog p.dshcl-warning{color:var(--dsw-alias-state-error-primary)}
 .dshcl-dialog p.dshcl-export-confirm-warning{margin-bottom:0;font-size:12px;line-height:1.5}
 .dshcl-dialog-confirm{width:fit-content;max-width:min(560px,100%)}
@@ -1209,10 +1417,131 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-inline-image{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:34px;padding:3px 4px 3px 4px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px}
 .dshcl-inline-image-glyph{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:5px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary);font-size:15px;flex:none}
 .dshcl-inline-image-name{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
+.dshcl-inline-image-map{box-sizing:border-box;width:124px;min-width:0;height:28px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;outline:none}
+.dshcl-inline-image-map:focus{border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 20%,transparent)}
+.dshcl-inline-image-map:disabled{opacity:.45}
 .dshcl-inline-image-type{opacity:.65;white-space:nowrap}
 .dshcl-inline-image-remove{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:16px;line-height:1;cursor:pointer;flex:none}
 .dshcl-inline-image-remove:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshcl-inline-image-remove:disabled{opacity:.45;cursor:default}
+/* Branch tree: a resident conversation view that owns its scrollport like DSH's Stats view. */
+.dshcl-tree-view{isolation:isolate;display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-height:0;padding-bottom:calc(var(--dsh-composer-height,152px) + 8px);overflow:hidden;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
+.dshcl-tree-header{display:flex;flex:none;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 24px 14px}
+.dshcl-tree-heading{flex:1 1 462px;min-width:0;max-width:748px}
+.dshcl-tree-title{margin:0;font-size:16px;font-weight:600;line-height:24px}
+.dshcl-tree-toolbar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px;flex:none}
+.dshcl-tree-tool{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}
+.dshcl-tree-tool:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-tree-tool:disabled{opacity:.45;cursor:default}
+.dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px 24px;overscroll-behavior-y:none}
+.dshcl-tree-count{max-width:none;margin:0 0 12px;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dshcl-tree-search{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap;margin:8px 0 0}
+.dshcl-tree-search-input{flex:1 1 260px;min-width:160px;height:30px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
+.dshcl-tree-search-input:focus{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.dshcl-tree-filter{position:relative;flex:none}
+.dshcl-tree-filter-toggle{display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;height:30px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;list-style:none;cursor:pointer;user-select:none}
+.dshcl-tree-filter-toggle::-webkit-details-marker{display:none}
+.dshcl-tree-filter-toggle:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-tree-filter[open] .dshcl-tree-filter-toggle{border-color:var(--dsw-alias-state-business-primary)}
+.dshcl-tree-filter-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-base);font-size:10px;line-height:16px}
+.dshcl-tree-filter-panel{position:absolute;z-index:5;top:calc(100% + 4px);right:0;box-sizing:border-box;width:min(360px,calc(100vw - 48px));max-height:min(560px,70vh);overflow-y:auto;padding:12px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.dshcl-tree-filter-group{display:flex;flex-direction:column;gap:5px;margin:0 0 10px}
+.dshcl-tree-filter-label{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600;line-height:18px}
+.dshcl-tree-filter-range{display:flex;align-items:center;gap:6px}
+.dshcl-tree-filter-range span{color:var(--dsw-alias-label-tertiary);font-size:12px}
+.dshcl-tree-filter-input{flex:1 1 0;min-width:0;width:100%;box-sizing:border-box;height:28px;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}
+.dshcl-tree-filter-select{box-sizing:border-box;width:100%;height:28px;padding:0 6px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}
+.dshcl-tree-filter-checks{display:flex;flex-wrap:wrap;gap:4px 12px}
+.dshcl-tree-filter-check{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-primary);font-size:12px;line-height:20px;cursor:pointer}
+.dshcl-tree-filter-check input{margin:0}
+.dshcl-tree-filter-footer{display:flex;justify-content:flex-end;padding-top:2px}
+.dshcl-tree-filter-reset{height:26px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
+.dshcl-tree-filter-reset:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-tree-filter-chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 0}
+.dshcl-tree-filter-chip{display:inline-flex;align-items:center;gap:4px;height:22px;max-width:100%;padding:0 4px 0 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:18px;cursor:pointer}
+.dshcl-tree-filter-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-tree-filter-chip-x{font-size:13px;line-height:1}
+.dshcl-tree-search-clear{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
+.dshcl-tree-search-clear:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-tree-search-results{flex:none;margin:8px 0 0;padding:6px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.dshcl-tree-search-summary{padding:2px 4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.dshcl-tree-search-empty{margin:2px 4px 4px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dshcl-tree-search-list{display:flex;flex-direction:column;gap:1px;max-height:170px;overflow-y:auto}
+.dshcl-tree-search-hit{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}
+.dshcl-tree-search-hit:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-tree-search-hit-kind{flex:none;padding:0 5px;border-radius:4px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px}
+.dshcl-tree-search-hit-text{min-width:0;overflow-wrap:anywhere}
+.dshcl-tree-layout{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) 288px;align-items:stretch;gap:20px;width:100%;max-width:none;min-height:0;margin:0}
+.dshcl-tree-tree-pane{width:100%;max-width:100%;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+.dshcl-tree-forest{width:max-content;min-width:100%}
+.dshcl-tree-root + .dshcl-tree-root{margin-top:18px;padding-top:16px;border-top:1px solid var(--dsw-alias-border-l1)}
+.dshcl-tree-exchange{min-width:0}
+.dshcl-tree-turn-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-height:22px;margin-bottom:4px;padding-left:22px}
+.dshcl-tree-turn{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600;line-height:18px;letter-spacing:.02em}
+.dshcl-tree-turn-row .dshcl-tree-section-toggle{margin-top:0}
+.dshcl-tree-pill{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;white-space:nowrap}
+.dshcl-tree-prompt-group{min-width:0;margin-bottom:6px}
+.dshcl-tree-prompt-row{display:flex;align-items:flex-start;gap:2px;min-width:0}
+.dshcl-tree-prompt-row .dshcl-tree-prompt-button{flex:0 1 auto;width:fit-content;max-width:720px}
+.dshcl-tree-section-toggle{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:22px;margin-top:4px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1;cursor:pointer}
+.dshcl-tree-section-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-tree-prompt-toggle-spacer{flex:none;width:20px;height:22px;margin-top:4px}
+.dshcl-tree-prompt-button{display:flex;align-items:flex-start;gap:7px;box-sizing:border-box;width:fit-content;max-width:720px;min-width:0;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
+.dshcl-tree-prompt-button:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-tree-tag{display:inline-flex;flex:none;align-items:center;height:19px;padding:0 5px;border-radius:4px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;white-space:nowrap}
+.dshcl-tree-prompt-text{display:block;flex:0 1 auto;width:fit-content;min-width:0;max-width:100%;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}
+.dshcl-tree-replies{min-width:0;margin-left:4px;padding-left:12px;border-left:1px solid var(--dsw-alias-border-l1)}
+.dshcl-tree-replies-flat{margin-left:0;padding-left:0;border-left:0}
+.dshcl-tree-answer-row{display:flex;align-items:flex-start;gap:2px;min-width:0}
+.dshcl-tree-answer-toggle,.dshcl-tree-answer-spacer{flex:none;width:20px;height:22px;margin-top:5px}
+.dshcl-tree-answer-toggle{display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1;cursor:pointer}
+.dshcl-tree-answer-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-tree-answer{display:block;flex:0 1 auto;box-sizing:border-box;width:fit-content;max-width:720px;min-width:0;margin:0;padding:6px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.dshcl-tree-answer:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-tree-answer[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-tree-prompt-button[data-dshcl-tree-current="1"],.dshcl-tree-answer[data-dshcl-tree-current="1"]{border-color:var(--dsw-alias-state-business-primary)}
+.dshcl-tree-answer-head{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-height:16px;margin-bottom:3px}
+.dshcl-tree-answer-index{color:var(--dsw-alias-label-tertiary);font-size:11px;font-variant-numeric:tabular-nums;line-height:16px}
+.dshcl-tree-answer-text-wrap{display:flex;align-items:flex-end;gap:4px;width:fit-content;min-width:0;max-width:100%}
+.dshcl-tree-answer-text{display:block;flex:0 1 auto;max-width:100%;min-width:0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}
+.dshcl-tree-text-collapsed{display:-webkit-box;overflow:hidden;white-space:pre-wrap;text-overflow:ellipsis;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.dshcl-tree-text-expanded{display:block;overflow:visible;white-space:pre-wrap;text-overflow:clip}
+.dshcl-tree-text-toggle{flex:none;height:22px;padding:0 6px;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer}
+.dshcl-tree-text-toggle:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-tree-answer-hidden{opacity:.72}
+.dshcl-tree-children{min-width:0;margin-top:2px;margin-left:12px;padding-left:12px;border-left:1px solid var(--dsw-alias-border-l1)}
+.dshcl-tree-children-flat{margin-left:0;padding-left:0;border-left:0}
+.dshcl-tree-children[hidden]{display:none}
+.dshcl-tree-detail{align-self:start;box-sizing:border-box;min-width:0;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;padding:14px 16px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1)}
+.dshcl-tree-detail-title{margin:0 0 10px;font-size:13px;font-weight:600;line-height:20px}
+.dshcl-tree-detail-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.dshcl-tree-detail-label{margin:12px 0 4px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+.dshcl-tree-detail-text{margin:0;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;width:fit-content;max-width:100%}
+.dshcl-tree-detail-copy{display:block;min-width:0}
+.dshcl-tree-detail-empty{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
+.dshcl-tree-detail-action{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:14px}
+.dshcl-tree-detail-note{margin:10px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
+.dshcl-tree-name{display:inline-block;box-sizing:border-box;max-width:220px;height:18px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);font-size:11px;font-weight:600;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.dshcl-tree-detail-label .dshcl-tree-name{margin-left:6px}
+.dshcl-tree-annotation-view{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.dshcl-tree-annotation{margin:8px 0 0;border:1px solid var(--dsw-alias-border-l1);border-radius:8px}
+.dshcl-tree-annotation-summary{padding:5px 8px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px;cursor:pointer;list-style:none}
+.dshcl-tree-annotation-summary::-webkit-details-marker{display:none}
+.dshcl-tree-annotation[open] .dshcl-tree-annotation-summary{border-bottom:1px solid var(--dsw-alias-border-l1)}
+.dshcl-tree-annotation-form{display:flex;flex-direction:column;gap:6px;padding:8px}
+.dshcl-tree-annotation-field{display:flex;flex-direction:column;gap:4px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
+.dshcl-tree-annotation-field input,.dshcl-tree-annotation-field textarea{box-sizing:border-box;width:100%;padding:5px 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.5}
+.dshcl-tree-annotation-field textarea{min-height:52px;resize:vertical}
+.dshcl-tree-delete-note{margin:0 0 8px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
+.dshcl-tree-history{margin-top:18px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
+.dshcl-tree-history > summary{cursor:pointer;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:22px}
+.dshcl-tree-history-note{margin:0 0 10px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.6}
+.dshcl-tree-history .dshcl-tree-answer{opacity:.78}
+.dshcl-tree-status{margin:0 auto;padding:36px 2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
+.dshcl-tree-status-error{color:var(--dsw-alias-state-error-primary)}
+.dshcl-tree-retry{display:flex;justify-content:center;margin-top:10px}
+.dshcl-tree-locate-outline{position:fixed;z-index:1000;box-sizing:border-box;border:2px solid var(--dsw-alias-state-business-primary);border-radius:12px;pointer-events:none}
+@media (max-width:820px){.dshcl-tree-header{flex-wrap:wrap;padding:16px 16px 10px}.dshcl-tree-scroll{display:block;overflow-y:auto;padding:0 16px 20px}.dshcl-tree-layout{display:block;min-height:0}.dshcl-tree-tree-pane{height:auto;overflow-y:visible;overflow-x:auto}.dshcl-tree-detail{height:auto;max-height:none;margin-top:14px;overflow:visible}}
 /* Visual editing makes DSH's own Markdown DOM editable instead of replacing it. */
 `
 
@@ -2032,8 +2361,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const emptyEditingStore = createStore({})
     const emptyInlineEditingStore = createStore({})
     const uiPreferences = createStore({
-      chatModeOnly: false, confirmRegenerate: false, confirmContinue: false,
-      assistantImageInsertionEnabled: false,
+      chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
+      assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
+      enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
     })
     const DEFAULT_FIXED_SHORTCUTS = {
       send: { id: 'fixed.send', keys: ['Enter'], bindings: [{ code: 'Enter', modifiers: [] }] },
@@ -2470,6 +2800,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (Array.isArray(options?.attachments)) body.attachments = options.attachments
         if (Array.isArray(options?.images)) body.images = options.images
         if (Array.isArray(options?.blocks)) body.blocks = options.blocks
+        if (Array.isArray(options?.imageTexts)) body.imageTexts = options.imageTexts
         return applyMutation('/edit', body, { kind: 'edit', messageId })
       }
 
@@ -3065,6 +3396,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
+    function TreeViewIcon() {
+      return h('svg', {
+        viewBox: '0 0 24 24', width: 18, height: 18,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 2,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': 'true', focusable: 'false',
+      },
+        h('path', { d: 'm17 14 3 3.3a1 1 0 0 1-.7 1.7H4.7a1 1 0 0 1-.7-1.7L7 14h-.3a1 1 0 0 1-.7-1.7L9 9h-.2A1 1 0 0 1 8 7.3L12 3l4 4.3a1 1 0 0 1-.8 1.7H15l3 3.3a1 1 0 0 1-.7 1.7z' }),
+        h('path', { d: 'M12 22v-3' }),
+      )
+    }
+
     function RegenerateIcon() {
       return h(Icon, null,
         h('path', { d: 'M13 6.2A5.2 5.2 0 1 0 13.3 9.6' }),
@@ -3198,6 +3541,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const editingState = useStore(editing ?? emptyEditingStore)
       const inlineEditingState = useStore(inlineEditing ?? emptyInlineEditingStore)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
+      const preferences = useStore(uiPreferences)
       useEffect(() => {
         controller.ensureLoaded()
       }, [controller])
@@ -3243,12 +3587,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           editingThis
             ? h('span', { className: 'dshcl-editing-badge', role: 'status' }, t('edit.mode.editing'))
             : null,
-          h(IconButton, {
-            label: t('action.edit'),
-            description: editDescription,
-            disabled: locked || info.canEdit !== true,
-            onClick: startEdit,
-          }, h(EditIcon)),
+          quickButtonEnabled(preferences, 'editUser')
+            ? h(IconButton, {
+              label: t('action.edit'),
+              description: editDescription,
+              disabled: locked || info.canEdit !== true,
+              onClick: startEdit,
+            }, h(EditIcon))
+            : null,
           hidden ? h(HiddenTag, { t }) : null,
           h(VariantPatchBridge, {
             sessionId,
@@ -3422,7 +3768,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return { start, end }
     }
 
-    function editorImageBlockHtml(block, src) {
+    function editorImageBlockHtml(block, src, imageText = '') {
       const attachment = block.attachment ?? block
       const name = typeof attachment.name === 'string' && attachment.name !== '' ? attachment.name : 'image'
       const attributes = [
@@ -3435,6 +3781,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
       if (typeof attachment.attachmentId === 'string' && attachment.attachmentId !== '') {
         attributes.push(`data-dshcl-attachment-id="${editorEscapeHtml(attachment.attachmentId)}"`)
+      }
+      if (typeof imageText === 'string' && imageText !== '') {
+        attributes.push(`data-dshcl-image-text="${editorEscapeHtml(imageText)}"`)
       }
       return `<img ${attributes.join(' ')}>`
     }
@@ -3664,13 +4013,24 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           flush()
           const attrs = node.attrs ?? {}
           const attachmentId = attrs['data-dshcl-attachment-id'] ?? ''
+          const imageText = attrs['data-dshcl-image-text'] ?? ''
           if (attachmentId !== '') {
-            blocks.push({ type: 'image', attachment: { attachmentId } })
+            blocks.push({
+              type: 'image',
+              attachment: { attachmentId },
+              ...(imageText === '' ? {} : { imageText }),
+            })
             continue
           }
           const dataUrl = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(attrs.src ?? '')
           if (dataUrl === null) return undefined
-          blocks.push({ type: 'image', mediaType: dataUrl[1], data: dataUrl[2], ...(attrs.alt ? { name: attrs.alt } : {}) })
+          blocks.push({
+            type: 'image',
+            mediaType: dataUrl[1],
+            data: dataUrl[2],
+            ...(attrs.alt ? { name: attrs.alt } : {}),
+            ...(imageText === '' ? {} : { imageText }),
+          })
           continue
         }
         if (editorHasNestedImage(node)) return undefined
@@ -3680,10 +4040,46 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return blocks
     }
 
+    function editorContentBlocks(blocks) {
+      return blocks.map(block => {
+        if (block?.type !== 'image' || block.imageText === undefined) return block
+        const { imageText, ...contentBlock } = block
+        return contentBlock
+      })
+    }
+
+    /**
+     * Build the full image-text array for the edited content. `blocks` covers
+     * the assistant editable region only, so keep any texts on images outside
+     * that region by their original positions.
+     */
+    function editorImageTextsForSave(content, previousTexts, blocks) {
+      const region = editorAssistantRegion(content)
+      if (region === undefined || !Array.isArray(blocks)) return undefined
+      const previous = Array.isArray(previousTexts) ? previousTexts : []
+      const textAt = index => typeof previous[index] === 'string' ? previous[index] : ''
+      let before = 0
+      for (const block of content.slice(0, region.start)) if (block?.type === 'image') before += 1
+      let oldInside = 0
+      for (const block of content.slice(region.start, region.end)) if (block?.type === 'image') oldInside += 1
+      let after = 0
+      for (const block of content.slice(region.end)) if (block?.type === 'image') after += 1
+      const fromBlocks = blocks
+        .filter(block => block?.type === 'image')
+        .map(block => typeof block.imageText === 'string' ? block.imageText : '')
+      return [
+        ...Array.from({ length: before }, (_, index) => textAt(index)),
+        ...fromBlocks,
+        ...Array.from({ length: after }, (_, index) => textAt(before + oldInside + index)),
+      ]
+    }
+
     function InlineReplyEditor({ sessionId, messageId, inlineEditing, setInlineEditing, controller, notice, t, useChat, getUiConversation }) {
       const editingState = useStore(inlineEditing)
       const controllerState = useStore(controller)
-      const assistantImageInsertionEnabled = useStore(uiPreferences).assistantImageInsertionEnabled === true
+      const inlineUiPreferences = useStore(uiPreferences)
+      const assistantImageInsertionEnabled = inlineUiPreferences.assistantImageInsertionEnabled === true
+      const assistantImageTextEnabled = inlineUiPreferences.assistantImageTextEnabled !== false
       const info = controllerState.messages?.[messageId]
       const entry = editingState[sessionId]?.messageId === messageId ? editingState[sessionId] : undefined
       const initialText = typeof entry?.text === 'string' ? entry.text : ''
@@ -3695,6 +4091,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (initialUsesBlocks) {
         const ui = typeof getUiConversation === 'function' ? getUiConversation() : undefined
         const parts = []
+        const imageTexts = Array.isArray(info?.imageTexts) ? info.imageTexts : []
+        let imageIndex = initialContent.slice(0, initialRegion.start)
+          .filter(block => block?.type === 'image').length
         for (const block of initialContent.slice(initialRegion.start, initialRegion.end)) {
           if (block?.type === 'text') {
             const parsedBlock = typeof block.text === 'string' ? markdownToEditorHtml(block.text) : null
@@ -3705,7 +4104,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             try {
               preview = typeof ui?.peekImageUrl === 'function' ? ui.peekImageUrl(sessionId, block.attachment) : undefined
             } catch { preview = undefined }
-            parts.push(editorImageBlockHtml(block, preview))
+            parts.push(editorImageBlockHtml(block, preview, imageTexts[imageIndex] ?? ''))
+            imageIndex += 1
           } else {
             parts.length = 0
             break
@@ -3765,6 +4165,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const editor = currentRichEditor()
         if (editor === null) return undefined
         return editorBlocksFromEditorHtml(editor.getHTML())
+      }
+
+      const setImageMappingText = (position, value) => {
+        const editor = currentRichEditor()
+        if (editor === null || busyRef.current) return
+        const node = editor.state.doc.nodeAt(position)
+        if (node === null || node.type.name !== 'image') return
+        const transaction = editor.state.tr.setNodeMarkup(position, undefined, {
+          ...node.attrs,
+          imageText: value,
+        })
+        editor.view.dispatch(transaction)
+        setContextTick(current => current + 1)
       }
 
       const refreshFormatState = () => {
@@ -4476,7 +4889,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setBusy(true)
         setError(null)
         try {
-          const options = blocks === undefined ? undefined : { blocks }
+          const contentBlocks = blocks === undefined ? undefined : editorContentBlocks(blocks)
+          const imageTexts = editorImageTextsForSave(initialContent, info?.imageTexts, blocks)
+          const options = contentBlocks === undefined ? undefined : {
+            blocks: contentBlocks,
+            ...(imageTexts === undefined ? {} : { imageTexts }),
+          }
           const result = await controller.applyEdit(messageId, text, options)
           showResultWarnings(notice, result, t)
           busyRef.current = false
@@ -4743,6 +5161,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 // not repeat a second thumbnail of the same image here.
                 h('span', { className: 'dshcl-inline-image-glyph', 'aria-hidden': 'true' }, '▧'),
                 h('span', { className: 'dshcl-inline-image-name' }, name),
+                assistantImageTextEnabled
+                  ? h('input', {
+                    type: 'text',
+                    className: 'dshcl-inline-image-map',
+                    value: typeof node.attrs.imageText === 'string' ? node.attrs.imageText : '',
+                    placeholder: '[image]',
+                    spellCheck: false,
+                    'aria-label': `${t('editor.imageMapText')}: ${name}`,
+                    title: t('editor.imageMapText'),
+                    disabled: busy || imageBusy,
+                    onChange: (event) => setImageMappingText(position, event.target.value),
+                  })
+                  : null,
                 h('button', {
                   type: 'button', className: 'dshcl-inline-image-remove',
                   title: t('editor.removeImage'),
@@ -4763,6 +5194,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const editingState = useStore(editing ?? emptyEditingStore)
       const inlineEditingState = useStore(inlineEditing ?? emptyInlineEditingStore)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
+      const preferences = useStore(uiPreferences)
       const chatHook = typeof useChat === 'function' ? useChat : useNoopChat
       const shareChatSnapshotRef = useRef(null)
       const nodeKey = chatHook(snapshot => {
@@ -4819,6 +5251,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           kind: 'delete',
           sessionId,
           turn: info.turn,
+          hasChildren: info.hasChildren === true,
           reload: () => controller.load(true),
           submit: (mode) => controller.deleteTurn(info.turn, mode),
         })
@@ -4910,6 +5343,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (locked || info.canHide !== true) return
         void changeModelVisibility(controller, notice, info.turn, !hidden, t)
       }
+      const viewInTree = () => {
+        if (branchTreeOpenForMessage(sessionId, messageId, t('tree.tab'))) return
+        if (notice !== undefined && notice !== null && typeof notice.set === 'function') {
+          showNotice(notice, t('tree.openInTreeFailed'), { tone: 'error' })
+        }
+      }
       const editDescription = info.canEdit !== true
         ? (goalLocked ? goalReason : t('error.editUnavailable'))
         : locked ? lockTitle : undefined
@@ -4931,7 +5370,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         h('span', { className: 'dshcl-actions' },
           hidden ? h(HiddenTag, { t }) : null,
           info.unfinished === true ? h(UnfinishedTag, { t }) : null,
-          hidden || info.canHide === true
+          quickButtonEnabled(preferences, 'hide') && (hidden || info.canHide === true)
             ? h(IconButton, {
               label: hidden ? t('action.showTurn') : t('action.hideTurn'),
               description: hideDescription,
@@ -4940,27 +5379,39 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               onClick: toggleHidden,
             }, hidden ? h(EyeIcon) : h(EyeOffIcon))
             : null,
-          h(IconButton, {
-            label: t('action.edit'),
-            description: editDescription,
-            disabled: locked || info.canEdit !== true,
-            onClick: startEdit,
-          }, h(EditIcon)),
-          h(IconButton, {
-            label: t('action.regenerate'),
-            description: regenerateDescription,
-            disabled: locked || info.canRegenerate !== true,
-            ongoing: regenerating,
-            onClick: startRegenerate,
-          }, h(RegenerateIcon)),
-          h(IconButton, {
-            label: t('action.continue'),
-            description: continueDescription,
-            disabled: locked || info.canContinue !== true,
-            ongoing: continuing,
-            onClick: startContinue,
-          }, h(ContinueIcon)),
-          shareable
+          quickButtonEnabled(preferences, 'editAssistant')
+            ? h(IconButton, {
+              label: t('action.edit'),
+              description: editDescription,
+              disabled: locked || info.canEdit !== true,
+              onClick: startEdit,
+            }, h(EditIcon))
+            : null,
+          quickButtonEnabled(preferences, 'regenerate')
+            ? h(IconButton, {
+              label: t('action.regenerate'),
+              description: regenerateDescription,
+              disabled: locked || info.canRegenerate !== true,
+              ongoing: regenerating,
+              onClick: startRegenerate,
+            }, h(RegenerateIcon))
+            : null,
+          quickButtonEnabled(preferences, 'continue')
+            ? h(IconButton, {
+              label: t('action.continue'),
+              description: continueDescription,
+              disabled: locked || info.canContinue !== true,
+              ongoing: continuing,
+              onClick: startContinue,
+            }, h(ContinueIcon))
+            : null,
+          quickButtonEnabled(preferences, 'viewInTree')
+            ? h(IconButton, {
+              label: t('action.viewInTree'),
+              onClick: viewInTree,
+            }, h(TreeViewIcon))
+            : null,
+          quickButtonEnabled(preferences, 'share') && shareable
             ? h(IconButton, {
               label: t('action.share'),
               description: locked ? lockTitle : undefined,
@@ -4968,7 +5419,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               onClick: startShare,
             }, h(ShareIcon))
             : null,
-          info.canDelete === true
+          quickButtonEnabled(preferences, 'delete') && info.canDelete === true
             ? h(IconButton, {
               label: t('action.deleteTurn'),
               description: deleteDescription,
@@ -4996,6 +5447,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const editingState = useStore(editing ?? emptyEditingStore)
       const inlineEditingState = useStore(inlineEditing ?? emptyInlineEditingStore)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
+      const preferences = useStore(uiPreferences)
       const [regenerating, setRegenerating] = useState(false)
       const [continuing, setContinuing] = useState(false)
       useEffect(() => {
@@ -5079,6 +5531,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           kind: 'delete',
           sessionId,
           turn,
+          hasChildren: info.hasChildren === true,
           reload: () => controller.load(true),
           submit: (mode) => controller.deleteTurn(turn, mode),
         })
@@ -5096,7 +5549,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         h('span', { className: 'dshcl-actions' },
           hidden ? h(HiddenTag, { t }) : null,
           info.unfinished === true ? h(UnfinishedTag, { t }) : null,
-          hidden || info.canHide === true
+          quickButtonEnabled(preferences, 'hide') && (hidden || info.canHide === true)
             ? h(IconButton, {
               label: hidden ? t('action.showTurn') : t('action.hideTurn'),
               description: hideDescription,
@@ -5105,7 +5558,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               onClick: toggleHidden,
             }, hidden ? h(EyeIcon) : h(EyeOffIcon))
             : null,
-          info.unfinished === true
+          quickButtonEnabled(preferences, 'regenerate') && info.unfinished === true
             ? h(IconButton, {
               label: t('action.retry'),
               description: retryDescription,
@@ -5114,7 +5567,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               onClick: startRegenerate,
             }, h(RegenerateIcon))
             : null,
-          info.canContinue === true
+          quickButtonEnabled(preferences, 'continue') && info.canContinue === true
             ? h(IconButton, {
               label: t('action.continue'),
               description: continueDescription,
@@ -5123,7 +5576,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               onClick: startContinue,
             }, h(ContinueIcon))
             : null,
-          info.canDelete === true
+          quickButtonEnabled(preferences, 'delete') && info.canDelete === true
             ? h(IconButton, {
               label: t('action.deleteTurn'),
               description: deleteDescription,
@@ -5179,7 +5632,83 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }, h('rect', { x: 3, y: 3, width: 10, height: 10, rx: 3, fill: 'currentColor' })))
     }
 
-    function TranscriptPatcher({ sessionId, controller, notice, useSession, useProjection, t, getComposerBlocks, getSessionBinding }) {
+    function branchTreeFilteredRailItems(items, hidden) {
+      if (!Array.isArray(items) || hidden.size === 0) return items
+      const filtered = items.filter(item => !hidden.has(Number(item?.turn)))
+      return filtered.length === items.length ? items : filtered
+    }
+
+    const branchTreeNavigationFilters = new WeakMap()
+    const branchTreeOutlineFilters = new WeakMap()
+
+    function branchTreeApplyNavigationFilter(navigation, hidden) {
+      let entry = branchTreeNavigationFilters.get(navigation)
+      if (entry === undefined) {
+        const originalItems = navigation.items
+        entry = { hidden, originalItems, lastItems: null, lastHidden: null, lastResult: null }
+        navigation.items = function () {
+          const items = originalItems.call(this)
+          if (entry.lastItems === items && entry.lastHidden === entry.hidden) return entry.lastResult
+          entry.lastItems = items
+          entry.lastHidden = entry.hidden
+          entry.lastResult = branchTreeFilteredRailItems(items, entry.hidden)
+          return entry.lastResult
+        }
+        branchTreeNavigationFilters.set(navigation, entry)
+      } else {
+        entry.hidden = hidden
+      }
+    }
+
+    function branchTreeApplyOutlineFilter(store, hidden) {
+      let entry = branchTreeOutlineFilters.get(store)
+      if (entry === undefined) {
+        const originalApply = store.apply
+        entry = { hidden, originalApply, raw: undefined, lastFiltered: undefined }
+        store.apply = function (key, value, seq) {
+          if (key === 'turnOutline' && Array.isArray(value)) {
+            entry.raw = value
+            const filtered = branchTreeFilteredRailItems(value, entry.hidden)
+            entry.lastFiltered = filtered
+            return originalApply.call(this, key, filtered, seq)
+          }
+          return originalApply.call(this, key, value, seq)
+        }
+        branchTreeOutlineFilters.set(store, entry)
+      } else {
+        entry.hidden = hidden
+      }
+      const row = store.rows?.get?.('turnOutline')
+      if (row === undefined) return
+      if (entry.lastFiltered === undefined || row.value !== entry.lastFiltered) entry.raw = row.value
+      const next = branchTreeFilteredRailItems(entry.raw, hidden)
+      entry.lastFiltered = next
+      if (row.value !== next) {
+        row.value = next
+        try {
+          if (typeof store.changed === 'function') store.changed('turnOutline')
+          else store.channels?.get?.('turnOutline')?.notifier?.markDirty?.()
+        } catch {}
+      }
+    }
+
+    function branchTreeRemoveNavigationFilter(navigation) {
+      const entry = branchTreeNavigationFilters.get(navigation)
+      if (entry === undefined) return
+      navigation.items = entry.originalItems
+      branchTreeNavigationFilters.delete(navigation)
+    }
+
+    function branchTreeRemoveOutlineFilter(store) {
+      const entry = branchTreeOutlineFilters.get(store)
+      if (entry === undefined) return
+      store.apply = entry.originalApply
+      const row = store.rows?.get?.('turnOutline')
+      if (row !== undefined && row.value === entry.lastFiltered) row.value = entry.raw
+      branchTreeOutlineFilters.delete(store)
+    }
+
+    function TranscriptPatcher({ sessionId, controller, notice, useSession, useProjection, t, getComposerBlocks, getSessionBinding, getUiConversation }) {
       const state = useStore(controller)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const running = useSession(snapshot => snapshot.running)
@@ -5406,6 +5935,37 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               marker.removeAttribute('data-dshcl-was-hidden')
             }
           }
+        }
+      }, [sessionId, hiddenKey])
+
+      useEffect(() => {
+        const hidden = new Set(Array.isArray(state.hiddenTurns) ? state.hiddenTurns : [])
+        let outlineStore = null
+        let navigation = null
+        try {
+          const store = getSessionBinding?.(sessionId)?.session?.projections
+          if (store !== undefined && store !== null && typeof store.apply === 'function'
+            && typeof store.rows?.get === 'function') {
+            branchTreeApplyOutlineFilter(store, hidden)
+            outlineStore = store
+            if (typeof store.changed === 'function') store.changed('turnOutline')
+          }
+        } catch {}
+        try {
+          const ui = typeof getUiConversation === 'function' ? getUiConversation() : undefined
+          const conversation = ui?.binding?.(sessionId)
+          const candidate = conversation?.target?.('chat')?.getSnapshot?.()?.navigation
+          if (candidate !== undefined && candidate !== null && typeof candidate.items === 'function') {
+            branchTreeApplyNavigationFilter(candidate, hidden)
+            navigation = candidate
+            const snapshot = conversation.snapshot
+            if (typeof snapshot?.set === 'function') snapshot.set({ ...snapshot.getSnapshot() })
+            else if (typeof snapshot?.update === 'function') snapshot.update(() => ({ ...snapshot.getSnapshot() }))
+          }
+        } catch {}
+        return () => {
+          if (outlineStore !== null) branchTreeRemoveOutlineFilter(outlineStore)
+          if (navigation !== null) branchTreeRemoveNavigationFilter(navigation)
         }
       }, [sessionId, hiddenKey])
 
@@ -6290,6 +6850,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const cancelRef = useRef(null)
       const completedCloseRef = useRef(null)
       const dialogRef = useRef(null)
+      const simpleDelete = active?.kind === 'delete' && active.hasChildren !== true
+      const resolvedDeleteMode = simpleDelete ? 'only' : deleteMode
 
       useEffect(() => {
         setBusy(false)
@@ -6396,11 +6958,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       const confirmDelete = async () => {
-        if (busy || active?.kind !== 'delete' || deleteMode === null) return
+        if (busy || active?.kind !== 'delete' || resolvedDeleteMode === null) return
         setBusy(true)
         setError(null)
         try {
-          const mode = deleteMode
+          const mode = resolvedDeleteMode
           const result = await active.submit(mode)
           if (result?.flushed !== true) {
             setCompleted(true)
@@ -6478,8 +7040,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
-      const deleteConfirmDisabled = busy || deleteMode === null
-      const deleteConfirmLabel = busy ? t('delete.deleting') : t('action.deleteTurn')
+      const deleteConfirmDisabled = busy || resolvedDeleteMode === null
+      const deleteConfirmLabel = busy
+        ? t('delete.deleting')
+        : t(simpleDelete ? 'delete.confirm' : 'action.deleteTurn')
       const editCaution = active?.kind === 'edit' && active.role === 'user'
         ? t('edit.caution.user')
         : null
@@ -6562,6 +7126,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       } else if (active?.kind === 'continueConfirm') {
         body = h(React.Fragment, null,
           h('h2', { id: 'dshcl-dialog-title' }, t('continueConfirm.title')),
+          h('p', { className: 'dshcl-dialog-note' }, t('continueConfirm.note')),
           error === null ? null : h('p', { id: 'dshcl-dialog-error', className: 'dshcl-error', role: 'alert' }, error),
           h('div', { className: 'dshcl-dialog-footer' },
             h('button', {
@@ -6607,18 +7172,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         body = h(ShareDialog, { key: active.messageId, active, close, t })
       } else if (active?.kind === 'delete') {
         body = h(React.Fragment, null,
-          h('div', { className: 'dshcl-dialog-header' },
-            h('h2', { id: 'dshcl-dialog-title' }, t('delete.title')),
-            h('button', {
-              type: 'button',
-              className: 'dshcl-dialog-close',
-              'aria-label': t('dialog.close'),
-              title: t('dialog.close'),
-              'aria-disabled': busy ? 'true' : undefined,
-              onClick: () => { if (!busy) dialog.set(null) },
-            }, '×'),
-          ),
-          completed ? null : h('fieldset', {
+          simpleDelete
+            ? h('h2', { id: 'dshcl-dialog-title' }, t('delete.confirmTitle'))
+            : h('div', { className: 'dshcl-dialog-header' },
+              h('h2', { id: 'dshcl-dialog-title' }, t('delete.title')),
+              h('button', {
+                type: 'button',
+                className: 'dshcl-dialog-close',
+                'aria-label': t('dialog.close'),
+                title: t('dialog.close'),
+                'aria-disabled': busy ? 'true' : undefined,
+                onClick: () => { if (!busy) dialog.set(null) },
+              }, '×'),
+            ),
+          simpleDelete || active.treeNote === undefined
+            ? null
+            : h('p', { className: 'dshcl-tree-delete-note' }, active.treeNote),
+          completed || simpleDelete ? null : h('fieldset', {
             className: 'dshcl-delete-options',
             disabled: busy,
           },
@@ -6654,7 +7224,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               h('span', { id: 'dshcl-delete-subtree-title', className: 'dshcl-delete-option-title' }, t('delete.option.currentAndDependents')),
             ),
           ),
-          completed ? null : h('p', { id: 'dshcl-delete-warning', className: 'dshcl-warning' }, t('delete.warning')),
+          completed ? null : h('p', {
+            id: 'dshcl-delete-warning',
+            className: simpleDelete ? 'dshcl-dialog-note' : 'dshcl-warning',
+          }, t('delete.warning')),
           error === null ? null : h('p', { id: 'dshcl-dialog-error', className: 'dshcl-error', role: 'alert' }, error),
           h('div', { className: 'dshcl-dialog-footer' },
             completed
@@ -6711,6 +7284,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const centeredConfirmation = active?.kind === 'regenerateConfirm'
         || active?.kind === 'continueConfirm'
         || active?.kind === 'exportVersionsConfirm'
+        || simpleDelete
 
       return h(React.Fragment, null,
         h('style', { 'data-dshcl-style': '1' }, CSS),
@@ -6771,13 +7345,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const [saving, setSaving] = useState(null)
       const [failed, setFailed] = useState(null)
       const values = snapshot.value ?? {}
-      const configuredImageText = typeof values.assistantImageText === 'string' && values.assistantImageText !== ''
-        ? values.assistantImageText
-        : DEFAULT_ASSISTANT_IMAGE_TEXT
-      const [imageTextDraft, setImageTextDraft] = useState(configuredImageText)
-      useEffect(() => {
-        setImageTextDraft(configuredImageText)
-      }, [configuredImageText])
       if (view === 'summary' || snapshot.status !== 'ready') return null
       const writable = snapshot.writable === true
       const toggle = (field, next) => {
@@ -6787,21 +7354,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         Promise.resolve(configForm.set(field, next))
           .then(saved => { if (saved === false) setFailed(field) }, () => { setFailed(field) })
           .finally(() => { setSaving(current => current === field ? null : current) })
-      }
-      const saveImageText = () => {
-        if (saving !== null || !writable) return
-        const next = imageTextDraft.trim() === '' ? DEFAULT_ASSISTANT_IMAGE_TEXT : imageTextDraft
-        setFailed(null)
-        setSaving(ASSISTANT_IMAGE_TEXT_FIELD)
-        Promise.resolve(configForm.set(ASSISTANT_IMAGE_TEXT_FIELD, next))
-          .then(saved => {
-            if (saved === false) {
-              setFailed(ASSISTANT_IMAGE_TEXT_FIELD)
-              return
-            }
-            setImageTextDraft(next)
-          }, () => { setFailed(ASSISTANT_IMAGE_TEXT_FIELD) })
-          .finally(() => { setSaving(current => current === ASSISTANT_IMAGE_TEXT_FIELD ? null : current) })
       }
       const resetDefaults = async () => {
         if (saving !== null || !writable) return
@@ -6848,43 +7400,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }, h('span', { className: 'dshcl-setting-thumb' })),
         )
       }
-      const settingTextField = (field, key) => {
-        const prefix = `settings.${key}`
-        const descriptionId = `dshcl-settings-${key}-description`
-        const textSaving = saving === field
-        return h('div', { className: 'dshcl-setting-row dshcl-setting-row-text' },
-          h('div', { className: 'dshcl-setting-copy' },
-            h('div', { className: 'dshcl-setting-title' }, t(`${prefix}.title`)),
-            h('div', { className: 'dshcl-setting-description', id: descriptionId }, t(`${prefix}.description`)),
-            writable ? null : h('div', { className: 'dshcl-setting-readonly' }, t(`${prefix}.readOnly`)),
-            failed === field ? h('div', { className: 'dshcl-setting-error', role: 'alert' }, t(`${prefix}.error`)) : null,
-          ),
-          h('div', { className: 'dshcl-setting-text-control' },
-            h('input', {
-              type: 'text',
-              className: 'dshcl-setting-input',
-              value: imageTextDraft,
-              placeholder: DEFAULT_ASSISTANT_IMAGE_TEXT,
-              'aria-label': t(`${prefix}.title`),
-              'aria-describedby': descriptionId,
-              disabled: saving !== null || !writable,
-              onChange: (event) => { setImageTextDraft(event.target.value) },
-              onKeyDown: (event) => {
-                if (event.key !== 'Enter') return
-                event.preventDefault()
-                saveImageText()
-              },
-            }),
-            h('button', {
-              type: 'button',
-              className: 'dshcl-btn dshcl-btn-secondary dshcl-setting-text-save',
-              disabled: saving !== null || !writable || imageTextDraft === configuredImageText,
-              onClick: saveImageText,
-              title: t(`${prefix}.title`),
-            }, textSaving ? t('edit.saving') : t(`${prefix}.saveLabel`)),
-          ),
-        )
-      }
       const settingsSection = (key, children) => h('section', {
         className: key === 'experimental'
           ? 'dshcl-settings-section dshcl-settings-section-experimental'
@@ -6896,13 +7411,55 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         id: `dshcl-settings-${key}-heading`,
       }, t(`settings.group.${key}`)),
       ...children)
+      const enabledQuickButtons = normalizeQuickButtons(values.quickButtons)
+      const toggleQuickButton = (id, checked) => {
+        if (saving !== null || !writable) return
+        const next = new Set(enabledQuickButtons)
+        if (checked) next.add(id)
+        else next.delete(id)
+        toggle(QUICK_BUTTONS_FIELD, DEFAULT_ENABLED_QUICK_BUTTONS.filter(value => next.has(value)))
+      }
+      const quickButtonsSetting = h('div', {
+        className: 'dshcl-setting-row dshcl-setting-row-quick-buttons',
+      },
+        h('div', { className: 'dshcl-setting-copy' },
+          h('div', {
+            className: 'dshcl-setting-title',
+            id: 'dshcl-settings-quick-buttons-title',
+          }, t('settings.quickButtons.title')),
+          writable ? null : h('div', { className: 'dshcl-setting-readonly' }, t('settings.quickButtons.readOnly')),
+          failed === QUICK_BUTTONS_FIELD
+            ? h('div', { className: 'dshcl-setting-error', role: 'alert' }, t('settings.quickButtons.error'))
+            : null,
+        ),
+        h('div', {
+          className: 'dshcl-setting-quick-buttons',
+          role: 'group',
+          'aria-labelledby': 'dshcl-settings-quick-buttons-title',
+        },
+          DEFAULT_ENABLED_QUICK_BUTTONS.map(id => h('label', {
+            className: 'dshcl-setting-quick-button',
+            key: id,
+          },
+            h('input', {
+              type: 'checkbox',
+              'aria-label': t(`settings.quickButtons.${id}`),
+              checked: enabledQuickButtons.includes(id),
+              disabled: saving !== null || !writable,
+              onChange: (event) => toggleQuickButton(id, event.target.checked),
+            }),
+            h('span', null, t(`settings.quickButtons.${id}`)),
+          )),
+        ),
+      )
       const imageInsertionEnabled = values.assistantImageInsertionEnabled === true
       return h(React.Fragment, null,
         settingsSection('general', [
           settingRow(BOLD_UI_FIELD, 'boldUi', values.boldUi !== false),
           settingRow(CHAT_MODE_ONLY_FIELD, 'chatModeOnly', values.chatModeOnly === true),
           settingRow(CONFIRM_REGENERATE_FIELD, 'confirmRegenerate', values.confirmRegenerate === true),
-          settingRow(CONFIRM_CONTINUE_FIELD, 'confirmContinue', values.confirmContinue === true),
+          settingRow(CONFIRM_CONTINUE_FIELD, 'confirmContinue', values.confirmContinue !== false),
+          quickButtonsSetting,
         ]),
         settingsSection('experimental', [
           settingRow(
@@ -6917,9 +7474,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               'assistantImageTextEnabled',
               values.assistantImageTextEnabled !== false,
             ),
-            values.assistantImageTextEnabled !== false
-              ? settingTextField(ASSISTANT_IMAGE_TEXT_FIELD, 'assistantImageText')
-              : null,
           ] : null,
         ]),
         h('div', { className: 'dshcl-settings-footer' },
@@ -6986,6 +7540,1508 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           className: `dshcl-export-status${result.tone === 'error' ? ' dshcl-export-error' : ''}`,
           role: result.tone === 'error' ? 'alert' : 'status',
         }, t(result.key, result.params)),
+      )
+    }
+
+    function branchTreeModel(tree) {
+      const records = Array.isArray(tree?.records) ? tree.records : []
+      const byRecord = new Map(records.map(record => [record.id, record]))
+      const childByBranch2 = new Map()
+      for (const record of records) {
+        if (typeof record.parentBranch2Id === 'string') {
+          childByBranch2.set(record.parentBranch2Id, record)
+        }
+      }
+      let roots = Array.isArray(tree?.roots)
+        ? tree.roots.map(id => byRecord.get(id)).filter(Boolean)
+        : records.filter(record => typeof record.parentBranch2Id !== 'string')
+      if (roots.length === 0) roots = records.filter(record => typeof record.parentBranch2Id !== 'string')
+      const byBranch2 = new Map()
+      const depthByRecord = new Map()
+      const rootByRecord = new Map()
+      const seen = new Set()
+      const visit = (record, reachable, root, depth) => {
+        if (seen.has(record.id)) return
+        seen.add(record.id)
+        depthByRecord.set(record.id, depth)
+        rootByRecord.set(record.id, root)
+        for (const branch1 of record.branch1s ?? []) {
+          for (const branch2 of branch1.branch2s ?? []) {
+            byBranch2.set(branch2.id, { record, branch1, branch2, reachable, root })
+          }
+        }
+        for (const branch1 of record.branch1s ?? []) {
+          for (const branch2 of branch1.branch2s ?? []) {
+            const child = childByBranch2.get(branch2.id)
+            if (child !== undefined) visit(child, reachable, root, depth + 1)
+          }
+        }
+      }
+      for (const root of roots) visit(root, root.active === true, root, 1)
+      // Compaction can split one chronological conversation into several saved
+      // roots. Number those blocks as a continuation instead of resetting
+      // "Turn N" to 1 at every split; each root keeps its own depth levels,
+      // and a following root starts after the deepest level of the previous
+      // block.
+      const orderedRoots = [...roots].sort((left, right) => (
+        Number.isFinite(left.turn) && Number.isFinite(right.turn) ? left.turn - right.turn : 0
+      ))
+      const displayTurnByRecord = new Map()
+      let turnOffset = 0
+      for (const root of orderedRoots) {
+        let blockDepth = 0
+        for (const [recordId, depth] of depthByRecord) {
+          if (rootByRecord.get(recordId) !== root) continue
+          displayTurnByRecord.set(recordId, turnOffset + depth)
+          blockDepth = Math.max(blockDepth, depth)
+        }
+        turnOffset += blockDepth
+      }
+      let activeBranch2Id = null
+      for (const node of byBranch2.values()) {
+        if (node.branch2.active === true) {
+          activeBranch2Id = node.branch2.id
+          break
+        }
+      }
+      let lastActiveBranch2Id = null
+      // A compaction-split tree can have an inactive-looking first root while
+      // the active messages start in a later block. Find the last active reply
+      // directly from the active flags instead of walking only from active roots.
+      for (const node of byBranch2.values()) {
+        if (node.branch2.active === true) lastActiveBranch2Id = node.branch2.id
+      }
+      const totals = tree?.totals ?? {
+        exchanges: records.length,
+        branch1s: records.reduce((total, record) => total + (record.branch1s?.length ?? 0), 0),
+        branch2s: records.reduce((total, record) => total + (record.branch1s ?? [])
+          .reduce((count, branch1) => count + (branch1.branch2s?.length ?? 0), 0), 0),
+      }
+      const collapseKeys = []
+      const activeCollapseKeys = new Set()
+      for (const record of records) {
+        for (const branch1 of record.branch1s ?? []) {
+          const promptKey = `prompt:${branch1.id}`
+          if (branchTreeShouldIndentReplies(record, branch1)) {
+            collapseKeys.push(promptKey)
+            if (branch1.active === true) activeCollapseKeys.add(promptKey)
+          }
+          for (const branch2 of branch1.branch2s ?? []) {
+            const child = childByBranch2.get(branch2.id)
+            if (child === undefined) continue
+            if (!branchTreeShouldIndentChild(branch1, child)) continue
+            collapseKeys.push(branch2.id)
+            if (branch2.active === true) activeCollapseKeys.add(branch2.id)
+          }
+        }
+      }
+      const collapsibleKeySet = new Set(collapseKeys)
+      const collapseDescendants = new Map()
+      const collapseMemo = new Map()
+      const visitForCollapse = record => {
+        if (collapseMemo.has(record.id)) return collapseMemo.get(record.id)
+        const keys = []
+        for (const branch1 of record.branch1s ?? []) {
+          const inside = []
+          for (const branch2 of branch1.branch2s ?? []) {
+            const child = childByBranch2.get(branch2.id)
+            const childKeys = child === undefined ? [] : visitForCollapse(child)
+            if (collapsibleKeySet.has(branch2.id)) {
+              collapseDescendants.set(branch2.id, [...new Set(childKeys)])
+              inside.push(branch2.id)
+            }
+            inside.push(...childKeys)
+          }
+          const promptKey = `prompt:${branch1.id}`
+          if (collapsibleKeySet.has(promptKey)) {
+            collapseDescendants.set(promptKey, [...new Set(inside)])
+            keys.push(promptKey)
+          }
+          keys.push(...inside)
+        }
+        const result = [...new Set(keys)]
+        collapseMemo.set(record.id, result)
+        return result
+      }
+      for (const record of records) visitForCollapse(record)
+      return {
+        records, roots, childByBranch2, byBranch2, depthByRecord, displayTurnByRecord, totals, activeBranch2Id,
+        lastActiveBranch2Id,
+        collapsibleIds: collapseKeys,
+        collapseDescendants,
+        defaultCollapsedIds: collapseKeys.filter(key => !activeCollapseKeys.has(key)),
+        activeCollapseIds: [...activeCollapseKeys],
+      }
+    }
+
+    function branchTreeHasParallelPrompts(record) {
+      return (record?.branch1s?.length ?? 0) > 1
+    }
+
+    function branchTreeHasParallelReplies(branch1) {
+      return (branch1?.branch2s?.length ?? 0) > 1
+    }
+
+    function branchTreeShouldIndentReplies(record, branch1) {
+      return branchTreeHasParallelPrompts(record) || branchTreeHasParallelReplies(branch1)
+    }
+
+    function branchTreeShouldIndentChild(branch1, child) {
+      return branchTreeHasParallelReplies(branch1) || branchTreeHasParallelPrompts(child)
+    }
+
+    function branchTreeToggleCollapsed(model, current, key) {
+      const next = new Set(current)
+      if (next.has(key)) {
+        next.delete(key)
+        for (const descendant of model?.collapseDescendants?.get(key) ?? []) next.delete(descendant)
+      } else {
+        next.add(key)
+      }
+      return next
+    }
+
+    function branchTreeEmptySearch() {
+      return {
+        query: '',
+        turnFrom: '',
+        turnTo: '',
+        dateFrom: '',
+        dateTo: '',
+        role: 'all',
+        attachments: false,
+        shape: 'all',
+        current: false,
+        statuses: [],
+      }
+    }
+
+    function branchTreeSearchFilterCount(search) {
+      if (search === undefined || search === null) return 0
+      let count = 0
+      if (String(search.turnFrom ?? '') !== '' || String(search.turnTo ?? '') !== '') count += 1
+      if (String(search.dateFrom ?? '') !== '' || String(search.dateTo ?? '') !== '') count += 1
+      if ((search.role ?? 'all') !== 'all') count += 1
+      if (search.attachments === true) count += 1
+      if ((search.shape ?? 'all') !== 'all') count += 1
+      if (search.current === true) count += 1
+      if (Array.isArray(search.statuses) && search.statuses.length > 0) count += 1
+      return count
+    }
+
+    function branchTreeSearchActive(search) {
+      return String(search?.query ?? '').trim() !== '' || branchTreeSearchFilterCount(search) > 0
+    }
+
+    function branchTreeSearchEntries(model) {
+      const entries = []
+      for (const record of model?.records ?? []) {
+        for (const branch1 of record.branch1s ?? []) {
+          const replies = Array.isArray(branch1.branch2s) ? branch1.branch2s : []
+          const turn = model.displayTurnByRecord?.get(record.id) ?? record.turn ?? null
+          entries.push({
+            key: `search:prompt:${branch1.id}`,
+            kind: 'prompt',
+            nodeId: branch1.id,
+            branch1Id: branch1.id,
+            branch2Id: branch1.activeBranch2Id ?? replies[0]?.id ?? null,
+            text: String(branch1.text ?? branch1.fullText ?? '').toLowerCase().replace(/\s+/g, ' ').trim(),
+            name: String(branch1.name ?? '').trim(),
+            note: String(branch1.note ?? '').trim(),
+            turn,
+            createdAt: branch1.createdAt ?? null,
+            attachmentCount: branch1.attachmentCount ?? 0,
+            branchPoint: branchTreeShouldIndentReplies(record, branch1),
+            leaf: replies.length === 0,
+            current: branch1.active === true,
+            hidden: false,
+            unfinished: false,
+            goalLocked: false,
+          })
+          for (const branch2 of replies) {
+            const child = model.childByBranch2?.get(branch2.id)
+            entries.push({
+              key: `search:reply:${branch2.id}`,
+              kind: 'reply',
+              nodeId: branch2.id,
+              branch1Id: branch1.id,
+              branch2Id: branch2.id,
+              text: String(branch2.text ?? branch2.fullText ?? '').toLowerCase().replace(/\s+/g, ' ').trim(),
+              name: String(branch2.name ?? '').trim(),
+              note: String(branch2.note ?? '').trim(),
+              turn,
+              createdAt: branch2.createdAt ?? null,
+              attachmentCount: 0,
+              branchPoint: branchTreeHasParallelReplies(branch1)
+                || (child !== undefined && branchTreeHasParallelPrompts(child)),
+              leaf: child === undefined,
+              current: branch2.active === true,
+              hidden: branch2.hidden === true,
+              unfinished: branch2.unfinished === true,
+              goalLocked: branch2.goalLocked === true,
+            })
+          }
+        }
+      }
+      return entries
+    }
+
+    function branchTreeSearchMatches(model, query, criteria = {}) {
+      let filters = criteria
+      if (typeof filters === 'string') {
+        filters = filters === 'current'
+          ? { current: true }
+          : filters === 'all'
+            ? {}
+            : { statuses: [filters] }
+      }
+      if (filters === null || filters === undefined) filters = {}
+      const needle = String(query ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
+      const turnFrom = Number.parseInt(filters.turnFrom, 10)
+      const turnTo = Number.parseInt(filters.turnTo, 10)
+      const dateFrom = typeof filters.dateFrom === 'string' && filters.dateFrom !== ''
+        ? new Date(`${filters.dateFrom}T00:00:00`).getTime()
+        : Number.NaN
+      const dateTo = typeof filters.dateTo === 'string' && filters.dateTo !== ''
+        ? new Date(`${filters.dateTo}T23:59:59.999`).getTime()
+        : Number.NaN
+      const statuses = Array.isArray(filters.statuses) ? filters.statuses : []
+      return branchTreeSearchEntries(model).filter(entry => {
+        if (Number.isFinite(turnFrom) && entry.turn < turnFrom) return false
+        if (Number.isFinite(turnTo) && entry.turn > turnTo) return false
+        if (Number.isFinite(dateFrom) && !(entry.createdAt >= dateFrom)) return false
+        if (Number.isFinite(dateTo) && !(entry.createdAt <= dateTo)) return false
+        if (filters.role === 'prompt' && entry.kind !== 'prompt') return false
+        if (filters.role === 'reply' && entry.kind !== 'reply') return false
+        if (filters.attachments === true && entry.attachmentCount <= 0) return false
+        if (filters.shape === 'branch' && entry.branchPoint !== true) return false
+        if (filters.shape === 'leaf' && entry.leaf !== true) return false
+        if (filters.current === true && entry.current !== true) return false
+        if (statuses.length > 0 && !statuses.some(status => (
+          (status === 'hidden' && entry.hidden === true)
+          || (status === 'unfinished' && entry.unfinished === true)
+          || (status === 'goal' && entry.goalLocked === true)
+        ))) return false
+        return needle === '' || entry.text.includes(needle)
+          || entry.name.toLowerCase().replace(/\s+/g, ' ').includes(needle)
+          || entry.note.toLowerCase().replace(/\s+/g, ' ').includes(needle)
+      })
+    }
+
+    function branchTreeSearchRevealKeys(model, branch2Id) {
+      const keys = new Set()
+      const seen = new Set()
+      let node = model?.byBranch2?.get(branch2Id)
+      while (node !== undefined && !seen.has(node.record.id)) {
+        seen.add(node.record.id)
+        keys.add(`prompt:${node.branch1.id}`)
+        keys.add(node.branch2.id)
+        const parent = node.record.parentBranch2Id
+        node = typeof parent === 'string' ? model.byBranch2.get(parent) : undefined
+      }
+      return [...keys]
+    }
+
+    function branchTreeApplyAnnotation(tree, branch1Id, branch2Id, name, note) {
+      if (tree === null || tree === undefined || !Array.isArray(tree.records)) return tree
+      const nextName = String(name ?? '').replace(/\s+/g, ' ').trim()
+      const nextNote = String(note ?? '').trim()
+      const apply = target => {
+        const next = { ...target }
+        if (nextName === '') delete next.name
+        else next.name = nextName
+        if (nextNote === '') delete next.note
+        else next.note = nextNote
+        return next
+      }
+      let changed = false
+      const records = tree.records.map(record => {
+        const branch1Index = record.branch1s?.findIndex(branch1 => branch1.id === branch1Id) ?? -1
+        if (branch1Index < 0) return record
+        const branch1 = record.branch1s[branch1Index]
+        if (branch2Id === null || branch2Id === undefined) {
+          const nextBranch1 = apply(branch1)
+          if (nextBranch1.name === branch1.name && nextBranch1.note === branch1.note) return record
+          changed = true
+          const branch1s = record.branch1s.slice()
+          branch1s[branch1Index] = nextBranch1
+          return { ...record, branch1s }
+        }
+        const branch2Index = branch1.branch2s?.findIndex(branch2 => branch2.id === branch2Id) ?? -1
+        if (branch2Index < 0) return record
+        const branch2 = branch1.branch2s[branch2Index]
+        const nextBranch2 = apply(branch2)
+        if (nextBranch2.name === branch2.name && nextBranch2.note === branch2.note) return record
+        changed = true
+        const branch2s = branch1.branch2s.slice()
+        branch2s[branch2Index] = nextBranch2
+        const nextBranch1 = { ...branch1, branch2s }
+        const branch1s = record.branch1s.slice()
+        branch1s[branch1Index] = nextBranch1
+        return { ...record, branch1s }
+      })
+      return changed ? { ...tree, records } : tree
+    }
+
+    function branchTreeNoteLine(note) {
+      const text = typeof note === 'string' ? note : ''
+      return text === '' ? '' : `//${text}`
+    }
+
+    function branchTreeRestoreCollapsed(model, rememberedCollapsedIds) {
+      if (!Array.isArray(rememberedCollapsedIds)) return new Set(model.defaultCollapsedIds)
+      const valid = new Set(model.collapsibleIds)
+      return new Set(rememberedCollapsedIds.filter(key => valid.has(key)))
+    }
+
+    function branchTreeResolveSelection(model, current, remembered) {
+      if (current !== null && model.byBranch2.has(current)) return current
+      if (remembered !== undefined && remembered !== null) {
+        if (typeof remembered.selectedId === 'string' && model.byBranch2.has(remembered.selectedId)) {
+          return remembered.selectedId
+        }
+        return model.lastActiveBranch2Id ?? model.activeBranch2Id
+      }
+      return model.lastActiveBranch2Id ?? model.activeBranch2Id
+    }
+
+    function branchTreeReturnToChat() {
+      if (typeof document === 'undefined' || document === null || typeof document.querySelector !== 'function') return false
+      const tab = document.querySelector('[data-conversation-tabs] [role="tab"]')
+      if (tab === null || tab === undefined || typeof tab.click !== 'function') return false
+      tab.click()
+      return true
+    }
+
+    function branchTreeOpenForMessage(sessionId, messageId, tabLabel) {
+      branchTreePendingFocus.set(sessionId, messageId)
+      if (typeof document === 'undefined' || document === null || typeof document.querySelectorAll !== 'function') {
+        branchTreePendingFocus.delete(sessionId)
+        return false
+      }
+      const label = String(tabLabel ?? '').trim()
+      const tabs = Array.from(document.querySelectorAll('[data-conversation-tabs] [role="tab"]'))
+      const tab = tabs.find(candidate => (candidate.textContent ?? '').trim() === label)
+        ?? tabs.find(candidate => label !== '' && (candidate.textContent ?? '').includes(label))
+      if (tab === undefined || typeof tab.click !== 'function') {
+        branchTreePendingFocus.delete(sessionId)
+        return false
+      }
+      tab.click()
+      return true
+    }
+
+    function branchTreeBranch2IdForMessage(model, messageId) {
+      if (typeof messageId !== 'string' || messageId === '') return null
+      let fallback = null
+      for (const node of model.byBranch2.values()) {
+        if (node.branch2.messageId !== messageId && node.branch2.id !== messageId) continue
+        if (node.branch2.active === true) return node.branch2.id
+        if (fallback === null) fallback = node.branch2.id
+      }
+      return fallback
+    }
+
+    function branchTreeOutlineRows(rows) {
+      if (typeof document === 'undefined' || document.body === null || rows.length === 0) return
+      for (const old of document.querySelectorAll('.dshcl-tree-locate-outline')) old.remove()
+      const outline = document.createElement('div')
+      outline.className = 'dshcl-tree-locate-outline'
+      outline.setAttribute('aria-hidden', 'true')
+      document.body.appendChild(outline)
+      const started = Date.now()
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : callback => setTimeout(callback, 16)
+      const cancel = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout
+      let frame = null
+      let stopped = false
+      const stop = () => {
+        if (stopped) return
+        stopped = true
+        if (frame !== null) cancel(frame)
+        frame = null
+        if (outline.isConnected !== false) outline.remove()
+      }
+      const update = () => {
+        if (stopped) return
+        let left = Number.POSITIVE_INFINITY
+        let top = Number.POSITIVE_INFINITY
+        let right = Number.NEGATIVE_INFINITY
+        let bottom = Number.NEGATIVE_INFINITY
+        for (const row of rows) {
+          if (row.isConnected === false) continue
+          const rect = row.getBoundingClientRect()
+          if (rect.width <= 0 || rect.height <= 0) continue
+          left = Math.min(left, rect.left)
+          top = Math.min(top, rect.top)
+          right = Math.max(right, rect.right)
+          bottom = Math.max(bottom, rect.bottom)
+        }
+        if (!Number.isFinite(left)) {
+          stop()
+          return
+        }
+        outline.style.left = `${left - 4}px`
+        outline.style.top = `${top - 4}px`
+        outline.style.width = `${right - left + 8}px`
+        outline.style.height = `${bottom - top + 8}px`
+        if (Date.now() - started >= 1800) {
+          stop()
+          return
+        }
+        frame = raf(update)
+      }
+      update()
+      setTimeout(stop, 2200)
+    }
+
+    function branchTreeLocateTurn(sessionId, turn) {
+      if (typeof document === 'undefined' || !Number.isInteger(turn)) return
+      const startedAt = Date.now()
+      const deadline = startedAt + 800
+      let attempts = 0
+      let marked = false
+      let stopped = false
+      let retryTimer = null
+      const stopWatching = () => {
+        if (stopped) return
+        stopped = true
+        if (retryTimer !== null) clearTimeout(retryTimer)
+        retryTimer = null
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+            window.removeEventListener(type, stopWatching, true)
+          }
+        }
+      }
+      const collectRows = () => {
+        const rows = []
+        for (const root of sessionRoots(sessionId)) {
+          for (const row of root.querySelectorAll('[data-chat-turn]')) {
+            if (row.getAttribute('data-chat-turn') !== String(turn)) continue
+            const kind = row.getAttribute('data-chat-flow-kind')
+            if (kind !== 'user' && kind !== 'assistant-step') continue
+            rows.push(row)
+          }
+        }
+        return rows
+      }
+      const hasBox = row => {
+        if (typeof row.getBoundingClientRect !== 'function') return false
+        const rect = row.getBoundingClientRect()
+        return rect.width > 0 && rect.height > 0
+      }
+      const inView = row => {
+        const rect = row.getBoundingClientRect()
+        const scroller = typeof row.closest === 'function' ? row.closest('[data-conversation-scroll]') : null
+        const view = scroller !== null && scroller !== undefined && typeof scroller.getBoundingClientRect === 'function'
+          ? scroller.getBoundingClientRect()
+          : { top: 0, bottom: typeof window !== 'undefined' ? window.innerHeight : Number.POSITIVE_INFINITY }
+        const height = view.bottom - view.top
+        const top = view.top + height * 0.08
+        const bottom = view.bottom - height * 0.08
+        const overlap = Math.min(rect.bottom, bottom) - Math.max(rect.top, top)
+        return overlap >= Math.min(rect.height * 0.5, height * 0.5)
+      }
+      const attempt = () => {
+        if (stopped) return
+        if (Date.now() > deadline) {
+          stopWatching()
+          return
+        }
+        let rows = collectRows()
+        let visible = rows.filter(hasBox)
+        if (visible.length === 0) {
+          locateEditedMessage(sessionId, undefined, turn)
+          rows = collectRows()
+          visible = rows.filter(hasBox)
+        }
+        if (visible.length > 0) {
+          if (!marked) {
+            marked = true
+            for (const row of rows) {
+              row.setAttribute('data-dshcl-tree-located', '1')
+              setTimeout(() => {
+                if (row.isConnected !== false) row.removeAttribute('data-dshcl-tree-located')
+              }, 1800)
+            }
+            branchTreeOutlineRows(rows)
+          }
+          const user = visible.find(row => row.getAttribute('data-chat-flow-kind') === 'user') ?? visible[0]
+          if (!inView(user) && typeof user.scrollIntoView === 'function') {
+            user.scrollIntoView({ block: 'center', inline: 'nearest' })
+          }
+        }
+        attempts += 1
+        if (attempts < 10) retryTimer = setTimeout(attempt, 80)
+        else stopWatching()
+      }
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+          window.addEventListener(type, stopWatching, { capture: true, passive: true })
+        }
+      }
+      retryTimer = setTimeout(attempt, 0)
+    }
+
+    const branchTreeViewMemory = new Map()
+    const branchTreePendingFocus = new Map()
+
+    function BranchTreeView({ sessionId, controller, t, dialog }) {
+      const [tree, setTree] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [loadError, setLoadError] = useState(null)
+      const [selectedId, setSelectedId] = useState(null)
+      const [collapsed, setCollapsed] = useState(() => new Set())
+      const [switching, setSwitching] = useState(null)
+      const [actionError, setActionError] = useState(null)
+      const [status, setStatus] = useState(null)
+      const [live, setLive] = useState(() => (
+        controller !== undefined && controller !== null && typeof controller.get === 'function'
+          ? controller.get()
+          : null
+      ))
+      const [expandedTexts, setExpandedTexts] = useState(() => new Set())
+      const [overflowingTexts, setOverflowingTexts] = useState(() => new Set())
+      const [search, setSearch] = useState(() => branchTreeEmptySearch())
+      const loadSequence = useRef(0)
+      const scrolledTree = useRef(null)
+      const liveSignature = useRef(null)
+      const collapsedInitialized = useRef(false)
+      const textMeasureRefs = useRef(new Map())
+      const annotationSaves = useRef(new Map())
+      const collapsedRef = useRef(collapsed)
+      collapsedRef.current = collapsed
+
+      useEffect(() => {
+        if (controller === undefined || controller === null || typeof controller.subscribe !== 'function') return undefined
+        const sync = () => setLive(controller.get())
+        sync()
+        return controller.subscribe(sync)
+      }, [controller])
+
+      async function loadTree() {
+        const sequence = ++loadSequence.current
+        setLoading(true)
+        setLoadError(null)
+        try {
+          const data = await requestJson('/tree', {
+            method: 'POST',
+            body: JSON.stringify({ sessionId }),
+          })
+          if (sequence !== loadSequence.current) return
+          const nextModel = branchTreeModel(data)
+          const remembered = branchTreeViewMemory.get(sessionId)
+          const pendingMessageId = branchTreePendingFocus.get(sessionId)
+          let pendingBranch2Id = null
+          if (pendingMessageId !== undefined) {
+            branchTreePendingFocus.delete(sessionId)
+            pendingBranch2Id = branchTreeBranch2IdForMessage(nextModel, pendingMessageId)
+          }
+          let nextCollapsed
+          if (!collapsedInitialized.current) {
+            collapsedInitialized.current = true
+            nextCollapsed = branchTreeRestoreCollapsed(nextModel, remembered?.collapsedIds)
+          } else {
+            nextCollapsed = branchTreeRestoreCollapsed(nextModel, [...collapsedRef.current])
+          }
+          if (pendingBranch2Id !== null) {
+            const revealed = new Set(nextCollapsed)
+            for (const key of branchTreeSearchRevealKeys(nextModel, pendingBranch2Id)) revealed.delete(key)
+            nextCollapsed = revealed
+            scrolledTree.current = null
+          }
+          collapsedRef.current = nextCollapsed
+          setCollapsed(nextCollapsed)
+          setTree(data)
+          if (pendingBranch2Id !== null) setSelectedId(pendingBranch2Id)
+          else setSelectedId(current => branchTreeResolveSelection(nextModel, current, remembered))
+          return data
+        } catch (error) {
+          if (sequence !== loadSequence.current) return
+          setLoadError(localizedError(error, t))
+          return null
+        } finally {
+          if (sequence === loadSequence.current) setLoading(false)
+        }
+      }
+
+      useEffect(() => {
+        annotationSaves.current.clear()
+        setTree(null)
+        setSelectedId(null)
+        setCollapsed(new Set())
+        collapsedRef.current = new Set()
+        setExpandedTexts(new Set())
+        setOverflowingTexts(new Set())
+        setSearch(branchTreeEmptySearch())
+        collapsedInitialized.current = false
+        setActionError(null)
+        setStatus(null)
+        scrolledTree.current = null
+        liveSignature.current = null
+        void loadTree()
+        return () => { loadSequence.current += 1 }
+      }, [sessionId])
+
+      useEffect(() => {
+        if (tree === null) return undefined
+        const snapshot = { collapsedIds: [...collapsed], selectedId }
+        branchTreeViewMemory.set(sessionId, snapshot)
+        return () => { branchTreeViewMemory.set(sessionId, snapshot) }
+      }, [sessionId, tree, collapsed, selectedId])
+
+      const model = tree === null ? null : branchTreeModel(tree)
+      useEffect(() => {
+        if (tree === null || live === null) return
+        const signature = [
+          live.busy === true ? 'busy' : 'idle',
+          live.generation?.pending === true ? 'pending' : 'settled',
+          live.writable === true ? 'writable' : 'readonly',
+          Array.isArray(live.hiddenTurns) ? live.hiddenTurns.join(',') : '',
+          Object.keys(live.messages ?? {}).length,
+          JSON.stringify(live.messages ?? {}),
+        ].join('|')
+        if (liveSignature.current === signature) return
+        liveSignature.current = signature
+        void loadTree()
+      }, [live])
+      useEffect(() => {
+        // Only choose the landing position when the view is entered. A live
+        // refresh while reading must not pull the reader back to a selection.
+        if (tree === null || model === null || scrolledTree.current !== null) return
+        scrolledTree.current = tree
+        if (typeof document === 'undefined' || document === null || typeof document.querySelector !== 'function') return
+        const current = document.querySelector('.dshcl-tree-answer[aria-pressed="true"]')
+          ?? document.querySelector('[data-dshcl-tree-current="1"]')
+        if (current !== null && current !== undefined && typeof current.scrollIntoView === 'function') {
+          const history = typeof current.closest === 'function' ? current.closest('details.dshcl-tree-history') : null
+          if (history !== null && history !== undefined) history.open = true
+          current.scrollIntoView({ block: 'center' })
+        }
+      }, [tree])
+      useEffect(() => {
+        if (tree === null) return undefined
+        const measure = () => {
+          setOverflowingTexts(current => {
+            const next = new Set()
+            for (const [key, node] of textMeasureRefs.current) {
+              if (node === null || node === undefined) continue
+              const expandedKey = key.replace(/^(?:node|detail):/, '')
+              if (expandedTexts.has(expandedKey)) {
+                if (current.has(key)) next.add(key)
+              } else if (node.scrollHeight > node.clientHeight + 1) {
+                next.add(key)
+              }
+            }
+            if (current.size === next.size && [...next].every(key => current.has(key))) return current
+            return next
+          })
+        }
+        measure()
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        window.addEventListener('resize', measure)
+        return () => { window.removeEventListener('resize', measure) }
+      }, [tree, collapsed, expandedTexts, selectedId])
+
+      if (model === null) {
+        const failed = loadError !== null
+        return h('div', { className: 'dshcl-tree-view', 'data-dshcl-branch-tree': '1', 'data-conversation-composer-overlay': '' },
+          h('div', { className: 'dshcl-tree-scroll' },
+            h('div', {
+              className: `dshcl-tree-status${failed ? ' dshcl-tree-status-error' : ''}`,
+              role: failed ? 'alert' : 'status',
+            }, failed ? `${t('tree.loadError')} ${loadError}` : t('tree.loading')),
+            failed
+              ? h('div', { className: 'dshcl-tree-retry' },
+                h('button', {
+                  type: 'button', className: 'dshcl-btn dshcl-btn-secondary',
+                  onClick: () => { void loadTree() },
+                }, t('tree.retry')))
+              : null,
+          ),
+        )
+      }
+
+      const selected = selectedId === null ? null : model.byBranch2.get(selectedId) ?? null
+      const mutationBlocked = tree.writable !== true || tree.busy === true
+        || live?.busy === true || live?.generation?.pending === true
+      const activeRoots = model.roots.filter(root => root.active === true)
+      const primaryRoots = activeRoots.length > 0 ? activeRoots : model.roots
+      const historicalRoots = activeRoots.length > 0 ? model.roots.filter(root => root.active !== true) : []
+      const searchActive = branchTreeSearchActive(search)
+      const searchFilterCount = branchTreeSearchFilterCount(search)
+      const searchHits = searchActive ? branchTreeSearchMatches(model, search.query, search) : []
+      const pickNode = (branch2Id) => {
+        setSelectedId(branch2Id)
+        setActionError(null)
+        setStatus(null)
+      }
+      const revealSearchHit = (hit) => {
+        if (hit === undefined || hit === null) return
+        if (typeof hit.branch2Id === 'string' && model.byBranch2.has(hit.branch2Id)) pickNode(hit.branch2Id)
+        setCollapsed(current => {
+          const next = new Set(current)
+          for (const key of branchTreeSearchRevealKeys(model, hit.branch2Id)) next.delete(key)
+          return next
+        })
+        const scrollToHit = () => {
+          if (typeof document === 'undefined' || document === null || typeof document.querySelectorAll !== 'function') return
+          for (const details of document.querySelectorAll('details.dshcl-tree-history')) details.open = true
+          const attribute = hit.kind === 'prompt' ? 'data-dshcl-tree-prompt-id' : 'data-dshcl-tree-answer-id'
+          for (const candidate of document.querySelectorAll(`[${attribute}]`)) {
+            if (candidate.getAttribute(attribute) !== hit.nodeId) continue
+            if (typeof candidate.scrollIntoView === 'function') candidate.scrollIntoView({ block: 'center' })
+            if (typeof candidate.focus === 'function') candidate.focus({ preventScroll: true })
+            return
+          }
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => requestAnimationFrame(scrollToHit))
+        } else {
+          setTimeout(scrollToHit, 0)
+        }
+      }
+      const toggleCollapsed = (key) => {
+        setCollapsed(current => {
+          const next = branchTreeToggleCollapsed(model, current, key)
+          collapsedRef.current = next
+          return next
+        })
+      }
+      const toggleTextExpanded = (key, event) => {
+        if (event !== undefined && event !== null && typeof event.stopPropagation === 'function') {
+          event.stopPropagation()
+        }
+        setExpandedTexts(current => {
+          const next = new Set(current)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
+      }
+
+      const renderReply = (record, reachable, branch1, branch2, replyIndex) => {
+        const child = model.childByBranch2.get(branch2.id)
+        const branchToggle = child !== undefined && branchTreeShouldIndentChild(branch1, child)
+        const expanded = child !== undefined && (!branchToggle || !collapsed.has(branch2.id))
+        const isSelected = selectedId === branch2.id
+        const isHighlighted = branch2.active === true && branchTreeHasParallelReplies(branch1)
+        const replyTextKey = `reply:${branch2.id}`
+        const replyTextExpanded = expandedTexts.has(replyTextKey)
+        const replyMeasureKey = `node:${replyTextKey}`
+        const replyText = branch2.text ?? branch2.fullText
+        return h(React.Fragment, { key: branch2.id },
+          h('div', { className: 'dshcl-tree-answer-row' },
+            branchToggle
+              ? h('button', {
+                type: 'button',
+                className: 'dshcl-tree-answer-toggle',
+                'aria-label': expanded ? t('tree.collapse') : t('tree.expand'),
+                'aria-expanded': expanded ? 'true' : 'false',
+                title: expanded ? t('tree.collapse') : t('tree.expand'),
+                onClick: () => toggleCollapsed(branch2.id),
+              }, expanded ? '▾' : '▸')
+              : h('span', { className: 'dshcl-tree-answer-spacer', 'aria-hidden': 'true' }),
+            h('div', {
+              role: 'button',
+              tabIndex: 0,
+              className: `dshcl-tree-answer${branch2.hidden === true ? ' dshcl-tree-answer-hidden' : ''}`,
+              'data-dshcl-tree-answer-id': branch2.id,
+              'aria-pressed': isSelected ? 'true' : 'false',
+              'aria-label': t('tree.selectAria', {
+                prompt: (record.branch1s.indexOf(branch1) + 1), reply: replyIndex + 1,
+              }),
+              'data-dshcl-tree-current': isHighlighted ? '1' : undefined,
+              'aria-current': isHighlighted ? 'true' : undefined,
+              onClick: () => pickNode(branch2.id),
+              onKeyDown: (event) => {
+                if (event.target !== event.currentTarget) return
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                pickNode(branch2.id)
+              },
+            },
+              h('span', { className: 'dshcl-tree-answer-head' },
+                h('span', { className: 'dshcl-tree-answer-index' }, t('tree.replyVersion', {
+                  index: replyIndex + 1, total: branch1.branch2s.length,
+                })),
+                typeof branch2.name === 'string' && branch2.name !== ''
+                  ? h('span', { className: 'dshcl-tree-name', title: branch2.name }, branch2.name)
+                  : null,
+                branch2.goalLocked === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.goalLocked')) : null,
+                branch2.hidden === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.hidden')) : null,
+                branch2.unfinished === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.unfinished')) : null,
+              ),
+              h('span', { className: 'dshcl-tree-answer-text-wrap' },
+                h('span', {
+                  className: `dshcl-tree-answer-text${replyTextExpanded
+                    ? ' dshcl-tree-text-expanded' : ' dshcl-tree-text-collapsed'}`,
+                  ref: (node) => {
+                    if (node === null || node === undefined) textMeasureRefs.current.delete(replyMeasureKey)
+                    else textMeasureRefs.current.set(replyMeasureKey, node)
+                  },
+                }, typeof replyText === 'string' && replyText !== '' ? replyText : t('tree.noText')),
+                replyTextExpanded || overflowingTexts.has(replyMeasureKey)
+                  ? h('button', {
+                    type: 'button',
+                    className: 'dshcl-tree-text-toggle',
+                    'aria-expanded': replyTextExpanded ? 'true' : 'false',
+                    'aria-label': replyTextExpanded ? t('tree.textLess') : t('tree.textMore'),
+                    title: replyTextExpanded ? t('tree.textLess') : t('tree.textMore'),
+                    onClick: (event) => toggleTextExpanded(replyTextKey, event),
+                  }, replyTextExpanded ? t('tree.textLess') : t('tree.textMore'))
+                  : null,
+              ),
+            ),
+          ),
+          child !== undefined && expanded
+            ? h('div', {
+              className: `dshcl-tree-children${branchTreeShouldIndentChild(branch1, child) ? '' : ' dshcl-tree-children-flat'}`,
+            }, renderExchange(child, reachable))
+            : null,
+        )
+      }
+
+      const renderExchange = (record, reachable) => {
+        const rows = [
+          h('div', { className: 'dshcl-tree-turn-row', key: `${record.id}:turn` },
+            h('span', { className: 'dshcl-tree-turn' }, t('tree.turn', {
+              turn: model.displayTurnByRecord.get(record.id) ?? record.turn,
+            })),
+          ),
+        ]
+        for (const [branch1Index, branch1] of (record.branch1s ?? []).entries()) {
+            const promptBranch = branchTreeShouldIndentReplies(record, branch1)
+            const promptCollapsed = promptBranch && collapsed.has(`prompt:${branch1.id}`)
+            const isPromptHighlighted = branch1.active === true && branchTreeHasParallelPrompts(record)
+            const promptTextKey = `prompt:${branch1.id}`
+            const promptTextExpanded = expandedTexts.has(promptTextKey)
+            const promptMeasureKey = `node:${promptTextKey}`
+            const promptText = branch1.text ?? branch1.fullText
+            rows.push(h('div', { className: 'dshcl-tree-prompt-group', key: branch1.id },
+              h('div', { className: 'dshcl-tree-prompt-row' },
+                promptBranch
+                  ? h('button', {
+                    type: 'button',
+                    className: 'dshcl-tree-section-toggle',
+                    'aria-label': promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode'),
+                    'aria-expanded': promptCollapsed ? 'false' : 'true',
+                    title: promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode'),
+                    onClick: () => toggleCollapsed(`prompt:${branch1.id}`),
+                  }, promptCollapsed ? '▸' : '▾')
+                  : h('span', { className: 'dshcl-tree-prompt-toggle-spacer', 'aria-hidden': 'true' }),
+                h('div', {
+                  role: 'button',
+                  tabIndex: 0,
+                  className: 'dshcl-tree-prompt-button',
+                  'data-dshcl-tree-prompt-id': branch1.id,
+                  'aria-current': isPromptHighlighted ? 'true' : undefined,
+                  'data-dshcl-tree-current': isPromptHighlighted ? '1' : undefined,
+                  onClick: () => pickNode(branch1.activeBranch2Id),
+                  onKeyDown: (event) => {
+                    if (event.target !== event.currentTarget) return
+                    if (event.key !== 'Enter' && event.key !== ' ') return
+                    event.preventDefault()
+                    pickNode(branch1.activeBranch2Id)
+                  },
+                },
+                  h('span', { className: 'dshcl-tree-tag' }, t('tree.promptVersion', {
+                    index: branch1Index + 1, total: record.branch1s.length,
+                  })),
+                  typeof branch1.name === 'string' && branch1.name !== ''
+                    ? h('span', { className: 'dshcl-tree-name', title: branch1.name }, branch1.name)
+                    : null,
+                  h('span', {
+                    className: `dshcl-tree-prompt-text${promptTextExpanded
+                      ? ' dshcl-tree-text-expanded' : ' dshcl-tree-text-collapsed'}`,
+                    ref: (node) => {
+                      if (node === null || node === undefined) textMeasureRefs.current.delete(promptMeasureKey)
+                      else textMeasureRefs.current.set(promptMeasureKey, node)
+                    },
+                  }, typeof promptText === 'string' && promptText !== '' ? promptText : t('tree.noText')),
+                  promptTextExpanded || overflowingTexts.has(promptMeasureKey)
+                    ? h('button', {
+                      type: 'button',
+                      className: 'dshcl-tree-text-toggle',
+                      'aria-expanded': promptTextExpanded ? 'true' : 'false',
+                      'aria-label': promptTextExpanded ? t('tree.textLess') : t('tree.textMore'),
+                      title: promptTextExpanded ? t('tree.textLess') : t('tree.textMore'),
+                      onClick: (event) => toggleTextExpanded(promptTextKey, event),
+                    }, promptTextExpanded ? t('tree.textLess') : t('tree.textMore'))
+                    : null,
+                  branch1.attachmentCount > 0
+                    ? h('span', { className: 'dshcl-tree-pill' }, t('tree.attachments', { count: branch1.attachmentCount }))
+                    : null,
+                ),
+              ),
+              promptCollapsed
+                ? null
+                : h('div', {
+                  className: `dshcl-tree-replies${branchTreeShouldIndentReplies(record, branch1) ? '' : ' dshcl-tree-replies-flat'}`,
+                },
+                  (branch1.branch2s ?? []).map((branch2, replyIndex) =>
+                    renderReply(record, reachable, branch1, branch2, replyIndex)),
+                ),
+            ))
+        }
+        return h('div', { className: 'dshcl-tree-exchange', key: record.id }, rows)
+      }
+
+      const reloadAfterAction = async () => {
+        if (controller !== undefined && controller !== null && typeof controller.load === 'function') {
+          await controller.load(true)
+        }
+        await loadTree()
+      }
+
+      const switchSelected = async () => {
+        if (selected === null || selected.branch2.active === true || mutationBlocked || switching !== null) return
+        if (selected.reachable !== true || selected.branch2.goalLocked === true) return
+        const branch2Id = selected.branch2.id
+        setSwitching(`${branch2Id}:switch`)
+        setActionError(null)
+        setStatus(null)
+        try {
+          const result = await requestJson('/tree-select', {
+            method: 'POST',
+            body: JSON.stringify({ sessionId, branch2Id }),
+          })
+          if (result?.ok !== true) throw new Error(result?.error?.message ?? 'tree-select failed')
+          await reloadAfterAction()
+          if (branchTreeReturnToChat()) branchTreeLocateTurn(sessionId, result?.turn)
+          else setStatus(t('tree.switched'))
+        } catch (error) {
+          setActionError(`${t('tree.switchError')} ${localizedError(error, t)}`)
+          void loadTree()
+        } finally {
+          setSwitching(null)
+        }
+      }
+
+      const openSelectedInChat = () => {
+        if (selected === null) return
+        if (branchTreeReturnToChat()) branchTreeLocateTurn(sessionId, selected.record.turn)
+        else setActionError(t('tree.openInChatFailed'))
+      }
+
+      const toggleSelectedVisibility = async () => {
+        if (selected === null || mutationBlocked || switching !== null) return
+        if (selected.reachable !== true || selected.branch2.goalLocked === true) return
+        const branch2Id = selected.branch2.id
+        const hidden = selected.branch2.hidden !== true
+        setSwitching(`${branch2Id}:visibility`)
+        setActionError(null)
+        setStatus(null)
+        try {
+          const result = await requestJson('/tree-visibility', {
+            method: 'POST',
+            body: JSON.stringify({ sessionId, branch2Id, hidden }),
+          })
+          if (result?.ok !== true) throw new Error(result?.error?.message ?? 'tree-visibility failed')
+          await reloadAfterAction()
+          setStatus(hidden ? t('tree.hiddenDone') : t('tree.shownDone'))
+        } catch (error) {
+          setActionError(`${t('tree.actionFailed')} ${localizedError(error, t)}`)
+          void loadTree()
+        } finally {
+          setSwitching(null)
+        }
+      }
+
+      const deleteSelected = () => {
+        if (selected === null || mutationBlocked || switching !== null) return
+        if (selected.reachable !== true || selected.branch2.goalLocked === true) return
+        if (dialog === undefined || dialog === null || typeof dialog.set !== 'function') {
+          setActionError(t('tree.actionFailed'))
+          return
+        }
+        const branch2Id = selected.branch2.id
+        dialog.set({
+          kind: 'delete',
+          source: 'tree',
+          sessionId,
+          hasChildren: model.childByBranch2.has(selected.branch2.id),
+          treeNote: t('tree.deleteNote'),
+          submit: async (mode) => {
+            const result = await requestJson('/tree-delete', {
+              method: 'POST',
+              body: JSON.stringify({ sessionId, branch2Id, mode }),
+            })
+            if (result?.ok !== true) throw new Error(result?.error?.message ?? 'tree-delete failed')
+            await reloadAfterAction()
+            if (result?.flushed === true) setStatus(t('tree.deletedDone'))
+            return result
+          },
+          reload: reloadAfterAction,
+        })
+      }
+
+      const annotationSaveKey = (branch1Id, branch2Id) => `${branch1Id}:${branch2Id ?? 'prompt'}`
+
+      async function flushAnnotationSave(key) {
+        const job = annotationSaves.current.get(key)
+        if (job === undefined || job.draft === null || job.running === true) return
+        job.running = true
+        const draft = job.draft
+        job.draft = null
+        try {
+          const result = await requestJson('/tree-annotate', {
+            method: 'POST',
+            body: JSON.stringify(draft),
+          })
+          if (result?.ok !== true) throw new Error(result?.error?.message ?? 'tree-annotate failed')
+          setTree(current => branchTreeApplyAnnotation(
+            current, draft.branch1Id, draft.branch2Id, result.name ?? draft.name, result.note ?? draft.note,
+          ))
+        } catch (error) {
+          setActionError(`${t('tree.annotationFailed')} ${localizedError(error, t)}`)
+          void loadTree()
+        } finally {
+          job.running = false
+          if (job.draft !== null) {
+            void flushAnnotationSave(key)
+          } else {
+            annotationSaves.current.delete(key)
+          }
+        }
+      }
+
+      const queueAnnotationSave = (branch1Id, branch2Id, name, note) => {
+        const key = annotationSaveKey(branch1Id, branch2Id)
+        let job = annotationSaves.current.get(key)
+        if (job === undefined) {
+          job = { draft: null, running: false }
+          annotationSaves.current.set(key, job)
+        }
+        job.draft = { sessionId, branch1Id, branch2Id, name, note }
+        setTree(current => branchTreeApplyAnnotation(current, branch1Id, branch2Id, name, note))
+        if (job.running !== true) void flushAnnotationSave(key)
+      }
+
+      const annotationInput = (event, branch1Id, branch2Id) => {
+        const form = event.currentTarget.form
+        if (form === null || form === undefined) return
+        const name = String(form.elements?.name?.value ?? '')
+        const note = String(form.elements?.note?.value ?? '')
+        queueAnnotationSave(branch1Id, branch2Id, name, note)
+      }
+
+      const renderAnnotationEditor = (kind, value) => {
+        const name = typeof value.name === 'string' ? value.name : ''
+        const note = typeof value.note === 'string' ? value.note : ''
+        const branch1Id = selected.branch1.id
+        const branch2Id = kind === 'reply' ? value.id : null
+        return h('details', {
+          className: 'dshcl-tree-annotation',
+          key: `annotation:${kind}:${value.id}`,
+        },
+          h('summary', { className: 'dshcl-tree-annotation-summary' }, t('tree.annotationTitle')),
+          h('form', {
+            className: 'dshcl-tree-annotation-form',
+            key: `${kind}:${value.id}`,
+            onSubmit: (event) => {
+              event.preventDefault()
+            },
+          },
+            h('label', { className: 'dshcl-tree-annotation-field' },
+              h('span', null, t('tree.annotationName')),
+              h('input', {
+                type: 'text', name: 'name', defaultValue: name, maxLength: 80,
+                autoComplete: 'off',
+                onChange: (event) => annotationInput(event, branch1Id, branch2Id),
+              }),
+            ),
+            h('label', { className: 'dshcl-tree-annotation-field' },
+              h('span', null, t('tree.annotationNote')),
+              h('textarea', {
+                name: 'note', defaultValue: note, maxLength: 2000, rows: 3,
+                onChange: (event) => annotationInput(event, branch1Id, branch2Id),
+              }),
+            ),
+          ),
+        )
+      }
+
+      const renderDetailText = (value, key) => {
+        const expanded = expandedTexts.has(key)
+        const measureKey = `detail:${key}`
+        const text = value.fullText ?? value.text
+        return h('div', {
+          className: `dshcl-tree-detail-text${expanded ? ' dshcl-tree-text-expanded' : ''}`,
+        },
+          h('span', {
+            className: `dshcl-tree-detail-copy${expanded
+              ? ' dshcl-tree-text-expanded' : ' dshcl-tree-text-collapsed'}`,
+            ref: (node) => {
+              if (node === null || node === undefined) textMeasureRefs.current.delete(measureKey)
+              else textMeasureRefs.current.set(measureKey, node)
+            },
+          }, typeof text === 'string' && text !== '' ? text : t('tree.noText')),
+          expanded || overflowingTexts.has(measureKey)
+            ? h('button', {
+              type: 'button',
+              className: 'dshcl-tree-text-toggle',
+              'aria-expanded': expanded ? 'true' : 'false',
+              'aria-label': expanded ? t('tree.textLess') : t('tree.textMore'),
+              title: expanded ? t('tree.textLess') : t('tree.textMore'),
+              onClick: (event) => toggleTextExpanded(key, event),
+            }, expanded ? t('tree.textLess') : t('tree.textMore'))
+            : null,
+        )
+      }
+
+      const detail = selected === null
+        ? h('aside', { className: 'dshcl-tree-detail', 'aria-label': t('tree.detailTitle') },
+          h('h2', { className: 'dshcl-tree-detail-title' }, t('tree.detailTitle')),
+          h('p', { className: 'dshcl-tree-detail-empty' }, t('tree.detailEmpty')))
+        : h('aside', { className: 'dshcl-tree-detail', 'aria-label': t('tree.detailTitle') },
+          h('h2', { className: 'dshcl-tree-detail-title' }, t('tree.detailTitle')),
+          h('div', { className: 'dshcl-tree-detail-meta' },
+            selected.branch2.goalLocked === true
+              ? h('span', { className: 'dshcl-tree-pill' }, t('tree.goalLocked'))
+              : null,
+            selected.branch2.hidden === true
+              ? h('span', { className: 'dshcl-tree-pill' }, t('tree.hidden'))
+              : null,
+            selected.branch2.unfinished === true
+              ? h('span', { className: 'dshcl-tree-pill' }, t('tree.unfinished'))
+              : null,
+          ),
+          h('div', { className: 'dshcl-tree-detail-label' },
+            t('tree.selectedPrompt'),
+            typeof selected.branch1.name === 'string' && selected.branch1.name !== ''
+              ? h('span', { className: 'dshcl-tree-name' }, selected.branch1.name)
+              : null,
+          ),
+          renderDetailText(selected.branch1, `prompt:${selected.branch1.id}`),
+          branchTreeNoteLine(selected.branch1.note) !== ''
+            ? h('p', { className: 'dshcl-tree-annotation-view' }, branchTreeNoteLine(selected.branch1.note))
+            : null,
+          renderAnnotationEditor('prompt', selected.branch1),
+          h('div', { className: 'dshcl-tree-detail-label' },
+            t('tree.selectedReply'),
+            typeof selected.branch2.name === 'string' && selected.branch2.name !== ''
+              ? h('span', { className: 'dshcl-tree-name' }, selected.branch2.name)
+              : null,
+          ),
+          renderDetailText(selected.branch2, `reply:${selected.branch2.id}`),
+          branchTreeNoteLine(selected.branch2.note) !== ''
+            ? h('p', { className: 'dshcl-tree-annotation-view' }, branchTreeNoteLine(selected.branch2.note))
+            : null,
+          renderAnnotationEditor('reply', selected.branch2),
+          selected.branch2.tokens !== null && selected.branch2.tokens !== undefined
+            ? h('div', { className: 'dshcl-tree-detail-label' }, t('tree.tokens', { count: selected.branch2.tokens }))
+            : null,
+          actionError === null ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'alert' }, actionError),
+          status === null ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'status' }, status),
+          h('div', { className: 'dshcl-tree-detail-action' },
+            selected.branch2.goalLocked === true
+              ? h('span', { className: 'dshcl-tree-tag' }, t('error.goalLocked'))
+              : selected.reachable !== true
+                ? h('span', { className: 'dshcl-tree-tag' }, t('tree.detached'))
+                : tree.writable !== true
+                  ? h('span', { className: 'dshcl-tree-tag' }, t('tree.readOnly'))
+                  : [
+                    selected.branch2.active === true
+                      ? h('button', {
+                        key: 'open-in-chat',
+                        type: 'button',
+                        className: 'dshcl-btn dshcl-btn-secondary',
+                        onClick: openSelectedInChat,
+                      }, t('tree.openInChat'))
+                      : h('button', {
+                        key: 'switch',
+                        type: 'button',
+                        className: 'dshcl-btn dshcl-btn-primary',
+                        disabled: mutationBlocked || switching !== null,
+                        'aria-busy': switching === `${selected.branch2.id}:switch` ? 'true' : undefined,
+                        onClick: () => { void switchSelected() },
+                      }, switching === `${selected.branch2.id}:switch` ? t('tree.switching') : t('tree.switch')),
+                    h('button', {
+                      key: 'visibility',
+                      type: 'button',
+                      className: 'dshcl-btn dshcl-btn-secondary',
+                      disabled: mutationBlocked || switching !== null,
+                      'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
+                      onClick: () => { void toggleSelectedVisibility() },
+                    }, switching === `${selected.branch2.id}:visibility`
+                      ? t('tree.visibilityBusy')
+                      : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion')),
+                    h('button', {
+                      key: 'delete',
+                      type: 'button',
+                      className: 'dshcl-btn dshcl-btn-danger',
+                      disabled: mutationBlocked || switching !== null,
+                      onClick: deleteSelected,
+                    }, t('tree.deleteVersion')),
+                  ],
+          ))
+
+      const updateSearch = (patch) => setSearch(current => ({ ...current, ...patch }))
+      const toggleSearchStatus = (status) => setSearch(current => ({
+        ...current,
+        statuses: current.statuses.includes(status)
+          ? current.statuses.filter(item => item !== status)
+          : [...current.statuses, status],
+      }))
+      const filterCheck = (checked, onChange, label) => h('label', {
+        className: 'dshcl-tree-filter-check',
+      },
+        h('input', { type: 'checkbox', checked, onChange }),
+        h('span', null, label),
+      )
+      const filterPanel = h('details', { className: 'dshcl-tree-filter' },
+        h('summary', { className: 'dshcl-tree-filter-toggle' },
+          t('tree.filterButton'),
+          searchFilterCount > 0
+            ? h('span', { className: 'dshcl-tree-filter-count' }, String(searchFilterCount))
+            : null,
+        ),
+        h('div', { className: 'dshcl-tree-filter-panel' },
+          h('div', { className: 'dshcl-tree-filter-group' },
+            h('div', { className: 'dshcl-tree-filter-label' }, t('tree.filterTurns')),
+            h('div', { className: 'dshcl-tree-filter-range' },
+              h('input', {
+                type: 'number', min: '1', step: '1', className: 'dshcl-tree-filter-input',
+                value: search.turnFrom, placeholder: t('tree.filterTurnFrom'),
+                'aria-label': t('tree.filterTurnFrom'),
+                onChange: (event) => updateSearch({ turnFrom: event.target.value }),
+              }),
+              h('span', { 'aria-hidden': 'true' }, '–'),
+              h('input', {
+                type: 'number', min: '1', step: '1', className: 'dshcl-tree-filter-input',
+                value: search.turnTo, placeholder: t('tree.filterTurnTo'),
+                'aria-label': t('tree.filterTurnTo'),
+                onChange: (event) => updateSearch({ turnTo: event.target.value }),
+              }),
+            ),
+          ),
+          h('div', { className: 'dshcl-tree-filter-group' },
+            h('div', { className: 'dshcl-tree-filter-label' }, t('tree.filterDates')),
+            h('div', { className: 'dshcl-tree-filter-range' },
+              h('input', {
+                type: 'date', className: 'dshcl-tree-filter-input',
+                value: search.dateFrom, 'aria-label': t('tree.filterDateFrom'),
+                onChange: (event) => updateSearch({ dateFrom: event.target.value }),
+              }),
+              h('span', { 'aria-hidden': 'true' }, '–'),
+              h('input', {
+                type: 'date', className: 'dshcl-tree-filter-input',
+                value: search.dateTo, 'aria-label': t('tree.filterDateTo'),
+                onChange: (event) => updateSearch({ dateTo: event.target.value }),
+              }),
+            ),
+          ),
+          h('div', { className: 'dshcl-tree-filter-group' },
+            h('div', { className: 'dshcl-tree-filter-label' }, t('tree.filterRole')),
+            h('select', {
+              className: 'dshcl-tree-filter-select', value: search.role,
+              'aria-label': t('tree.filterRole'),
+              onChange: (event) => updateSearch({ role: event.target.value }),
+            },
+              h('option', { value: 'all' }, t('tree.searchAll')),
+              h('option', { value: 'prompt' }, t('tree.rolePrompt')),
+              h('option', { value: 'reply' }, t('tree.roleReply')),
+            ),
+          ),
+          h('div', { className: 'dshcl-tree-filter-group' },
+            h('div', { className: 'dshcl-tree-filter-label' }, t('tree.filterShape')),
+            h('select', {
+              className: 'dshcl-tree-filter-select', value: search.shape,
+              'aria-label': t('tree.filterShape'),
+              onChange: (event) => updateSearch({ shape: event.target.value }),
+            },
+              h('option', { value: 'all' }, t('tree.searchAll')),
+              h('option', { value: 'branch' }, t('tree.filterBranch')),
+              h('option', { value: 'leaf' }, t('tree.filterLeaf')),
+            ),
+            filterCheck(search.attachments === true,
+              (event) => updateSearch({ attachments: event.target.checked }),
+              t('tree.filterAttachments')),
+          ),
+          h('div', { className: 'dshcl-tree-filter-group' },
+            h('div', { className: 'dshcl-tree-filter-label' }, t('tree.filterStatus')),
+            h('div', { className: 'dshcl-tree-filter-checks' },
+              filterCheck(search.current === true, (event) => updateSearch({ current: event.target.checked }), t('tree.searchCurrent')),
+              filterCheck(search.statuses.includes('hidden'), () => toggleSearchStatus('hidden'), t('tree.searchHidden')),
+              filterCheck(search.statuses.includes('unfinished'), () => toggleSearchStatus('unfinished'), t('tree.searchUnfinished')),
+              filterCheck(search.statuses.includes('goal'), () => toggleSearchStatus('goal'), t('tree.searchGoal')),
+            ),
+          ),
+          h('div', { className: 'dshcl-tree-filter-footer' },
+            h('button', {
+              type: 'button', className: 'dshcl-tree-filter-reset',
+              onClick: () => setSearch(current => ({ ...branchTreeEmptySearch(), query: current.query })),
+            }, t('tree.filterReset')),
+          ),
+        ),
+      )
+      const filterChips = []
+      if (search.turnFrom !== '' || search.turnTo !== '') {
+        filterChips.push({
+          key: 'turns',
+          label: `${t('tree.filterTurns')} ${search.turnFrom || '…'}–${search.turnTo || '…'}`,
+          clear: () => updateSearch({ turnFrom: '', turnTo: '' }),
+        })
+      }
+      if (search.dateFrom !== '' || search.dateTo !== '') {
+        filterChips.push({
+          key: 'dates',
+          label: `${t('tree.filterDates')} ${search.dateFrom || '…'}–${search.dateTo || '…'}`,
+          clear: () => updateSearch({ dateFrom: '', dateTo: '' }),
+        })
+      }
+      if (search.role !== 'all') {
+        filterChips.push({
+          key: 'role',
+          label: search.role === 'prompt' ? t('tree.rolePrompt') : t('tree.roleReply'),
+          clear: () => updateSearch({ role: 'all' }),
+        })
+      }
+      if (search.attachments === true) {
+        filterChips.push({ key: 'attachments', label: t('tree.filterAttachments'), clear: () => updateSearch({ attachments: false }) })
+      }
+      if (search.shape !== 'all') {
+        filterChips.push({
+          key: 'shape',
+          label: search.shape === 'branch' ? t('tree.filterBranch') : t('tree.filterLeaf'),
+          clear: () => updateSearch({ shape: 'all' }),
+        })
+      }
+      if (search.current === true) {
+        filterChips.push({ key: 'current', label: t('tree.searchCurrent'), clear: () => updateSearch({ current: false }) })
+      }
+      for (const status of search.statuses) {
+        filterChips.push({
+          key: `status:${status}`,
+          label: status === 'hidden' ? t('tree.searchHidden')
+            : status === 'unfinished' ? t('tree.searchUnfinished') : t('tree.searchGoal'),
+          clear: () => toggleSearchStatus(status),
+        })
+      }
+      const filterChipRow = filterChips.length === 0
+        ? null
+        : h('div', { className: 'dshcl-tree-filter-chips' },
+          filterChips.map(chip => h('button', {
+            type: 'button', className: 'dshcl-tree-filter-chip', key: chip.key, title: t('tree.filterRemove'),
+            onClick: chip.clear,
+          },
+            h('span', null, chip.label),
+            h('span', { className: 'dshcl-tree-filter-chip-x', 'aria-hidden': 'true' }, '×'),
+          )),
+        )
+      const searchRow = h('div', { className: 'dshcl-tree-search' },
+        h('input', {
+          type: 'search',
+          className: 'dshcl-tree-search-input',
+          value: search.query,
+          placeholder: t('tree.searchPlaceholder'),
+          'aria-label': t('tree.searchPlaceholder'),
+          onChange: (event) => updateSearch({ query: event.target.value }),
+          onKeyDown: (event) => {
+            if (event.key !== 'Enter' || searchHits.length === 0) return
+            event.preventDefault()
+            revealSearchHit(searchHits[0])
+          },
+        }),
+        filterPanel,
+        searchActive
+          ? h('button', {
+            type: 'button',
+            className: 'dshcl-tree-search-clear',
+            onClick: () => setSearch(branchTreeEmptySearch()),
+          }, t('tree.searchClear'))
+          : null,
+      )
+      const searchResults = searchActive
+        ? h('div', { className: 'dshcl-tree-search-results', 'aria-live': 'polite' },
+          h('div', { className: 'dshcl-tree-search-summary' }, t('tree.searchResults', { count: searchHits.length })),
+          searchHits.length === 0
+            ? h('p', { className: 'dshcl-tree-search-empty' }, t('tree.searchNoResults'))
+            : h('div', { className: 'dshcl-tree-search-list' },
+              searchHits.map(hit => {
+                const preview = [hit.name, branchTreeNoteLine(hit.note), hit.text].filter(part => part !== '').join(' · ')
+                  || t('tree.noText')
+                return h('button', {
+                  type: 'button',
+                  className: 'dshcl-tree-search-hit',
+                  key: hit.key,
+                  title: preview,
+                  onClick: () => revealSearchHit(hit),
+                },
+                  h('span', { className: 'dshcl-tree-search-hit-kind' },
+                    t(hit.kind === 'prompt' ? 'tree.prompt' : 'tree.reply')),
+                  h('span', { className: 'dshcl-tree-search-hit-text' },
+                    preview.length > 100 ? `${preview.slice(0, 100)}…` : preview),
+                )
+              }),
+            ),
+        )
+        : null
+
+      const treeContent = model.records.length === 0
+        ? h('div', { className: 'dshcl-tree-status', role: 'status' }, t('tree.empty'))
+        : h(React.Fragment, null,
+          h('div', { className: 'dshcl-tree-count' }, t('tree.count', {
+            turns: model.totals.exchanges ?? 0,
+            prompts: model.totals.branch1s ?? 0,
+            answers: model.totals.branch2s ?? 0,
+          })),
+          h('div', { className: 'dshcl-tree-layout' },
+            h('div', { className: 'dshcl-tree-tree-pane' },
+              h('div', { className: 'dshcl-tree-forest' },
+                primaryRoots.map(root => h('div', { className: 'dshcl-tree-root', key: root.id },
+                  renderExchange(root, root.active === true))),
+                historicalRoots.length === 0 ? null : h('details', { className: 'dshcl-tree-history' },
+                  h('summary', null, t('tree.otherRoots', { count: historicalRoots.length })),
+                  h('p', { className: 'dshcl-tree-history-note' }, t('tree.otherRootNote')),
+                  historicalRoots.map(root => h('div', { className: 'dshcl-tree-root', key: root.id },
+                    renderExchange(root, false))),
+                ),
+              ),
+            ),
+            detail,
+          ),
+        )
+
+      return h('div', { className: 'dshcl-tree-view', 'data-dshcl-branch-tree': '1', 'data-conversation-composer-overlay': '' },
+        h('div', { className: 'dshcl-tree-header' },
+          h('div', { className: 'dshcl-tree-heading' },
+            h('h2', { className: 'dshcl-tree-title' }, t('tree.title')),
+            searchRow,
+            filterChipRow,
+            searchResults,
+          ),
+          h('div', { className: 'dshcl-tree-toolbar' },
+            h('button', {
+              type: 'button', className: 'dshcl-tree-tool',
+              disabled: loading,
+              onClick: () => { void loadTree() },
+            }, loading ? t('tree.loading') : t('tree.refresh')),
+            h('button', {
+              type: 'button', className: 'dshcl-tree-tool',
+              disabled: model.collapsibleIds.length === 0 || collapsed.size === 0,
+              onClick: () => {
+                collapsedRef.current = new Set()
+                setCollapsed(new Set())
+              },
+            }, t('tree.expandAll')),
+            h('button', {
+              type: 'button', className: 'dshcl-tree-tool',
+              disabled: model.collapsibleIds.length === 0 || collapsed.size === model.collapsibleIds.length,
+              onClick: () => {
+                const next = new Set(model.collapsibleIds)
+                collapsedRef.current = next
+                setCollapsed(next)
+              },
+            }, t('tree.collapseAll')),
+          ),
+        ),
+        h('div', { className: 'dshcl-tree-scroll' },
+          loadError === null ? null
+            : h('div', { className: 'dshcl-tree-status dshcl-tree-status-error', role: 'alert' }, loadError),
+          treeContent,
+        ),
       )
     }
 
@@ -7137,14 +9193,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }
             const chatModeOnly = value?.chatModeOnly === true
             const confirmRegenerate = value?.confirmRegenerate === true
-            const confirmContinue = value?.confirmContinue === true
+            const confirmContinue = value?.confirmContinue !== false
             const assistantImageInsertionEnabled = value?.assistantImageInsertionEnabled === true
+            const assistantImageTextEnabled = value?.assistantImageTextEnabled !== false
+            const enabledQuickButtons = normalizeQuickButtons(value?.quickButtons)
             const previous = uiPreferences.get()
+            const quickButtonsUnchanged = Array.isArray(previous.enabledQuickButtons)
+              && previous.enabledQuickButtons.length === enabledQuickButtons.length
+              && previous.enabledQuickButtons.every((id, index) => id === enabledQuickButtons[index])
             if (previous.chatModeOnly !== chatModeOnly || previous.confirmRegenerate !== confirmRegenerate
               || previous.confirmContinue !== confirmContinue
-              || previous.assistantImageInsertionEnabled !== assistantImageInsertionEnabled) {
+              || previous.assistantImageInsertionEnabled !== assistantImageInsertionEnabled
+              || previous.assistantImageTextEnabled !== assistantImageTextEnabled
+              || !quickButtonsUnchanged) {
               uiPreferences.set({
                 chatModeOnly, confirmRegenerate, confirmContinue, assistantImageInsertionEnabled,
+                assistantImageTextEnabled,
+                enabledQuickButtons,
               })
             }
           }
@@ -7155,8 +9220,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const root = typeof document === 'undefined' ? undefined : document.documentElement
             if (root !== undefined && root !== null) root.removeAttribute('data-dshcl-ui-weight')
             uiPreferences.set({
-              chatModeOnly: false, confirmRegenerate: false, confirmContinue: false,
-              assistantImageInsertionEnabled: false,
+              chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
+              assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
+              enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
             })
           }
         }, 'dsh-chatlike: ui preferences')
@@ -7289,6 +9355,24 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }, ComposerEditDock),
       )
 
+      ctx.slots.inject('conversation.view', () =>
+        ctx.slots.register({
+          name: 'conversation.view',
+          id: 'chatlike-tree',
+          order: 5,
+          locale: NS,
+          label: () => {
+            try {
+              if (ctx.locale !== undefined && ctx.locale !== null && typeof ctx.locale.bind === 'function') {
+                return ctx.locale.bind(NS)('tree.tab')
+              }
+            } catch {}
+            return '树'
+          },
+          inject: injectSession,
+        }, BranchTreeView),
+      )
+
       ctx.slots.inject('shell.overlay', () =>
         ctx.slots.register({
           name: 'shell.overlay',
@@ -7315,7 +9399,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       apply,
       __chatlikeEditor: {
         markdownToEditorHtml, editorHtmlToMarkdown, editorFormatStateFromSelection,
-        editorBlocksFromEditorHtml, editorImageFit, editorSetTableColumnAlign,
+        editorBlocksFromEditorHtml, editorContentBlocks, editorImageTextsForSave,
+        editorImageFit, editorSetTableColumnAlign,
         editorContextTarget, editorInputRequestFromContext, findInlineReplyTarget,
         findChatNodeKey, findChatUserNode,
         uiPreferences,
@@ -7326,6 +9411,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         shareFileMeta,
         shareImagePosition,
         shareTurnDetailsFromChat,
+      },
+      __chatlikeTree: {
+        branchTreeModel, branchTreeHasParallelPrompts, branchTreeHasParallelReplies,
+        branchTreeShouldIndentReplies, branchTreeShouldIndentChild,
+        branchTreeToggleCollapsed,
+        branchTreeRestoreCollapsed, branchTreeResolveSelection,
+        branchTreeFilteredRailItems, branchTreeApplyNavigationFilter, branchTreeApplyOutlineFilter,
+        branchTreeEmptySearch, branchTreeSearchFilterCount, branchTreeSearchActive,
+        branchTreeSearchEntries, branchTreeSearchMatches, branchTreeSearchRevealKeys,
+        branchTreeApplyAnnotation, branchTreeNoteLine,
+        branchTreeBranch2IdForMessage, branchTreeOpenForMessage,
       },
     }
   },

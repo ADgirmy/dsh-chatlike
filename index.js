@@ -23,7 +23,6 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   LogicError,
-  ASSISTANT_IMAGE_MODEL_PLACEHOLDER,
   EXCHANGE_VERSION,
   GOAL_REPLAY_SOURCE_KIND,
   OPERATION_RECORD_TYPE,
@@ -35,6 +34,7 @@ import {
   addBranch1,
   addBranch2,
   appendContinuationBlocks,
+  chatPrefixCompletionMessages,
   answerAnchorOfTurn,
   applyVariantContent,
   assistantEditableRegion,
@@ -50,12 +50,14 @@ import {
   deleteTurnsCarrier,
   extractText,
   foldSurfaceNodes,
+  goalProtectedTurns,
   hiddenPairsOf,
   hiddenTurns,
   indexEvents,
   isBusyEvents,
   isActivePairHidden,
   isPluginCarrier,
+  isPluginCarrierMessage,
   isVirtualAnswerMessageId,
   leafVersionPaths,
   messageContentOf,
@@ -164,10 +166,12 @@ export const Config = Schema.object({
   boldUi: Schema.boolean().default(true).volatile(),
   chatModeOnly: Schema.boolean().default(false).volatile(),
   confirmRegenerate: Schema.boolean().default(false).volatile(),
-  confirmContinue: Schema.boolean().default(false).volatile(),
+  confirmContinue: Schema.boolean().default(true).volatile(),
+  quickButtons: Schema.array(Schema.string()).default([
+    'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
+  ]).volatile(),
   assistantImageInsertionEnabled: Schema.boolean().default(false).volatile(),
   assistantImageTextEnabled: Schema.boolean().default(true).volatile(),
-  assistantImageText: Schema.string().default('[image]').volatile(),
 })
 
 class HttpError extends Error {
@@ -591,7 +595,7 @@ function createHostRuntime(ctx) {
   }
 }
 
-function createService(ctx, runtime = createHostRuntime(ctx)) {
+function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   let exchangeDomain
   let exchangeTablePromise
   const sessionQueues = new Map()
@@ -607,6 +611,21 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       return normalizeGoalMessagePolicy(candidate)
     } catch {
       return DEFAULT_GOAL_MESSAGE_POLICY
+    }
+  }
+
+  const readPluginSetting = (field) => {
+    let live
+    try {
+      live = pluginConfig ?? ctx.get('config')?.resolveConfigByPackage?.(PLUGIN_ID)
+    } catch {
+      return undefined
+    }
+    const value = live?.[field]
+    try {
+      return value !== undefined && value !== null && typeof value.get === 'function' ? value.get() : value
+    } catch {
+      return undefined
     }
   }
   const goalContext = (item) => ({
@@ -1368,6 +1387,13 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     }
     if (repairedDuplicatePrompt || repairedStaleTemplate) return state(sessionId)
 
+    const childBranch2Ids = new Set()
+    if (table !== undefined) {
+      for (const { record } of exchangeEntriesForSession(table, sessionId)) {
+        if (typeof record.parentBranch2Id === 'string') childBranch2Ids.add(record.parentBranch2Id)
+      }
+    }
+
     for (const prompt of messages) {
       if (prompt.role !== 'user' || seenTurns.has(prompt.turn)) continue
       seenTurns.add(prompt.turn)
@@ -1443,6 +1469,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         answerVersionCount,
         unfinished,
         hidden,
+        hasChildren: branch2 !== undefined && childBranch2Ids.has(branch2.id),
         nonTextBlocks: nonTextCount(promptContent),
         ...(exchange !== undefined && branch1 !== undefined
           ? { branch1: { index: branch1IndexOf(exchange) + 1, total: exchange.branch1s.length } }
@@ -1474,10 +1501,12 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           unfinished,
           branchKind: branch2?.kind ?? 'original',
           hidden,
+          hasChildren: branch2 !== undefined && childBranch2Ids.has(branch2.id),
           nonTextBlocks: nonTextCount(assistantContent),
           ...(assistantContent === undefined
             ? {}
             : { content: structuredClone(branch2?.content ?? assistantContent) }),
+          ...(Array.isArray(branch2?.imageTexts) ? { imageTexts: [...branch2.imageTexts] } : {}),
           ...(exchange !== undefined && branch2 !== undefined
             ? { branch2: { index: branch2IndexOf(branch1) + 1, total: branch1.branch2s.length } }
             : {}),
@@ -1665,10 +1694,6 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         || endKind === 'aborted' || endKind === 'error' || endKind === 'interrupted'
         ? 'unfinished'
         : 'original'
-      const expectedParent = previousRecord === undefined
-        ? null
-        : activeBranch2IdOf(previousRecord) ?? null
-      const reparentAllowed = previousRecord !== undefined && inserted.has(previousRecord.id)
       const key = exchangeKey(sessionId, prompt.seq)
       const existing = byKey.get(key)
       let record = existing?.record?.sessionId === sessionId
@@ -1678,6 +1703,14 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         && existing.record.assistantMessageId === closing.messageId
         ? existing.record
         : undefined
+      // A compacted Session can start its visible surface in the middle of a
+      // previously recorded path. In that case the first message is not a new
+      // root: keep the ownership it already has in the tree instead of
+      // demanding parentBranch2Id === null and aborting the whole refresh.
+      const expectedParent = previousRecord === undefined
+        ? record?.parentBranch2Id ?? null
+        : activeBranch2IdOf(previousRecord) ?? null
+      const reparentAllowed = previousRecord !== undefined && inserted.has(previousRecord.id)
       if (record === undefined) {
         const usage = primary === undefined ? undefined : await turnUsageSummary(ctx, index, prompt.turn)
         record = newExchange({
@@ -2642,6 +2675,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const now = Date.now()
       const usage = await turnUsageSummary(ctx, index, prompt.turn)
       const targetKey = exchangeKey(sessionId, prompt.seq)
+      const successImageTexts = carriedImageTexts(plan.previousExchange, closingContent)
       let targetNext
       if (plan.replaceBranch2 !== undefined) {
         if (plan.previousExchange === undefined
@@ -2655,6 +2689,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           kind: 'regenerate',
           usage,
           content: structuredClone(closingContent),
+          ...(successImageTexts === undefined ? {} : { imageTexts: successImageTexts }),
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, closing, now)
@@ -2665,6 +2700,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           kind: 'regenerate',
           usage,
           content: structuredClone(closingContent),
+          ...(successImageTexts === undefined ? {} : { imageTexts: successImageTexts }),
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, closing, now)
@@ -2689,6 +2725,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           kind: 'regenerate',
           usage,
           content: structuredClone(closingContent),
+          ...(successImageTexts === undefined ? {} : { imageTexts: successImageTexts }),
           now,
         })
       }
@@ -2754,6 +2791,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const now = Date.now()
       const usage = await turnUsageSummary(ctx, index, prompt.turn)
       const targetKey = exchangeKey(sessionId, prompt.seq)
+      const partialImageTexts = carriedImageTexts(plan.previousExchange, messageContentOf(anchor))
       let targetNext
       if (plan.replaceBranch2 !== undefined) {
         if (plan.previousExchange === undefined
@@ -2767,6 +2805,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           kind: 'unfinished',
           usage,
           content: structuredClone(messageContentOf(anchor)),
+          ...(partialImageTexts === undefined ? {} : { imageTexts: partialImageTexts }),
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, anchor, now)
@@ -2777,6 +2816,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           kind: 'unfinished',
           usage,
           content: structuredClone(messageContentOf(anchor)),
+          ...(partialImageTexts === undefined ? {} : { imageTexts: partialImageTexts }),
           now,
         })
         targetNext = reanchorExchange(targetNext, targetKey, prompt, anchor, now)
@@ -2801,6 +2841,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           kind: 'unfinished',
           usage,
           content: structuredClone(messageContentOf(anchor)),
+          ...(partialImageTexts === undefined ? {} : { imageTexts: partialImageTexts }),
           now,
         })
       }
@@ -3146,6 +3187,18 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     return [...otherBlocks, ...images]
   }
 
+  function sameImageBlocks(left, right) {
+    const images = content => (Array.isArray(content) ? content : []).filter(block => block?.type === 'image')
+    return JSON.stringify(images(left)) === JSON.stringify(images(right))
+  }
+
+  function carriedImageTexts(exchange, content) {
+    const branch2 = exchange === undefined ? undefined : activeBranch2Of(activeBranch1Of(exchange))
+    return Array.isArray(branch2?.imageTexts) && sameImageBlocks(branch2.content, content)
+      ? [...branch2.imageTexts]
+      : undefined
+  }
+
   /**
    * Rebuild assistant content from an ordered list of text and image blocks
    * emitted by the inline editor. Image blocks may reference an attachment
@@ -3232,6 +3285,12 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     if (body.blocks !== undefined && !Array.isArray(body.blocks)) {
       throw new HttpError(400, 'invalid', 'blocks must be an array')
     }
+    if (body.imageTexts !== undefined && !Array.isArray(body.imageTexts)) {
+      throw new HttpError(400, 'invalid', 'imageTexts must be an array')
+    }
+    if (body.imageTexts !== undefined && body.blocks === undefined) {
+      throw new HttpError(400, 'invalid', 'imageTexts can only be sent with blocks')
+    }
     if (body.blocks !== undefined && body.images !== undefined) {
       throw new HttpError(400, 'invalid', 'blocks and images cannot be sent together')
     }
@@ -3290,11 +3349,22 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         throw new HttpError(400, 'empty', 'The message body and attachments cannot both be empty.')
       }
       let editedAssistantContent
+      let editedAssistantImageTexts
       if (body.blocks !== undefined) {
         if (item.role !== 'assistant') {
           throw new HttpError(400, 'invalid', 'Only a model reply can edit ordered text/image blocks.')
         }
         editedAssistantContent = await assistantContentWithBlocks(agent, answerText.content, body.blocks)
+        if (body.imageTexts !== undefined) {
+          const imageCount = editedAssistantContent.filter(block => block?.type === 'image').length
+          if (body.imageTexts.length !== imageCount) {
+            throw new HttpError(400, 'invalid', 'imageTexts must have one entry per image block')
+          }
+          if (body.imageTexts.some(text => typeof text !== 'string')) {
+            throw new HttpError(400, 'invalid', 'imageTexts entries must be strings')
+          }
+          editedAssistantImageTexts = body.imageTexts
+        }
       } else if (body.images !== undefined) {
         if (item.role !== 'assistant') {
           throw new HttpError(400, 'invalid', 'Only a model reply can edit image blocks.')
@@ -3327,18 +3397,24 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         indexInLevel = branch1IndexOf(next) + 1
         total = next.branch1s.length
       } else {
+        const nextContent = editedAssistantContent ?? replaceTextContent(answerText.content, body.text)
+        if (editedAssistantImageTexts === undefined) {
+          editedAssistantImageTexts = carriedImageTexts(previous, nextContent)
+        }
         next = addBranch2(base, {
           id: randomUUID(),
           text: body.text,
           kind: 'edit',
           now,
-          content: editedAssistantContent ?? replaceTextContent(answerText.content, body.text),
+          content: nextContent,
+          ...(editedAssistantImageTexts === undefined ? {} : { imageTexts: editedAssistantImageTexts }),
         })
         kind = 'branch2'
         const branch1 = activeBranch1Of(next)
         indexInLevel = branch2IndexOf(branch1) + 1
         total = branch1.branch2s.length
       }
+      if (editedAssistantImageTexts !== undefined) next = parseExchangeRecord(next)
       let warnings = await commitExchange({
         session: agent.session,
         table,
@@ -3619,7 +3695,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
    * result messages immediately afterwards.
    */
   function continuationMessagesFor(agent, targetMessageId, sourceContent) {
-    const derived = agent.session.deriveMessages()
+    const derived = agent.session.deriveMessages().filter(message => !isPluginCarrierMessage(message))
     const targetIndex = derived.findIndex(message => (
       message.role === 'assistant' && String(message.id) === targetMessageId
     ))
@@ -3653,6 +3729,190 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         { ...derived[targetIndex], content },
         ...results,
       ],
+    }
+  }
+
+  /**
+   * DeepSeek's official prefix continuation uses the Chat Completions beta
+   * endpoint (`prefix: true` on the last assistant message). The normal DSH
+   * DeepSeek route speaks Anthropic Messages, whose trailing assistant message
+   * is only ordinary history and therefore does not force a continuation.
+   */
+  function deepseekPrefixRequestBody(request, sourceMessages = request.messages) {
+    const messages = chatPrefixCompletionMessages(sourceMessages)
+    if (messages === undefined) return undefined
+    const body = {
+      model: request.model,
+      messages,
+      stream: true,
+      ...(Number.isFinite(request.maxTokens) && request.maxTokens > 0 ? { max_tokens: request.maxTokens } : {}),
+    }
+    if (request.reasoningEffort === 'off' || request.reasoningEffort === 'none') {
+      body.thinking = { type: 'disabled' }
+    } else if (typeof request.reasoningEffort === 'string') {
+      const efforts = {
+        minimal: 'low', low: 'low', medium: 'high', high: 'high',
+        xhigh: 'high', max: 'max', ultra: 'max',
+      }
+      const effort = efforts[request.reasoningEffort]
+      if (effort !== undefined) {
+        body.thinking = { type: 'enabled' }
+        body.reasoning_effort = effort
+      }
+    }
+    return body
+  }
+
+  async function generateDeepSeekPrefixContinuation(prefix, signal) {
+    const entries = []
+    const toolEntries = new Map()
+    let textBlock
+    let reasoningBlock
+    const blocks = () => entries.map(entry => {
+      if (entry.type === 'tool-call') {
+        return {
+          type: 'tool-call',
+          ...(typeof entry.id === 'string' && entry.id !== '' ? { id: entry.id } : {}),
+          name: entry.name,
+          arguments: entry.arguments,
+        }
+      }
+      return { type: entry.type, text: entry.text }
+    })
+    let finishReason = null
+    let sawDone = false
+    const abort = () => Object.assign(new Error('The continuation was cancelled.'), { code: 'continuation-aborted' })
+    try {
+      const response = await fetch(prefix.endpoint, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          ...prefix.headers,
+        },
+        body: JSON.stringify(prefix.body),
+        signal,
+      })
+      if (!response.ok) {
+        let detail = ''
+        try {
+          detail = await response.text()
+          const parsed = JSON.parse(detail)
+          detail = parsed?.error?.message ?? parsed?.message ?? detail
+        } catch { /* keep the raw response text */ }
+        if (response.status === 401 && typeof prefix.reject === 'function') {
+          try { await prefix.reject() } catch { /* credential invalidation is best-effort */ }
+        }
+        throw new Error(`DeepSeek prefix completion failed (HTTP ${response.status})${detail ? `: ${String(detail).slice(0, 500)}` : ''}`)
+      }
+      if (response.body === null || response.body === undefined) {
+        throw new Error('DeepSeek prefix completion returned no response body.')
+      }
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      const handleData = data => {
+        if (data === '[DONE]') return true
+        if (data === '') return false
+        let chunk
+        try { chunk = JSON.parse(data) } catch {
+          throw new Error('DeepSeek prefix completion returned invalid streaming data.')
+        }
+        if (chunk?.error !== undefined) {
+          throw new Error(chunk.error?.message ?? 'DeepSeek prefix completion failed.')
+        }
+        const choice = Array.isArray(chunk?.choices) ? chunk.choices[0] : undefined
+        if (choice === undefined) return false
+        const delta = choice.delta ?? {}
+        if (typeof delta.reasoning_content === 'string' && delta.reasoning_content !== '') {
+          if (reasoningBlock === undefined) {
+            reasoningBlock = { type: 'reasoning', text: '' }
+            entries.push(reasoningBlock)
+          }
+          reasoningBlock.text += delta.reasoning_content
+        }
+        if (typeof delta.content === 'string' && delta.content !== '') {
+          if (textBlock === undefined) {
+            textBlock = { type: 'text', text: '' }
+            entries.push(textBlock)
+          }
+          textBlock.text += delta.content
+        }
+        if (Array.isArray(delta.tool_calls)) {
+          for (let index = 0; index < delta.tool_calls.length; index += 1) {
+            const call = delta.tool_calls[index]
+            const key = Number.isInteger(call?.index) ? call.index : index
+            let entry = toolEntries.get(key)
+            if (entry === undefined) {
+              entry = { type: 'tool-call', id: '', name: '', arguments: '' }
+              toolEntries.set(key, entry)
+              entries.push(entry)
+            }
+            if (typeof call?.id === 'string' && call.id !== '') entry.id = call.id
+            if (typeof call?.function?.name === 'string') entry.name += call.function.name
+            if (typeof call?.function?.arguments === 'string') entry.arguments += call.function.arguments
+          }
+        }
+        if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
+          finishReason = String(choice.finish_reason)
+        }
+        return false
+      }
+      while (!sawDone) {
+        if (signal.aborted) throw abort()
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let newline
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, newline).replace(/\r$/u, '')
+          buffer = buffer.slice(newline + 1)
+          if (!line.startsWith('data:')) continue
+          if (handleData(line.slice(5).trim())) {
+            sawDone = true
+            break
+          }
+        }
+      }
+      if (!sawDone) {
+        buffer += decoder.decode()
+        for (const line of buffer.split(/\r?\n/u)) {
+          if (!line.startsWith('data:')) continue
+          if (handleData(line.slice(5).trim())) { sawDone = true; break }
+        }
+      }
+      if (signal.aborted) throw abort()
+      if (!sawDone) throw new Error('DeepSeek prefix completion stream ended before completion.')
+      if (['content_filter', 'insufficient_system_resource', 'aborted'].includes(finishReason)) {
+        throw new Error(`DeepSeek prefix completion ended with ${finishReason}.`)
+      }
+      if (entries.length === 0) {
+        const lastMessage = prefix.body.messages.at(-1)
+        if (prefix.retriedEmpty !== true && lastMessage?.role === 'assistant'
+          && typeof lastMessage.content === 'string') {
+          const content = lastMessage.content.endsWith('\n')
+            ? `${lastMessage.content}\n`
+            : `${lastMessage.content}\n\n`
+          return await generateDeepSeekPrefixContinuation({
+            ...prefix,
+            retriedEmpty: true,
+            body: {
+              ...prefix.body,
+              messages: [
+                ...prefix.body.messages.slice(0, -1),
+                { ...lastMessage, content },
+              ],
+            },
+          }, signal)
+        }
+        throw Object.assign(new Error('The model returned no content for the continuation.'), { code: 'empty-answer' })
+      }
+      return { blocks: blocks() }
+    } catch (error) {
+      if (error !== null && typeof error === 'object' && error.partialBlocks === undefined) {
+        error.partialBlocks = blocks()
+      }
+      throw error
     }
   }
 
@@ -3754,7 +4014,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
   }
 
   function buildGenerationMessages(agent, userMessageId, replacement) {
-    const derived = agent.session.deriveMessages()
+    const derived = agent.session.deriveMessages().filter(message => !isPluginCarrierMessage(message))
     const promptIndex = derived.findIndex(message => String(message.id) === userMessageId)
     if (promptIndex === -1) {
       throw new HttpError(409, 'not-available', 'The prompt is no longer in the model history.')
@@ -3820,6 +4080,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       const base = previous ?? newExchange({
         key, sessionId, prompt, closing, userText: promptText, assistantText, assistantContent: closingContent,
       })
+      const partialContent = regeneratedAssistantContent(closingContent, partialText)
+      const partialImageTexts = carriedImageTexts(base, partialContent)
       let next
       if (plan.replaceBranch2 !== undefined) {
         if (previous === undefined || activeBranch1Of(previous)?.id !== plan.replaceBranch2.branch1Id) {
@@ -3830,7 +4092,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
-          content: regeneratedAssistantContent(closingContent, partialText),
+          content: partialContent,
+          ...(partialImageTexts === undefined ? {} : { imageTexts: partialImageTexts }),
           now: Date.now(),
         })
       } else {
@@ -3838,7 +4101,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           id: randomUUID(),
           text: partialText,
           kind: 'unfinished',
-          content: regeneratedAssistantContent(closingContent, partialText),
+          content: partialContent,
+          ...(partialImageTexts === undefined ? {} : { imageTexts: partialImageTexts }),
           now: Date.now(),
         })
       }
@@ -3913,6 +4177,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         const base = previous ?? newExchange({
           key, sessionId, prompt, closing, userText: promptText, assistantText, assistantContent: closingContent,
         })
+        const answerContent = regeneratedAssistantContent(closingContent, answer)
+        const answerImageTexts = carriedImageTexts(base, answerContent)
         let next
         if (plan.replaceBranch2 !== undefined) {
           if (previous === undefined || activeBranch1Of(previous)?.id !== plan.replaceBranch2.branch1Id) {
@@ -3923,7 +4189,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
             id: randomUUID(),
             text: answer,
             kind: 'regenerate',
-            content: regeneratedAssistantContent(closingContent, answer),
+            content: answerContent,
+            ...(answerImageTexts === undefined ? {} : { imageTexts: answerImageTexts }),
             now: Date.now(),
           })
         } else {
@@ -3931,7 +4198,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
             id: randomUUID(),
             text: answer,
             kind: 'regenerate',
-            content: regeneratedAssistantContent(closingContent, answer),
+            content: answerContent,
+            ...(answerImageTexts === undefined ? {} : { imageTexts: answerImageTexts }),
             now: Date.now(),
           })
         }
@@ -4224,12 +4492,14 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       if (nextContent === undefined || nextContent.length === 0) {
         throw new HttpError(409, 'not-available', 'The continuation produced no content.')
       }
+      const carriedTexts = carriedImageTexts(base, nextContent)
       const next = addBranch2(base, {
         id: randomUUID(),
         text: extractText(nextContent),
         kind,
         content: nextContent,
         now: Date.now(),
+        ...(carriedTexts === undefined ? {} : { imageTexts: carriedTexts }),
       })
       let warnings = await commitExchange({
         session: agent.session,
@@ -4276,7 +4546,9 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       await waitForContinuationFinalizeWindow(entry)
     }
     try {
-      const generated = await generateContinuation(ctx, plan.request, entry.signal)
+      const generated = plan.prefixCompletion === undefined
+        ? await generateContinuation(ctx, plan.request, entry.signal)
+        : await generateDeepSeekPrefixContinuation(plan.prefixCompletion, entry.signal)
       await announceFinalize()
       if (entry.signal?.aborted === true) {
         const cancelled = new Error('The continuation was cancelled.')
@@ -4382,6 +4654,43 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         sessionId,
       }
       const controller = new AbortController()
+      let prefixCompletion
+      if (selection.provider === 'deepseek-account' || selection.provider === 'deepseek-official') {
+        let prefixMessages = constructed.messages
+        const hasAssistantImages = constructed.messages.some(message => (
+          message?.role === 'assistant' && Array.isArray(message.content)
+          && message.content.some(block => block?.type === 'image')
+        ))
+        if (hasAssistantImages && readPluginSetting('assistantImageTextEnabled') !== false) {
+          prefixMessages = projectAssistantImagesForModel(
+            constructed.messages,
+            await imageTextsByMessage(sessionId),
+          )
+        }
+        const body = deepseekPrefixRequestBody(request, prefixMessages)
+        const deepseekAuth = typeof ctx.get === 'function' ? ctx.get('deepseekAuth') : undefined
+        if (body !== undefined && deepseekAuth !== undefined && typeof deepseekAuth.authorize === 'function') {
+          try {
+            const authorization = await deepseekAuth.authorize({
+              consumer: PLUGIN_ID,
+              accepts: ['account', 'api-key'],
+              billing: 'auto',
+              route: selection.provider,
+              destination: { path: '/beta/chat/completions' },
+            }, controller.signal)
+            if (authorization !== undefined) {
+              prefixCompletion = {
+                endpoint: authorization.endpoint,
+                headers: authorization.headers,
+                body,
+                ...(typeof authorization.reject === 'function' ? { reject: () => authorization.reject() } : {}),
+              }
+            }
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not authorize DeepSeek prefix continuation: ${errorText(error)}`)
+          }
+        }
+      }
       const entry = {
         pending: true,
         continuation: true,
@@ -4404,6 +4713,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         assistantMessageId: target.messageId,
         branch1IdAtStart: previous?.activeBranch1Id,
         sourceContent: structuredClone(constructed.content),
+        ...(prefixCompletion === undefined ? {} : { prefixCompletion }),
         previousKey,
       }
       return { entry, plan }
@@ -4932,6 +5242,319 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     return exportInFlight
   }
 
+  /**
+   * Read every exchange record of one Session for the tree preview. This is
+   * intentionally separate from state polling: trees are opened on demand.
+   */
+  async function tree(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    await ensureReady()
+    const view = await state(sessionId)
+    const table = await getExchangeTable()
+    const records = exchangeEntriesForSession(table, sessionId).map(entry => entry.record)
+    const log = await readLog(ctx, sessionId)
+    const events = [...log.events]
+    const index = indexEvents(events)
+    const goalLocked = branchTreeGoalLockedIds(records, events, index, Object.values(view.messages ?? {}))
+    const projected = branchTreeRecords(records, new Set(Object.keys(view.messages ?? {})), goalLocked)
+    return {
+      ok: true,
+      sessionId,
+      writable: view.writable === true,
+      busy: view.busy === true,
+      roots: projected.records.filter(record => typeof record.parentBranch2Id !== 'string').map(record => record.id),
+      records: projected.records,
+      totals: projected.totals,
+    }
+  }
+
+  /**
+   * Switch to one reply version anywhere in the current visible tree. The
+   * chosen path may cross several exchanges, so every active branch selection
+   * is updated before one replay of the common prefix. Detached history
+   * islands (for example, rounds before a compaction) stay read-only.
+   */
+  async function selectTreePath(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    const branch2Id = requireBodyString(body.branch2Id, 'branch2Id')
+    await ensureReady()
+    return withSessionLock(sessionId, async () => {
+      assertNoGeneration(sessionId)
+      await recoverNativeOperationsLocked(sessionId, { requireSettled: true })
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      assertWritableSession(agent, events)
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const table = await getExchangeTable()
+      await ensureTreeLocked({ sessionId, table, index, messages })
+      const entries = exchangeEntriesForSession(table, sessionId)
+      const locate = branch2 => {
+        for (const entry of entries) {
+          for (const branch1 of entry.record.branch1s) {
+            if (branch1.branch2s.some(candidate => candidate.id === branch2)) {
+              return { entry, branch1, branch2: branch1.branch2s.find(candidate => candidate.id === branch2) }
+            }
+          }
+        }
+        return undefined
+      }
+      const target = locate(branch2Id)
+      if (target === undefined) {
+        throw new HttpError(404, 'not-found', 'The selected reply version no longer exists.')
+      }
+      const path = []
+      const seen = new Set()
+      let current = target
+      while (true) {
+        if (seen.has(current.entry.key)) {
+          throw new HttpError(409, 'tree-inconsistent', 'The branch path contains a cycle.')
+        }
+        seen.add(current.entry.key)
+        path.unshift(current)
+        const parentBranch2Id = current.entry.record.parentBranch2Id
+        if (typeof parentBranch2Id !== 'string') break
+        current = locate(parentBranch2Id)
+        if (current === undefined) {
+          throw new HttpError(409, 'tree-inconsistent', 'The branch path has no parent exchange.')
+        }
+      }
+      const goalLocked = branchTreeGoalLockedIds(entries.map(entry => entry.record), events, index, messages)
+      const lockedStep = path.find(step => goalLocked.has(step.branch2.id))
+      if (lockedStep !== undefined) {
+        assertGoalActionAllowed({
+          goalLocked: true,
+          messageId: lockedStep.branch1.messageId,
+          role: 'user',
+          turn: lockedStep.entry.record.turn,
+        }, 'branch')
+      }
+      const root = path[0].entry.record
+      const prompt = messages.find(item => (
+        item.role === 'user' && item.seq === root.userSeq && item.messageId === root.userMessageId
+      ))
+      if (prompt === undefined) {
+        throw new HttpError(409, 'not-on-surface',
+          'This branch belongs to a detached history fragment and cannot be selected.')
+      }
+      if (prompt?.goalLocked === true) assertGoalActionAllowed(prompt, 'branch')
+      const now = Date.now()
+      let changed = false
+      const updates = []
+      for (const step of path) {
+        let next = step.entry.record
+        const branch1Index = next.branch1s.findIndex(candidate => candidate.id === step.branch1.id)
+        if (branch1Index < 0) throw new HttpError(409, 'tree-inconsistent', 'A branch path prompt no longer exists.')
+        if (next.activeBranch1Id !== step.branch1.id) {
+          next = selectBranch1(next, branch1Index + 1, now)
+          changed = true
+        }
+        const branch1 = activeBranch1Of(next)
+        const branch2Index = branch1?.branch2s.findIndex(candidate => candidate.id === step.branch2.id) ?? -1
+        if (branch2Index < 0) throw new HttpError(409, 'tree-inconsistent', 'A branch path reply no longer exists.')
+        if (branch1.activeBranch2Id !== step.branch2.id) {
+          next = selectBranch2(next, branch2Index + 1, now)
+          changed = true
+        }
+        updates.push({ key: step.entry.key, record: step.entry.record, next })
+      }
+      let warnings = []
+      const targetRecordId = path[path.length - 1].entry.record.id
+      let selectedTurn = path[path.length - 1].entry.record.turn
+      if (changed) {
+        for (const update of updates) {
+          if (update.next !== update.record) await table.put(update.key, update.next)
+        }
+        const synced = await syncDescendantsLocked({ sessionId, agent, table, target: updates[0].next, now })
+        warnings = synced.warnings ?? []
+        const migratedTarget = synced.migrated?.find(entry => entry.oldKey === targetRecordId)?.record
+        if (Number.isInteger(migratedTarget?.turn)) selectedTurn = migratedTarget.turn
+      }
+      return { ok: true, changed, branch2Id, turn: selectedTurn, warnings }
+    }).then(async result => ({ ...result, state: await state(sessionId) }))
+  }
+
+  /**
+   * Toggle hiddenPairs for any reply version. A visible version must also
+   * update the DSH visibility projection; an off-path version only needs its
+   * saved flag because the next path replay applies the projection.
+   */
+  async function setTreeVisibility(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    const branch2Id = requireBodyString(body.branch2Id, 'branch2Id')
+    if (typeof body.hidden !== 'boolean') throw new HttpError(400, 'invalid', 'hidden must be a boolean')
+    await ensureReady()
+    return withSessionLock(sessionId, async () => {
+      assertNoGeneration(sessionId)
+      await recoverNativeOperationsLocked(sessionId, { requireSettled: true })
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      assertWritableSession(agent, events)
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const table = await getExchangeTable()
+      await ensureTreeLocked({ sessionId, table, index, messages })
+      const entries = exchangeEntriesForSession(table, sessionId)
+      let target
+      for (const entry of entries) {
+        for (const branch1 of entry.record.branch1s) {
+          for (const branch2 of branch1.branch2s) {
+            if (branch2.id === branch2Id) target = { entry, branch1, branch2 }
+          }
+        }
+        if (target !== undefined) break
+      }
+      if (target === undefined) throw new HttpError(404, 'not-found', 'The selected reply version no longer exists.')
+      const goalLocked = branchTreeGoalLockedIds(entries.map(entry => entry.record), events, index, messages)
+      if (goalLocked.has(branch2Id)) {
+        assertGoalActionAllowed({
+          goalLocked: true,
+          messageId: target.branch1.messageId,
+          role: 'user',
+          turn: target.entry.record.turn,
+        }, 'hide')
+      }
+      const hidden = body.hidden
+      const currentlyHidden = hiddenPairsOf(target.entry.record).some(pair => (
+        pair.branch1Id === target.branch1.id && pair.branch2Id === branch2Id
+      ))
+      if (currentlyHidden === hidden) {
+        return { ok: true, changed: false, branch2Id, hidden, warnings: [] }
+      }
+      const isActive = messages.some(message => (
+        message.role === 'user' && message.messageId === target.entry.record.userMessageId
+      ))
+      const targets = isActive ? hiddenTargetsOrThrow(nodes, index, target.entry.record) : undefined
+      if (isActive) {
+        try {
+          if (hidden) {
+            await runtime.appendVariant(agent.session, buildVisibilityRecordData('hide', targets))
+          } else {
+            await runtime.appendVariant(agent.session, buildVisibilityRecordData('show', targets))
+            await runtime.appendVariant(agent.session, buildVariantRecordData(projectionTargets(target.entry.record)))
+          }
+        } catch (error) {
+          throw new HttpError(503, 'branch-record-failed', `Cannot change the model visibility in the session log: ${errorText(error)}`)
+        }
+      }
+      const next = structuredClone(target.entry.record)
+      const pairs = hiddenPairsOf(next).filter(pair => !(
+        pair.branch1Id === target.branch1.id && pair.branch2Id === branch2Id
+      ))
+      if (hidden) pairs.push({ branch1Id: target.branch1.id, branch2Id })
+      next.version = EXCHANGE_VERSION
+      next.hiddenPairs = pairs
+      next.updatedAt = Date.now()
+      try {
+        await table.put(target.entry.key, parseExchangeRecord(next))
+      } catch (error) {
+        throw new HttpError(503, 'branch-store-failed', `Cannot save the visibility flag: ${errorText(error)}`)
+      }
+      let warnings = []
+      if (typeof runtime.flush === 'function') {
+        const flushed = await runtime.flush(agent.session)
+        if (!flushed.flushed) {
+          warnings = ['branch-flush-failed']
+          logWarn(ctx, `${flushed.warning ?? 'The visibility change could not be flushed.'}`)
+        }
+      } else {
+        warnings = ['branch-flush-failed']
+      }
+      return { ok: true, changed: true, branch2Id, hidden, warnings }
+    }).then(async result => ({ ...result, state: await state(sessionId) }))
+  }
+
+  /**
+   * Set or clear the short name and note of one prompt version (branch1) or
+   * reply version (branch2). This is local tree metadata only: it never changes
+   * active branches, hiddenPairs, the session log, or the model surface.
+   */
+  async function setTreeAnnotation(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    const branch1Id = requireBodyString(body.branch1Id, 'branch1Id')
+    const hasBranch2 = body.branch2Id !== undefined && body.branch2Id !== null
+    const branch2Id = hasBranch2 ? requireBodyString(body.branch2Id, 'branch2Id') : null
+    if (typeof body.name !== 'string') throw new HttpError(400, 'invalid', 'name must be a string')
+    if (typeof body.note !== 'string') throw new HttpError(400, 'invalid', 'note must be a string')
+    await ensureReady()
+    return withSessionLock(sessionId, async () => {
+      const table = await getExchangeTable()
+      let target
+      for (const entry of exchangeEntriesForSession(table, sessionId)) {
+        const branch1 = entry.record.branch1s.find(candidate => candidate.id === branch1Id)
+        if (branch1 === undefined) continue
+        if (branch2Id === null) {
+          target = { entry, branch1 }
+        } else {
+          const branch2 = branch1.branch2s.find(candidate => candidate.id === branch2Id)
+          if (branch2 !== undefined) target = { entry, branch1, branch2 }
+        }
+        break
+      }
+      if (target === undefined) {
+        throw new HttpError(404, 'not-found', 'The selected prompt or reply version no longer exists.')
+      }
+      const next = structuredClone(target.entry.record)
+      const nextBranch1 = next.branch1s.find(candidate => candidate.id === branch1Id)
+      const nextBranch2 = branch2Id === null
+        ? undefined
+        : nextBranch1.branch2s.find(candidate => candidate.id === branch2Id)
+      const subject = nextBranch2 ?? nextBranch1
+      const name = body.name.replace(/\s+/g, ' ').trim()
+      const note = body.note.trim()
+      if ((subject.name ?? '') === name && (subject.note ?? '') === note) {
+        return { ok: true, changed: false, branch1Id, branch2Id, name, note }
+      }
+      if (name === '') delete subject.name
+      else subject.name = name
+      if (note === '') delete subject.note
+      else subject.note = note
+      next.updatedAt = Date.now()
+      const parsed = parseExchangeRecord(next)
+      try {
+        await table.put(target.entry.key, parsed)
+      } catch (error) {
+        throw new HttpError(503, 'branch-store-failed', `Cannot save the version annotation: ${errorText(error)}`)
+      }
+      return { ok: true, changed: true, branch1Id, branch2Id, name, note }
+    })
+  }
+
+  /**
+   * Select a tree node (when needed), then use the existing whole-turn delete
+   * implementation so both scopes and all merge/reparent behavior stay shared.
+   */
+  async function deleteTreeBranch(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    const branch2Id = requireBodyString(body.branch2Id, 'branch2Id')
+    const mode = body.mode === undefined ? 'only' : body.mode
+    if (mode !== 'only' && mode !== 'subtree') {
+      throw new HttpError(400, 'invalid', 'mode must be "only" or "subtree"')
+    }
+    const selected = await selectTreePath({ sessionId, branch2Id })
+    if (!Number.isInteger(selected?.turn)) {
+      throw new HttpError(409, 'not-available', 'The selected reply has no turn on the conversation surface.')
+    }
+    const result = await deleteTurn({ sessionId, turn: selected.turn, mode })
+    return { ...result, branch2Id, switched: selected.changed === true }
+  }
+
+  async function imageTextsByMessage(sessionId) {
+    const table = await getExchangeTable()
+    const byMessage = new Map()
+    for (const { record } of exchangeEntriesForSession(table, sessionId)) {
+      for (const branch1 of record.branch1s) {
+        for (const branch2 of branch1.branch2s) {
+          if (!Array.isArray(branch2.imageTexts)) continue
+          byMessage.set(branch2MessageId(branch2), [...branch2.imageTexts])
+        }
+      }
+    }
+    return byMessage
+  }
+
   function dispose() {
     for (const entry of generations.values()) {
       try {
@@ -4950,6 +5573,11 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
 
   return {
     state,
+    tree,
+    selectTreePath,
+    setTreeVisibility,
+    setTreeAnnotation,
+    deleteTreeBranch,
     edit,
     readPromptAttachment,
     selectBranch,
@@ -4959,6 +5587,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     setVisibility,
     deleteTurn,
     exportVersions,
+    imageTextsByMessage,
     dispose,
   }
 }
@@ -5083,6 +5712,113 @@ function sendError(ctx, res, error) {
   })
 }
 
+function branchTreePreview(value) {
+  const raw = typeof value === 'string' ? value : ''
+  const normalized = raw.replace(/\s+/g, ' ').trim()
+  return {
+    text: normalized,
+    chars: raw.length,
+    fullText: raw,
+  }
+}
+
+/**
+ * Project exchange records into a small read-only snapshot for the tree view.
+ * The snapshot carries only branch ids, previews, state marks, and counters;
+ * the view never needs full message bodies or seq anchors.
+ */
+function branchTreeRecords(records, activeMessageIds, goalLockedBranch2Ids = new Set()) {
+  const active = activeMessageIds instanceof Set ? activeMessageIds : new Set(activeMessageIds ?? [])
+  const totals = { exchanges: records.length, branch1s: 0, branch2s: 0 }
+  const projected = records.map(record => {
+    const isActive = active.has(record.userMessageId)
+    const hidden = new Set(hiddenPairsOf(record).map(pair => `${pair.branch1Id}:${pair.branch2Id}`))
+    const branch1s = record.branch1s.map(branch1 => {
+      totals.branch1s += 1
+      const branch1Active = isActive && record.activeBranch1Id === branch1.id
+      const prompt = branchTreePreview(branch1.text)
+      const branch2s = branch1.branch2s.map(branch2 => {
+        totals.branch2s += 1
+        const reply = branchTreePreview(branch2.text)
+        return {
+          id: branch2.id,
+          messageId: branch2MessageId(branch2),
+          kind: branch2.kind,
+          text: reply.text,
+          chars: reply.chars,
+          fullText: reply.fullText,
+          ...(branch2.name === undefined ? {} : { name: branch2.name }),
+          ...(branch2.note === undefined ? {} : { note: branch2.note }),
+          createdAt: branch2.createdAt,
+          active: branch1Active && branch1.activeBranch2Id === branch2.id,
+          hidden: hidden.has(`${branch1.id}:${branch2.id}`),
+          goalLocked: goalLockedBranch2Ids.has(branch2.id),
+          unfinished: branch2.kind === 'unfinished',
+          tokens: Number.isFinite(branch2.usage?.totalTokens) ? branch2.usage.totalTokens : null,
+        }
+      })
+      return {
+        id: branch1.id,
+        text: prompt.text,
+        chars: prompt.chars,
+        fullText: prompt.fullText,
+        ...(branch1.name === undefined ? {} : { name: branch1.name }),
+        ...(branch1.note === undefined ? {} : { note: branch1.note }),
+        createdAt: branch1.createdAt,
+        attachmentCount: Array.isArray(branch1.attachments) ? branch1.attachments.length : 0,
+        active: branch1Active,
+        activeBranch2Id: branch1.activeBranch2Id,
+        branch2s,
+      }
+    })
+    return {
+      id: record.id,
+      turn: record.turn,
+      active: isActive,
+      parentBranch2Id: record.parentBranch2Id,
+      branch1s,
+    }
+  })
+  return { records: projected, totals }
+}
+
+/**
+ * A branch switch replays any part of the tree, so every reply on the path
+ * must respect the same goal protection as the visible message actions. The
+ * active surface already carries goalLocked; off-path replies are classified
+ * from their original leaf snapshot (the saved message id never changes).
+ */
+function branchTreeGoalLockedIds(records, events, index, activeMessages) {
+  const locked = new Set()
+  const activePromptByMessage = new Map()
+  for (const message of activeMessages ?? []) {
+    if (message?.role === 'user') activePromptByMessage.set(message.messageId, message)
+  }
+  const snapshotGoal = new Map()
+  for (const record of records) {
+    const activePrompt = activePromptByMessage.get(record.userMessageId)
+    if (activePrompt?.goalLocked === true) {
+      for (const branch1 of record.branch1s) {
+        for (const branch2 of branch1.branch2s) locked.add(branch2.id)
+      }
+      continue
+    }
+    for (const branch1 of record.branch1s) {
+      for (const branch2 of branch1.branch2s) {
+        const messageId = branch2MessageId(branch2)
+        let goal = snapshotGoal.get(messageId)
+        if (goal === undefined) {
+          const snapshot = findLeafSnapshot(events, messageId)
+          goal = snapshot !== undefined && goalProtectedTurns(snapshot.nodes, index).has(snapshot.turn)
+          snapshotGoal.set(messageId, goal)
+        }
+        if (goal) locked.add(branch2.id)
+      }
+    }
+  }
+  return locked
+}
+
 function route(ctx, service, kind) {
   return async (req, res) => {
     if (!guard(req, res)) return
@@ -5112,6 +5848,11 @@ function route(ctx, service, kind) {
       else if (kind === 'continue-abort') result = await service.abortContinuation(body)
       else if (kind === 'visibility') result = await service.setVisibility(body)
       else if (kind === 'delete') result = await service.deleteTurn(body)
+      else if (kind === 'tree') result = await service.tree(body)
+      else if (kind === 'tree-select') result = await service.selectTreePath(body)
+      else if (kind === 'tree-visibility') result = await service.setTreeVisibility(body)
+      else if (kind === 'tree-annotate') result = await service.setTreeAnnotation(body)
+      else if (kind === 'tree-delete') result = await service.deleteTreeBranch(body)
       else if (kind === 'export-versions') result = { ok: true, ...(await service.exportVersions()) }
       else throw new HttpError(404, 'not-found', 'Unknown route.')
       sendJson(res, 200, result)
@@ -5133,8 +5874,10 @@ export function apply(ctx, config) {
       logWarn(ctx, `${PLUGIN_ID}: branch support is not ready: ${errorText(error)}`)
     })
   }
-  const service = createService(ctx, runtime)
+  const service = createService(ctx, runtime, config)
   ctx.effect(() => () => service.dispose(), `${PLUGIN_ID}: branch state`)
+  // Chatlike's path-switch carriers are zero-width user messages on DSH's
+  // surface, but they are bookkeeping only and must never reach any model.
   // DeepSeek's Messages adapter accepts images only in user/tool content.
   // Assistant images are still useful in the transcript, so for DeepSeek
   // requests only we replace them with the fixed text placeholder while
@@ -5154,15 +5897,41 @@ export function apply(ctx, config) {
       }
     }
     ctx.on('llm/stream', (options, next) => {
-      if (typeof options?.provider !== 'string' || !/deepseek/iu.test(options.provider)) return next()
-      if (readSetting('assistantImageTextEnabled') === false) return next()
-      const configured = readSetting('assistantImageText')
-      const placeholder = typeof configured === 'string' && configured !== ''
-        ? configured
-        : ASSISTANT_IMAGE_MODEL_PLACEHOLDER
-      const messages = projectAssistantImagesForModel(options.messages, placeholder)
-      if (messages === options.messages) return next()
-      return llm.stream({ ...options, messages })
+      const sourceMessages = Array.isArray(options?.messages) ? options.messages : undefined
+      const withoutCarriers = sourceMessages === undefined
+        ? undefined
+        : sourceMessages.filter(message => !isPluginCarrierMessage(message))
+      const removedCarriers = withoutCarriers !== undefined
+        && withoutCarriers.length !== sourceMessages.length
+      const deepseek = typeof options?.provider === 'string' && /deepseek/iu.test(options.provider)
+      const hasAssistantImages = deepseek && readSetting('assistantImageTextEnabled') !== false
+        && withoutCarriers !== undefined && withoutCarriers.some(message => (
+          message?.role === 'assistant' && Array.isArray(message.content)
+          && message.content.some(block => block?.type === 'image')
+        ))
+      if (!removedCarriers && !hasAssistantImages) return next()
+      const baseMessages = removedCarriers ? withoutCarriers : sourceMessages
+      if (!hasAssistantImages) return llm.stream({ ...options, messages: baseMessages })
+      const sessionId = typeof options.sessionId === 'string' ? options.sessionId : undefined
+      if (sessionId === undefined) {
+        const messages = projectAssistantImagesForModel(baseMessages)
+        return llm.stream({ ...options, messages })
+      }
+      return (async function* () {
+        let imageTexts
+        try {
+          imageTexts = await service.imageTextsByMessage(sessionId)
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not read per-image mapping text: ${errorText(error)}`)
+        }
+        const messages = projectAssistantImagesForModel(baseMessages, imageTexts)
+        if (messages === baseMessages) {
+          if (removedCarriers) yield* llm.stream({ ...options, messages: baseMessages })
+          else yield* next()
+          return
+        }
+        yield* llm.stream({ ...options, messages })
+      })()
     }, { global: true, prepend: true })
   }
   const webServer = ctx.get('webServer')
@@ -5170,7 +5939,7 @@ export function apply(ctx, config) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'export-versions']) {
+  for (const kind of ['state', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'tree-delete', 'export-versions']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,

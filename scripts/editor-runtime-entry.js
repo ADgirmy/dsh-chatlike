@@ -148,6 +148,13 @@ const DshImage = Image.extend({
           ? { 'data-dshcl-attachment-id': attributes.attachmentId }
           : {},
       },
+      imageText: {
+        default: '',
+        parseHTML: element => element.getAttribute('data-dshcl-image-text') ?? '',
+        renderHTML: attributes => attributes.imageText
+          ? { 'data-dshcl-image-text': attributes.imageText }
+          : {},
+      },
     }
   },
 })

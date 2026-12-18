@@ -382,6 +382,11 @@ export function isPluginCarrier(event) {
   return typeof source?.kind === 'string' && source.kind.startsWith(PLUGIN_SOURCE_PREFIX)
 }
 
+/** A zero-width user message that only carries Chatlike surface bookkeeping. */
+export function isPluginCarrierMessage(message) {
+  return message?.role === 'user' && isPluginCarrier({ type: 'user/message', data: message })
+}
+
 /** Turns hidden by this plugin's delete carriers, rebuilt from the raw log. */
 export function hiddenTurns(events) {
   const turns = new Set()
@@ -512,6 +517,97 @@ export function replaceAssistantEditableBlocks(content, blocks) {
 export const ASSISTANT_IMAGE_MODEL_PLACEHOLDER = '[image]'
 
 /**
+ * Convert the provider-neutral request history into DeepSeek Chat Completions
+ * messages for official chat-prefix completion. The last message must remain
+ * an assistant message and carries `prefix: true`; this function returns
+ * undefined when the history contains a block that cannot be represented by
+ * that protocol, so the caller can keep the existing continuation path.
+ */
+export function chatPrefixCompletionMessages(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return undefined
+  const out = []
+  const textOf = content => {
+    if (!Array.isArray(content)) return undefined
+    const texts = []
+    for (const block of content) {
+      if (block?.type !== 'text' || typeof block.text !== 'string') return undefined
+      if (block.text !== '') texts.push(block.text)
+    }
+    return texts.join('\n\n')
+  }
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
+    if (message === null || typeof message !== 'object' || typeof message.role !== 'string'
+      || !Array.isArray(message.content)) return undefined
+    const last = index === messages.length - 1
+    if (message.role === 'system' || message.role === 'developer') {
+      const texts = []
+      for (const block of message.content) {
+        if (block?.type === 'text' && typeof block.text === 'string' && block.text !== '') {
+          texts.push(block.text)
+        } else if (block?.type !== 'text'
+          && block?.type !== 'tool-addition' && block?.type !== 'tool-removal') {
+          return undefined
+        }
+      }
+      if (texts.length > 0) out.push({ role: 'system', content: texts.join('\n\n') })
+      continue
+    }
+    if (message.role === 'user') {
+      const text = textOf(message.content)
+      if (text === undefined) return undefined
+      out.push({ role: 'user', content: text })
+      continue
+    }
+    if (message.role === 'tool') {
+      const text = textOf(message.content)
+      if (text === undefined || typeof message.toolCallId !== 'string') return undefined
+      out.push({ role: 'tool', tool_call_id: message.toolCallId, content: text })
+      continue
+    }
+    if (message.role !== 'assistant') return undefined
+    const texts = []
+    const reasoning = []
+    const toolCalls = []
+    for (const block of message.content) {
+      if (block?.type === 'text' && typeof block.text === 'string') {
+        if (block.text !== '') texts.push(block.text)
+      } else if (block?.type === 'reasoning' && typeof block.text === 'string') {
+        if (block.text !== '') reasoning.push(block.text)
+      } else if (block?.type === 'tool-call' && !last) {
+        if (typeof block.id !== 'string' || typeof block.name !== 'string'
+          || typeof block.arguments !== 'string') return undefined
+        toolCalls.push({
+          id: block.id,
+          type: 'function',
+          function: { name: block.name, arguments: block.arguments },
+        })
+      } else if (block?.type === 'image' || block?.type === 'file') {
+        return undefined
+      } else if (block?.type !== 'text' && block?.type !== 'reasoning' && block?.type !== 'tool-call') {
+        return undefined
+      } else if (block?.type === 'tool-call' && last) {
+        return undefined
+      }
+    }
+    if (texts.length === 0 && reasoning.length === 0 && toolCalls.length === 0) {
+      if (last) return undefined
+      continue
+    }
+    // Content blocks are adjacent pieces, not paragraphs. In particular an
+    // image mapped to a text block must stay directly next to its surrounding
+    // text (for example "今天" + "怎" must remain one uninterrupted prefix).
+    const chat = { role: 'assistant', content: texts.join('') }
+    if (reasoning.length > 0) chat.reasoning_content = reasoning.join('')
+    if (toolCalls.length > 0) chat.tool_calls = toolCalls
+    if (last) chat.prefix = true
+    out.push(chat)
+  }
+  if (out.length === 0 || out.at(-1).role !== 'assistant' || out.at(-1).prefix !== true) return undefined
+  return out
+}
+
+/**
  * DeepSeek's Messages adapter accepts images only in user/tool messages.
  * Build a request-only copy of the history where every assistant image block
  * becomes the same plain text placeholder. Block positions (and therefore
@@ -525,11 +621,23 @@ export function projectAssistantImagesForModel(messages, placeholder = ASSISTANT
     if (message?.role !== 'assistant' || !Array.isArray(message.content)
       || !message.content.some(block => block?.type === 'image')) return message
     changed = true
+    const texts = placeholder instanceof Map ? placeholder.get(message.id) : undefined
+    let imageIndex = 0
     return {
       ...message,
-      content: message.content.map(block => (
-        block?.type === 'image' ? { type: 'text', text: placeholder } : block
-      )),
+      content: message.content.map(block => {
+        if (block?.type !== 'image') return block
+        const index = imageIndex
+        imageIndex += 1
+        const selected = Array.isArray(texts) ? texts[index] : undefined
+        const text = (typeof placeholder === 'string'
+          ? placeholder
+          : typeof selected === 'string'
+            ? selected
+            : '')
+          .trim()
+        return { type: 'text', text: text === '' ? ASSISTANT_IMAGE_MODEL_PLACEHOLDER : text }
+      }),
     }
   })
   return changed ? projected : messages
@@ -995,6 +1103,9 @@ function parseBranch2(record, label) {
   const content = record.content === undefined
     ? undefined
     : parseBranchContent(record.content, `${label}.content`)
+  const imageTexts = parseImageTexts(record.imageTexts, content, `${label}.imageTexts`)
+  const name = parseBranchName(record.name, `${label}.name`)
+  const note = parseBranchNote(record.note, `${label}.note`)
   return {
     id,
     kind,
@@ -1003,7 +1114,29 @@ function parseBranch2(record, label) {
     ...(messageId === undefined ? {} : { messageId }),
     ...(record.usage === undefined ? {} : { usage: structuredClone(record.usage) }),
     ...(content === undefined ? {} : { content }),
+    ...(imageTexts === undefined ? {} : { imageTexts }),
+    ...(name === undefined ? {} : { name }),
+    ...(note === undefined ? {} : { note }),
   }
+}
+
+function parseImageTexts(value, content, label) {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) {
+    throw new LogicError('invalid-exchange-record', `${label} must be an array`)
+  }
+  const imageCount = (Array.isArray(content) ? content : []).filter(block => block?.type === 'image').length
+  if (value.length !== imageCount) {
+    throw new LogicError('invalid-exchange-record', `${label} must have one entry per image block`)
+  }
+  const texts = value.map(text => {
+    if (typeof text !== 'string') {
+      throw new LogicError('invalid-exchange-record', `${label}[${index}] must be a string`)
+    }
+    const normalized = text.trim()
+    return normalized
+  })
+  return texts.some(text => text !== '') ? texts : undefined
 }
 
 function parseBranchAttachments(value, label) {
@@ -1031,6 +1164,8 @@ function parseBranch1(record, label) {
   const attachments = record.attachments === undefined
     ? undefined
     : parseBranchAttachments(record.attachments, `${label}.attachments`)
+  const name = parseBranchName(record.name, `${label}.name`)
+  const note = parseBranchNote(record.note, `${label}.note`)
   if (!Array.isArray(record.branch2s) || record.branch2s.length === 0) {
     throw new LogicError('invalid-exchange-record', `${label}.branch2s must be nonempty`)
   }
@@ -1043,8 +1178,34 @@ function parseBranch1(record, label) {
     id, text, createdAt,
     ...(messageId === undefined ? {} : { messageId }),
     ...(attachments === undefined ? {} : { attachments }),
+    ...(name === undefined ? {} : { name }),
+    ...(note === undefined ? {} : { note }),
     activeBranch2Id, branch2s,
   }
+}
+
+function parseBranchName(value, label) {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') {
+    throw new LogicError('invalid-exchange-record', `${label} must be a string`)
+  }
+  const name = value.replace(/\s+/g, ' ').trim()
+  if (name.length > 80) {
+    throw new LogicError('invalid-exchange-record', `${label} must be at most 80 characters`)
+  }
+  return name === '' ? undefined : name
+}
+
+function parseBranchNote(value, label) {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') {
+    throw new LogicError('invalid-exchange-record', `${label} must be a string`)
+  }
+  const note = value.trim()
+  if (note.length > 2000) {
+    throw new LogicError('invalid-exchange-record', `${label} must be at most 2000 characters`)
+  }
+  return note === '' ? undefined : note
 }
 
 function parseHiddenPairs(branch1s, value) {
@@ -1375,6 +1536,7 @@ export function addBranch1(exchange, input) {
       messageId: copiedAssistantMessageId ?? branch2Id,
       ...(sourceBranch2.usage === undefined ? {} : { usage: structuredClone(sourceBranch2.usage) }),
       ...(sourceBranch2.content === undefined ? {} : { content: structuredClone(sourceBranch2.content) }),
+      ...(sourceBranch2.imageTexts === undefined ? {} : { imageTexts: [...sourceBranch2.imageTexts] }),
     }],
   })
   next.activeBranch1Id = id
@@ -1384,7 +1546,7 @@ export function addBranch1(exchange, input) {
 
 /** Add a branch2 (an edited or regenerated reply) under the active branch1 and select it. */
 export function addBranch2(exchange, input) {
-  const { id, text, kind, now = Date.now(), messageId, usage, content } = input
+  const { id, text, kind, now = Date.now(), messageId, usage, content, imageTexts } = input
   if (!BRANCH2_KINDS.has(kind) || kind === 'original' || kind === 'copy') {
     throw new LogicError('invalid-branch', 'a new branch2 must be an edit or a regenerated answer')
   }
@@ -1399,6 +1561,7 @@ export function addBranch2(exchange, input) {
     messageId: messageId ?? id,
     ...(usage === undefined ? {} : { usage }),
     ...(content === undefined ? {} : { content: structuredClone(content) }),
+    ...(imageTexts === undefined ? {} : { imageTexts: [...imageTexts] }),
   })
   branch1.activeBranch2Id = id
   next.updatedAt = now
@@ -1411,7 +1574,7 @@ export function addBranch2(exchange, input) {
  * slots rather than append another reply version.
  */
 export function replaceBranch2(exchange, input) {
-  const { branch1Id, branch2Id, id, text, kind, now = Date.now(), messageId, usage, content } = input
+  const { branch1Id, branch2Id, id, text, kind, now = Date.now(), messageId, usage, content, imageTexts } = input
   if (!BRANCH2_KINDS.has(kind) || kind === 'original' || kind === 'copy') {
     throw new LogicError('invalid-branch', 'a replacement branch2 must be an edit or a regenerated answer')
   }
@@ -1428,6 +1591,7 @@ export function replaceBranch2(exchange, input) {
     messageId: messageId ?? id,
     ...(usage === undefined ? {} : { usage }),
     ...(content === undefined ? {} : { content: structuredClone(content) }),
+    ...(imageTexts === undefined ? {} : { imageTexts: [...imageTexts] }),
   }
   branch1.activeBranch2Id = id
   next.updatedAt = now
