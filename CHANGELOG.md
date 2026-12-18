@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.3 — 2026-12-18
+
+### 中文
+- **调整分支拆分操作并增加不可逆确认。** 插件详情页按钮由“导出各版本会话”改名为“拆分所有分支会话”；点击后先弹出“确认拆分所有分支为独立会话？”确认框，并以小字提示“此操作不可逆！”。选择“取消”不会发送请求，只有“确认”才会执行拆分。
+- **调整模型回复编辑器的操作按钮位置。** “取消”和“保存”移出主工具栏，放到其下一行并右对齐；从左到右依次为“取消”“保存”。
+- **居中确认弹窗内容并让窗口贴合文字。** “确认重新生成？”“确认开始续写？”和“确认拆分所有分支为独立会话？”三个确认窗口的标题、说明文字及底部按钮统一居中，确认按钮文案统一为“确认”；窗口宽度改为随内容收缩，不再固定占满 560px。
+- **调整分享消息窗口的选项布局。** 删除标题下方的说明文字；把“包含提问”“显示会话标题”“显示本轮详情”三个勾选框移到标题下方并紧密并排，不再分散在预览区下面或撑满整行。
+- **为续写设置专用的输入框提示。** 续写进行中，下方禁用的输入框显示“正在续写消息，可能需要等待一段时间”；直接重新生成和普通分支操作仍显示原来的忙碌提示。
+
+### English
+- **Rename the branch-splitting action and require confirmation.** The plugin detail page button is now **Split all branch conversations**. Clicking it first opens a **Split all branches into independent conversations?** dialog with the small warning **This action cannot be undone!**. Cancel sends no request; only Confirm runs the split.
+- **Move the reply editor’s action buttons to a separate right-aligned row.** Cancel and Save now sit on their own row below the main toolbar, with Cancel on the left and Save on the right.
+- **Center confirmation dialog content and fit the window to it.** The titles, supporting text, and footer buttons of the Regenerate, Continue, and Split-all-branches confirmation dialogs are centered, and their Confirm button text is unified to **Confirm**; their width now shrinks to the content instead of always filling 560px.
+- **Tidy the Share message window.** Remove the explanatory line under the title and move the Include question, Show conversation title, and Show turn details checkboxes together directly below the title, closely grouped instead of spread across a row beneath the preview.
+- **Use a continuation-specific composer notice.** While a continuation is running, the blocked composer shows “正在续写消息，可能需要等待一段时间” instead of the generic branch-update/direct-regeneration notice; those other operations keep their original busy text.
+
 ## 1.2.2 — 2026-12-18
 
 ### 中文

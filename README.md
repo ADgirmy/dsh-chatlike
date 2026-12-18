@@ -101,7 +101,7 @@ DSH 的 **插件 → 已安装插件 → Chatlike** 详情页把设置分为 **�
 - **“加粗 Chatlike 的按钮图标”**，默认开启。它对应原来的粗线图标，更醒目的轮廓有助于辨认按钮；关闭后图标的大小、间距和排列不变，只换回普通线宽，并立即生效。
 - **“仅在聊天模式中显示 Chatlike UI”**，默认关闭。开启后，只有聊天模式（Chat mode）的对话显示 Chatlike 的消息按钮、版本切换器和隐藏标记；标准模式、创造模式等其他模式使用 DSH 原生界面。切换会话模式后立即生效。
 - **“重新生成前确认”**，默认关闭。开启后，点击消息操作栏的“重新生成”或未完成回答的“重试”会先出现确认窗口；确认后才发送模型请求。编辑提问后用输入框的圆形铅笔按钮直接保存并重新生成，不会再经过这个确认窗口。
-- **“续写前确认”**，默认关闭。开启后，点击“续写”会先出现“确认开始续写？”窗口，只有选择“开始”才发送续写请求。
+- **“续写前确认”**，默认关闭。开启后，点击“续写”会先出现“确认开始续写？”窗口，只有选择“确认”才发送续写请求。
 
 **实验性功能**先显示 **“允许模型消息中插入图片”**，默认关闭。设置说明带警告：模型消息内插入图片并不完全被 DSH 支持，开启后可能损坏消息。关闭时，模型回复编辑器不会渲染“添加图片”按钮；开启后才会显示该按钮并允许插入图片。
 
@@ -138,7 +138,7 @@ DSH 的 **插件 → 已安装插件 → Chatlike** 详情页把设置分为 **�
 
 - 分支操作要求会话空闲；生成过程中这些按钮可能暂时禁用。原生重新生成期间仍可使用 DSH 原有的输入、权限、附件和停止控件。
 - 切换版本会追加真实的 DSH 回合来重放选中路径，因此会话日志会变长；这不是压缩操作。原始日志、搜索和导出仍可能看到旧副本。
-- **导出需要手动点击，和卸载没有关系。** 在 **插件 → 已安装 → Chatlike** 详情页点击 **“导出各版本会话”**，插件会把带版本历史的各叶子路径导出成独立会话，并在按钮旁显示导出结果。原会话不会改变，插件也不会被卸载；卸载或更新不会自动导出。
+- **拆分需要手动确认，和卸载没有关系。** 在 **插件 → 已安装 → Chatlike** 详情页点击 **“拆分所有分支会话”**，会先弹出“确认拆分所有分支为独立会话？”确认框，并提示“此操作不可逆！”。确认后插件才会把带版本历史的各叶子路径拆分成独立会话，并在按钮旁显示结果。原会话不会改变，插件也不会被卸载；卸载或更新不会自动拆分。
 - 不要在分支操作进行中重启、热重载或禁用插件。重要对话建议先在副本或新会话中试用。
 - Chatlike 依赖 DSH 的部分内部接口，DSH 升级后可能需要适配。完整的行为、内部机制和已知限制见 [详细行为参考](docs/REFERENCE.md)。
 
@@ -249,7 +249,7 @@ The **Plugins → Installed plugins → Chatlike** detail page groups its settin
 - **Bold Chatlike icons**, on by default. It uses the original heavier strokes; the stronger outline makes the buttons easier to notice and helps remind you to avoid accidental clicks. Turning it off keeps the same icon sizes, spacing, and layout while using regular-weight strokes. The change applies immediately.
 - **Show Chatlike only in Chat mode**, off by default. When on, only conversations using Chat mode show Chatlike’s message buttons, version switchers, and hidden markers; Standard, Creator, and other modes show no Chatlike UI and keep the native DSH interface. Switching a conversation’s mode applies the choice immediately.
 - **Confirm before regenerating**, off by default. When on, clicking Regenerate on a message action row or Retry on an unfinished reply opens a confirmation dialog first. Saving an edited prompt with the composer’s round pencil button goes straight into the edit flow without this confirmation.
-- **Confirm before continuing**, off by default. When on, clicking Continue opens a **Start continuation?** dialog with Cancel and Start; only Start sends the continuation request.
+- **Confirm before continuing**, off by default. When on, clicking Continue opens a **Start continuation?** dialog with Cancel and Confirm; only Confirm sends the continuation request.
 
 **Experimental features** starts with **Allow inserting images in model messages**, off by default. Its description warns: inserting images into model messages is not fully supported by DSH, and enabling this may corrupt messages. When off, the reply editor does not render the Add images button; when on, the button becomes available.
 
@@ -286,7 +286,7 @@ Model replies use the in-place editor above: Ctrl/Cmd+Enter saves and Esc cancel
 
 - Branch actions require an idle session and may be disabled while generating. Native DSH input, permissions, attachments, and Stop remain usable during native regeneration.
 - Switching versions appends real DSH turns to replay the selected path, so the session log grows; this is not compaction. Raw logs, search, and exports may still show old copies.
-- **Export is a separate manual action and is unrelated to uninstall.** On the **Plugins → Installed plugins → Chatlike** detail page, click **Export version conversations**. Chatlike exports each leaf path with version history as an independent Session and shows the result beside the button. The source conversations and the installed plugin are left unchanged; uninstalling or updating does not export automatically.
+- **Splitting is a separate manual action and is unrelated to uninstall.** On the **Plugins → Installed plugins → Chatlike** detail page, click **Split all branch conversations**. A confirmation asks **Split all branches into independent conversations?** and warns **This action cannot be undone!** Only after confirmation does Chatlike split each leaf path with version history into an independent Session and show the result beside the button. The source conversations and the installed plugin are left unchanged; uninstalling or updating does not split automatically.
 - Do not restart, reload, or disable the plugin during a branch operation. Try it on a copy or a new conversation first if the conversation is important.
 - Chatlike relies on some DSH internal interfaces and may need adaptation after a DSH upgrade. See the [detailed behavior reference](docs/REFERENCE.md) for internals and known limitations.
 

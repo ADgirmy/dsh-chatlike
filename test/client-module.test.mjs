@@ -120,8 +120,11 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(Object.hasOwn(en, 'regenerateConfirm.description'), false)
   assert.equal(Object.hasOwn(en, 'regenerateConfirm.starting'), false)
   assert.equal(zh['regenerateConfirm.title'], '确认重新生成？')
+  assert.equal(zh['regenerateConfirm.confirm'], '确认')
+  assert.equal(en['regenerateConfirm.confirm'], 'Confirm')
   assert.equal(zh['continueConfirm.title'], '确认开始续写？')
-  assert.equal(zh['continueConfirm.confirm'], '开始')
+  assert.equal(zh['continueConfirm.confirm'], '确认')
+  assert.equal(en['continueConfirm.confirm'], 'Confirm')
   assert.equal(zh['dialog.cancel'], '取消')
   assert.equal(zh['share.title'], '分享消息')
   assert.equal(zh['share.exportImage'], '导出图片')
@@ -227,7 +230,11 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('insertContentAt({'))
   assert.ok(source.includes('inputRequestRef.current?.contextKey !== undefined'))
   assert.ok(source.includes("root.getAttribute('data-dshcl-variant-hidden') !== '1') continue"))
-  assert.equal(zh['exportVersions.label'], '导出各版本会话')
+  assert.equal(zh['exportVersions.label'], '拆分所有分支会话')
+  assert.equal(zh['exportVersions.confirm.title'], '确认拆分所有分支为独立会话？')
+  assert.equal(zh['exportVersions.confirm.warning'], '此操作不可逆！')
+  assert.equal(zh['exportVersions.confirm.confirm'], '确认')
+  assert.ok(zh['exportVersions.description'].includes('此操作不可逆'))
   assert.ok(enKeys.includes('exportVersions.description'))
   assert.equal(Object.hasOwn(en, 'uninstallExport.label'), false)
   assert.equal(zh['edit.mode.title'], '正在编辑消息')
@@ -579,6 +586,17 @@ test('native regeneration does not block the DSH composer while direct or branch
   })
   assert.equal(blockCalls.filter(value => value !== undefined).length, 2)
   assert.equal(block.reason, 'composer.branchBusy')
+
+  render({
+    busy: true,
+    pending: null,
+    generation: { pending: true, mode: 'direct', continuation: true },
+    hiddenTurns: [],
+    messages: {},
+  })
+  assert.equal(blockCalls.filter(value => value !== undefined).length, 3)
+  assert.equal(block.reason, 'composer.continueBusy')
+  assert.ok(source.includes("'composer.continueBusy': '正在续写消息，可能需要等待一段时间'"))
 
   render({ busy: false, pending: null, generation: null, hiddenTurns: [], messages: {} })
   assert.equal(block, undefined)
@@ -1820,7 +1838,11 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
     return tree.children === undefined ? [] : visibleText(tree.children)
   }
   const firstDialog = renderDialog()
-  const dialogContent = findNode(firstDialog, node => node.props?.className === 'dshcl-dialog')
+  const dialogContent = findNode(firstDialog, node => String(node.props?.className ?? '').split(' ').includes('dshcl-dialog'))
+  assert.equal(dialogContent.props.className.includes('dshcl-dialog-confirm'), true)
+  assert.ok(source.includes('.dshcl-dialog-confirm{width:fit-content;max-width:min(560px,100%)}'))
+  assert.ok(source.includes('.dshcl-dialog-confirm h2,.dshcl-dialog-confirm p{text-align:center}'))
+  assert.ok(source.includes('.dshcl-dialog-confirm .dshcl-dialog-footer{justify-content:center}'))
   assert.deepEqual(Array.from(visibleText(dialogContent)), [
     'regenerateConfirm.title', 'dialog.cancel', 'regenerateConfirm.confirm',
   ])
@@ -1851,7 +1873,8 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   assert.deepEqual(continueCalls, ['a1'])
   assert.equal(activeDialog.kind, 'continueConfirm')
   const continueDialog = renderDialog()
-  const continueContent = findNode(continueDialog, node => node.props?.className === 'dshcl-dialog')
+  const continueContent = findNode(continueDialog, node => String(node.props?.className ?? '').split(' ').includes('dshcl-dialog'))
+  assert.equal(continueContent.props.className.includes('dshcl-dialog-confirm'), true)
   assert.deepEqual(Array.from(visibleText(continueContent)), [
     'continueConfirm.title', 'dialog.cancel', 'continueConfirm.confirm',
   ])
@@ -1881,12 +1904,66 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   assert.equal(activeDialog.question, 'prompt')
   assert.equal(activeDialog.questionAttachments.length, 1)
   assert.equal(activeDialog.questionAttachments[0].type, 'image')
+  activeDialog.conversationTitle = 'Conversation title'
+  activeDialog.turnDetails = { model: 'model-x', provider: 'provider-y', steps: 1, durationMs: 1000 }
   const shareView = renderDialog()
   const shareElement = findNode(shareView, node => node.props?.active === activeDialog)
   assert.equal(typeof shareElement?.type, 'function')
   const shareContent = shareElement.type(shareElement.props)
   assert.ok(Array.from(visibleText(shareContent)).includes('share.title'))
   assert.ok(Array.from(visibleText(shareContent)).includes('share.exportImage'))
+  assert.equal(findNode(shareContent, node => node.props?.id === 'dshcl-share-description'), undefined)
+  assert.equal(visibleText(shareContent).includes('share.description'), false)
+  const shareHeader = findNode(shareContent, node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-dialog-header'))
+  const shareOptions = findNode(shareHeader, node => node.props?.className === 'dshcl-share-options')
+  assert.ok(shareOptions)
+  assert.deepEqual(Array.from(visibleText(shareOptions)), [
+    'share.includeQuestion', 'share.showConversationTitle', 'share.showTurnDetails', 'share.rendering',
+  ])
+  assert.ok(source.includes('.dshcl-share-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;margin-top:8px}'))
+
+  activeDialog = null
+  const exportRegistration = registrations.find(item => item.key === 'plugins.detail.actions')
+  const exportTree = exportRegistration.value.component({
+    subject: { kind: 'bundle', pkg: { name: 'dsh-chatlike', installed: true } },
+    t: key => key,
+    dialog,
+  })
+  const exportAction = findNode(exportTree, node => node.type === 'button')
+  exportAction.props.onClick()
+  assert.equal(activeDialog.kind, 'exportVersionsConfirm')
+  const exportDialogView = renderDialog()
+  const exportDialogContent = findNode(exportDialogView, node => String(node.props?.className ?? '').split(' ').includes('dshcl-dialog'))
+  assert.equal(exportDialogContent.props.className.includes('dshcl-dialog-confirm'), true)
+  assert.equal(exportDialogContent.props.role, 'alertdialog')
+  assert.deepEqual(Array.from(visibleText(exportDialogContent)), [
+    'exportVersions.confirm.title', 'exportVersions.confirm.warning',
+    'dialog.cancel', 'exportVersions.confirm.confirm',
+  ])
+  const cancelExport = findNode(exportDialogView, node =>
+    node.type === 'button' && Array.isArray(node.children) && node.children.includes('dialog.cancel'))
+  cancelExport.props.onClick()
+  assert.equal(activeDialog, null)
+
+  exportAction.props.onClick()
+  assert.equal(activeDialog.kind, 'exportVersionsConfirm')
+  let finishExport
+  let exportSubmits = 0
+  activeDialog.submit = () => new Promise(resolve => {
+    exportSubmits += 1
+    finishExport = resolve
+  })
+  const exportConfirmView = renderDialog()
+  const confirmExport = findNode(exportConfirmView, node =>
+    node.type === 'button' && Array.isArray(node.children) && node.children.includes('exportVersions.confirm.confirm'))
+  confirmExport.props.onClick()
+  assert.equal(exportSubmits, 1)
+  assert.ok(activeDialog !== null)
+  finishExport()
+  await tick()
+  assert.equal(activeDialog, null)
+
 })
 
 test('edit dialog follows shortcuts.fixedCatalog send/newline entries live', () => {
@@ -2058,10 +2135,14 @@ test('plugin detail action is a manual export button with inline export results'
       register(options, component) { return { options, component } },
     },
   }
-  loaded.factory(() => react).apply(ctx)
+  const plugin = loaded.factory(() => react)
+  plugin.apply(ctx)
   const registration = registrations.find(item => item.key === 'plugins.detail.actions')
   assert.equal(registration.value.options.id, 'chatlike-export-versions')
   const component = registration.value.component
+  const injected = registration.value.options.inject()
+  const dialog = injected.dialog
+  assert.equal(typeof dialog.get, 'function')
   const subject = {
     kind: 'bundle',
     pkg: { name: 'dsh-chatlike', installed: true, enabled: true, availability: 'profile' },
@@ -2069,7 +2150,7 @@ test('plugin detail action is a manual export button with inline export results'
   const t = (key, params) => params === undefined ? key : `${key}:${JSON.stringify(params)}`
   const render = (value) => {
     cursor = 0
-    return component({ subject: value, t })
+    return component({ subject: value, t, dialog })
   }
   const findAll = (tree, predicate, found = []) => {
     if (tree === null || tree === undefined || typeof tree !== 'object') return found
@@ -2090,10 +2171,14 @@ test('plugin detail action is a manual export button with inline export results'
   let tree = render(subject)
   assert.deepEqual(button(tree).children, ['exportVersions.label'])
   assert.equal(requests.length, 0)
+  assert.equal(dialog.get(), null)
 
   responses.push({ ok: true, exported: [{ sessionId: 'a' }, { sessionId: 'b' }], skipped: 0 })
   button(tree).props.onClick()
-  await tick()
+  assert.equal(requests.length, 0)
+  assert.equal(dialog.get().kind, 'exportVersionsConfirm')
+  await dialog.get().submit()
+  dialog.set(null)
   tree = render(subject)
   assert.deepEqual(requests.at(-1), {
     url: '/dsh-chatlike/export-versions', method: 'POST', body: '{}',
@@ -2104,19 +2189,25 @@ test('plugin detail action is a manual export button with inline export results'
 
   responses.push({ ok: true, exported: [{ sessionId: 'a' }], skipped: 2 })
   button(tree).props.onClick()
-  await tick()
+  assert.equal(dialog.get().kind, 'exportVersionsConfirm')
+  await dialog.get().submit()
+  dialog.set(null)
   tree = render(subject)
   assert.equal(status(tree).children[0], 'exportVersions.doneSkipped:{"count":1,"skipped":2}')
 
   responses.push({ ok: true, exported: [], skipped: 0 })
   button(tree).props.onClick()
-  await tick()
+  assert.equal(dialog.get().kind, 'exportVersionsConfirm')
+  await dialog.get().submit()
+  dialog.set(null)
   tree = render(subject)
   assert.equal(status(tree).children[0], 'exportVersions.none')
 
   responses.push(new Error('offline'))
   button(tree).props.onClick()
-  await tick()
+  assert.equal(dialog.get().kind, 'exportVersionsConfirm')
+  await dialog.get().submit()
+  dialog.set(null)
   tree = render(subject)
   assert.equal(status(tree).props.role, 'alert')
   assert.equal(status(tree).children[0], 'exportVersions.error')
@@ -3165,6 +3256,16 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.ok(findAll(editorTree, node => node.props?.className === 'dshcl-inline-shell').length > 0)
   const toolbar = findAll(editorTree, node => node.props?.className === 'dshcl-inline-toolbar')[0]
   assert.ok(toolbar !== undefined)
+  const actionRow = findAll(editorTree, node => node.props?.className === 'dshcl-inline-actions')[0]
+  assert.ok(actionRow !== undefined)
+  assert.deepEqual(
+    findAll(actionRow, node => node.type === 'button').map(button => button.children[0]),
+    ['dialog.cancel', 'edit.save'],
+  )
+  assert.equal(findAll(toolbar, node => node.type === 'button').some(button =>
+    Array.isArray(button.children)
+    && (button.children.includes('dialog.cancel') || button.children.includes('edit.save'))), false)
+  assert.ok(source.includes('.dshcl-inline-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;width:100%}'))
   const imageAddButton = node => node.props?.className === 'dshcl-inline-tool dshcl-inline-image-add'
   assert.equal(findAll(editorTree, imageAddButton).length, 0)
   const experimental = plugin.__chatlikeEditor.uiPreferences

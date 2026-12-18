@@ -616,6 +616,7 @@ window.__ModuleLoader__.load({
       'error.nativeTimeoutKept': 'The native turn did not reach a terminal outcome in time. It remains on the conversation surface; refresh after it stops to materialize its branch version.',
       'error.treeInconsistent': 'The visible branch tree does not match the saved paths. Refresh the conversation and try again.',
       'composer.branchBusy': 'Updating branches or running direct regeneration. Wait for this operation to finish.',
+      'composer.continueBusy': 'Continuing the message; this may take a while.',
       'error.branchFlush': 'The version changed, but DSH could not confirm the session log was saved; it may revert after a reload.',
       'error.generationLost': 'The regenerated reply was not saved; the generation may have been interrupted.',
       'error.recoveryPending': 'An interrupted native regeneration could not be finished automatically. Refresh the conversation; if this persists, check the session log before making branch changes.',
@@ -654,17 +655,20 @@ window.__ModuleLoader__.load({
       'settings.reset.label': 'Restore default settings',
       'settings.reset.note': 'Resets only Chatlike’s settings. Conversations and branch history are not changed.',
       'settings.reset.error': 'Could not restore the defaults. Try again.',
-      'exportVersions.label': 'Export version conversations',
-      'exportVersions.description': 'Export every leaf version with branch history as an independent conversation. This does not uninstall the plugin.',
-      'exportVersions.busy': 'Exporting...',
-      'exportVersions.done': 'Exported {count} conversations',
-      'exportVersions.doneSkipped': 'Exported {count} conversations; skipped {skipped}',
-      'exportVersions.none': 'No version conversations to export',
-      'exportVersions.error': 'Could not export the version conversations. Try again.',
+      'exportVersions.label': 'Split all branch conversations',
+      'exportVersions.description': 'Split every leaf version with branch history into an independent conversation. This is irreversible and does not uninstall the plugin.',
+      'exportVersions.busy': 'Splitting...',
+      'exportVersions.done': 'Split into {count} conversations',
+      'exportVersions.doneSkipped': 'Split into {count} conversations; skipped {skipped}',
+      'exportVersions.none': 'No branch conversations to split',
+      'exportVersions.error': 'Could not split the branch conversations. Try again.',
+      'exportVersions.confirm.title': 'Split all branches into independent conversations?',
+      'exportVersions.confirm.warning': 'This action cannot be undone!',
+      'exportVersions.confirm.confirm': 'Confirm',
       'regenerateConfirm.title': 'Confirm regenerate?',
-      'regenerateConfirm.confirm': 'Regenerate',
+      'regenerateConfirm.confirm': 'Confirm',
       'continueConfirm.title': 'Start continuation?',
-      'continueConfirm.confirm': 'Start',
+      'continueConfirm.confirm': 'Confirm',
       'share.title': 'Share message',
       'share.description': 'Preview the current selected reply as an image. Reasoning and tool calls are not included.',
       'share.previewAlt': 'Share image preview',
@@ -854,6 +858,7 @@ window.__ModuleLoader__.load({
       'error.nativeTimeoutKept': '原生回合未在等待时间内结束；它会保留在对话表面，待停止后刷新以补建分支版本。',
       'error.treeInconsistent': '当前显示的分支路径与保存的分支树不一致，请刷新对话后重试。',
       'composer.branchBusy': '正在更新分支或直接重生成，请稍候。',
+      'composer.continueBusy': '正在续写消息，可能需要等待一段时间',
       'error.branchFlush': '版本已经切换，但无法确认会话日志已写入磁盘；刷新后可能回退。',
       'error.generationLost': '重新生成的结果没有保存；生成过程可能被中断。',
       'error.recoveryPending': '一次中断的原生重新生成未能自动完成恢复。请刷新对话；如果仍然存在，先检查会话日志再进行分支操作。',
@@ -892,17 +897,20 @@ window.__ModuleLoader__.load({
       'settings.reset.label': '恢复默认设置',
       'settings.reset.note': '只恢复 Chatlike 的设置，不会改动对话内容或分支历史。',
       'settings.reset.error': '无法恢复默认设置，请重试。',
-      'exportVersions.label': '导出各版本会话',
-      'exportVersions.description': '把带版本历史的每个分支叶子版本导出成独立会话。不会卸载插件。',
-      'exportVersions.busy': '正在导出…',
-      'exportVersions.done': '已导出 {count} 个会话',
-      'exportVersions.doneSkipped': '已导出 {count} 个会话，跳过 {skipped} 个',
-      'exportVersions.none': '没有可导出的版本会话',
-      'exportVersions.error': '导出失败，请重试。',
+      'exportVersions.label': '拆分所有分支会话',
+      'exportVersions.description': '把带版本历史的每个分支叶子版本拆分成独立会话。此操作不可逆，且不会卸载插件。',
+      'exportVersions.busy': '正在拆分…',
+      'exportVersions.done': '已拆分为 {count} 个独立会话',
+      'exportVersions.doneSkipped': '已拆分为 {count} 个独立会话，跳过 {skipped} 个',
+      'exportVersions.none': '没有可拆分的分支会话',
+      'exportVersions.error': '拆分失败，请重试。',
+      'exportVersions.confirm.title': '确认拆分所有分支为独立会话？',
+      'exportVersions.confirm.warning': '此操作不可逆！',
+      'exportVersions.confirm.confirm': '确认',
       'regenerateConfirm.title': '确认重新生成？',
-      'regenerateConfirm.confirm': '确认重新生成',
+      'regenerateConfirm.confirm': '确认',
       'continueConfirm.title': '确认开始续写？',
-      'continueConfirm.confirm': '开始',
+      'continueConfirm.confirm': '确认',
       'share.title': '分享消息',
       'share.description': '把当前选中的回答版本生成为图片并预览；不包含思考过程和工具调用。',
       'share.previewAlt': '分享图片预览',
@@ -1016,6 +1024,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-dialog-close[aria-disabled="true"]{opacity:.45;cursor:default}
 .dshcl-dialog p{margin:0 0 10px;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-secondary)}
 .dshcl-dialog p.dshcl-warning{color:var(--dsw-alias-state-error-primary)}
+.dshcl-dialog p.dshcl-export-confirm-warning{margin-bottom:0;font-size:12px;line-height:1.5}
+.dshcl-dialog-confirm{width:fit-content;max-width:min(560px,100%)}
+.dshcl-dialog-confirm h2,.dshcl-dialog-confirm p{text-align:center}
+.dshcl-dialog-confirm .dshcl-dialog-footer{justify-content:center}
 .dshcl-dialog textarea{box-sizing:border-box;width:100%;min-height:160px;resize:vertical;margin:4px 0 0;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:1.55}
 .dshcl-dialog textarea:focus{outline:none;border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 25%,transparent)}
 .dshcl-delete-options{display:grid;gap:8px;margin:8px 0 12px;padding:10px 12px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;min-width:0}
@@ -1032,7 +1044,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-share-dialog-content{display:flex;flex-direction:column;min-width:0}
 .dshcl-share-header{margin-bottom:14px}
 .dshcl-share-header h2{margin:0}
-.dshcl-share-description{margin:4px 0 0!important;font-size:12px!important;line-height:1.6!important}
+.dshcl-share-header-main{flex:1 1 auto;min-width:0}
 .dshcl-share-stage{position:relative;display:flex;align-items:flex-start;justify-content:center;box-sizing:border-box;min-height:200px;max-height:min(54vh,560px);overflow:auto;overscroll-behavior:contain;padding:18px;border-radius:12px;background:var(--dsw-alias-interactive-bg-hover)}
 .dshcl-share-card{box-sizing:border-box;display:flex;flex:none;flex-direction:column;gap:20px;width:760px;min-width:760px;padding:28px 24px 24px;border:1px solid var(--dsw-alias-border-l1);border-radius:18px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-soft);font-family:var(--dsw-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .dshcl-share-context{display:flex;flex-direction:column;gap:3px;min-width:0;padding-bottom:14px;border-bottom:.5px solid var(--dsw-alias-border-l2)}
@@ -1082,7 +1094,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-share-card .dshcl-share-answer .dshcl-inline-image-node{max-width:100%;height:auto}
 .dshcl-share-plain{white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-markdown-base)}
 .dshcl-share-image{display:block;flex:none;width:760px;max-width:100%;height:auto;border-radius:18px}
-.dshcl-share-options{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;min-height:28px;margin-top:10px}
+.dshcl-share-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;margin-top:8px}
 .dshcl-share-option{display:inline-flex;align-items:center;gap:7px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;cursor:pointer;user-select:none}
 .dshcl-share-option input{width:16px;height:16px;margin:0;accent-color:var(--dsw-alias-brand-primary)}
 .dshcl-share-option input:disabled{cursor:default;opacity:.55}
@@ -1108,6 +1120,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-inline-request-input{flex:1 1 130px;min-width:100px;box-sizing:border-box;height:28px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;outline:none}
 .dshcl-inline-request-input:focus{border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 20%,transparent)}
 .dshcl-inline-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:3px 4px;box-sizing:border-box;width:100%;padding:5px 6px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
+.dshcl-inline-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;width:100%}
 .dshcl-inline-tool{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;user-select:none}
 .dshcl-inline-tool:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshcl-inline-tool:disabled{opacity:.45;cursor:default}
@@ -4625,15 +4638,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             title: mode === 'visual' ? t('editor.source') : t('editor.visual'),
             onClick: toggleSource,
           }, mode === 'visual' ? t('editor.source') : t('editor.visual')),
+        ),
+        h('div', { className: 'dshcl-inline-actions', role: 'group' },
+          h('button', {
+            type: 'button', className: 'dshcl-inline-tool', disabled: busy,
+            onClick: () => { cancelRef.current?.() },
+          }, t('dialog.cancel')),
           h('button', {
             type: 'button', className: 'dshcl-inline-tool dshcl-inline-tool-primary',
             disabled: busy || (inputRequest !== null && inputRequest.contextKey === undefined),
             onClick: () => { void saveRef.current?.() },
           }, busy ? t('edit.saving') : t('edit.save')),
-          h('button', {
-            type: 'button', className: 'dshcl-inline-tool', disabled: busy,
-            onClick: () => { cancelRef.current?.() },
-          }, t('dialog.cancel')),
         ),
         tableTools.length > 0
           ? h('div', { className: 'dshcl-inline-subtoolbar', role: 'group', 'aria-label': t('editor.tableGroup') },
@@ -5182,6 +5197,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const lastGenerationError = useRef(null)
       const nativePending = state.generation?.pending === true && state.generation?.mode === 'native'
       const generationPending = state.generation?.pending === true
+      const continuationPending = generationPending && state.generation?.continuation === true
       // Native regeneration runs on the ordinary DSH agent loop, which already
       // supports the stock busy composer (queue or steer). Leave the input,
       // permission picker, attachment button, and Stop control to DSH. Only a
@@ -5189,9 +5205,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       // fallback, which bypasses that loop, needs the temporary block.
       const composerBusyReason = nativePending
         ? undefined
-        : generationPending || state.pending !== null
-          ? t('composer.branchBusy')
-          : undefined
+        : continuationPending
+          ? t('composer.continueBusy')
+          : generationPending || state.pending !== null
+            ? t('composer.branchBusy')
+            : undefined
 
       useEffect(() => {
         if (typeof document === 'undefined') return undefined
@@ -6173,11 +6191,47 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               t,
             }),
       ))
+      const shareOptions = h('div', { className: 'dshcl-share-options' },
+        hasQuestion
+          ? h('label', { className: 'dshcl-share-option' },
+            h('input', {
+              type: 'checkbox',
+              checked: includeQuestion,
+              disabled: rendering || exporting,
+              onChange: changeIncludeQuestion,
+            }),
+            h('span', null, t('share.includeQuestion')),
+          )
+          : null,
+        hasConversationTitle
+          ? h('label', { className: 'dshcl-share-option' },
+            h('input', {
+              type: 'checkbox',
+              checked: showConversationTitle,
+              disabled: rendering || exporting,
+              onChange: changeShowConversationTitle,
+            }),
+            h('span', null, t('share.showConversationTitle')),
+          )
+          : null,
+        hasTurnDetailText
+          ? h('label', { className: 'dshcl-share-option' },
+            h('input', {
+              type: 'checkbox',
+              checked: showTurnDetails,
+              disabled: rendering || exporting,
+              onChange: changeShowTurnDetails,
+            }),
+            h('span', null, t('share.showTurnDetails')),
+          )
+          : null,
+        rendering ? h('span', { className: 'dshcl-share-status', role: 'status' }, t('share.rendering')) : null,
+      )
       return h('div', { className: 'dshcl-share-dialog-content' },
         h('div', { className: 'dshcl-dialog-header dshcl-share-header' },
-          h('div', null,
+          h('div', { className: 'dshcl-share-header-main' },
             h('h2', { id: 'dshcl-dialog-title' }, t('share.title')),
-            h('p', { id: 'dshcl-share-description', className: 'dshcl-share-description' }, t('share.description')),
+            shareOptions,
           ),
           h('button', {
             type: 'button',
@@ -6202,42 +6256,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             src: previewUrl,
             alt: t('share.previewAlt'),
           }),
-        ),
-        h('div', { className: 'dshcl-share-options' },
-          hasQuestion
-            ? h('label', { className: 'dshcl-share-option' },
-              h('input', {
-                type: 'checkbox',
-                checked: includeQuestion,
-                disabled: rendering || exporting,
-                onChange: changeIncludeQuestion,
-              }),
-              h('span', null, t('share.includeQuestion')),
-            )
-            : null,
-          hasConversationTitle
-            ? h('label', { className: 'dshcl-share-option' },
-              h('input', {
-                type: 'checkbox',
-                checked: showConversationTitle,
-                disabled: rendering || exporting,
-                onChange: changeShowConversationTitle,
-              }),
-              h('span', null, t('share.showConversationTitle')),
-            )
-            : null,
-          hasTurnDetailText
-            ? h('label', { className: 'dshcl-share-option' },
-              h('input', {
-                type: 'checkbox',
-                checked: showTurnDetails,
-                disabled: rendering || exporting,
-                onChange: changeShowTurnDetails,
-              }),
-              h('span', null, t('share.showTurnDetails')),
-            )
-            : null,
-          rendering ? h('span', { className: 'dshcl-share-status', role: 'status' }, t('share.rendering')) : null,
         ),
         error === null ? null : h('p', { id: 'dshcl-share-error', className: 'dshcl-error', role: 'alert' }, error),
         h('div', { className: 'dshcl-dialog-footer dshcl-share-footer' },
@@ -6426,6 +6444,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         })
       }
 
+      const confirmExportVersions = async () => {
+        if (busy || active?.kind !== 'exportVersionsConfirm') return
+        setBusy(true)
+        setError(null)
+        try {
+          await active.submit()
+          dialog.set(null)
+        } catch (submitError) {
+          setError(localizedError(submitError, t))
+          setBusy(false)
+        }
+      }
+
       const onTextKeyDown = (event) => {
         if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
         if (matchesFixedShortcut(event, shortcuts.send)) {
@@ -6549,6 +6580,29 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }, t('continueConfirm.confirm')),
           ),
         )
+      } else if (active?.kind === 'exportVersionsConfirm') {
+        body = h(React.Fragment, null,
+          h('h2', { id: 'dshcl-dialog-title' }, t('exportVersions.confirm.title')),
+          h('p', { id: 'dshcl-export-confirm-warning', className: 'dshcl-warning dshcl-export-confirm-warning' },
+            t('exportVersions.confirm.warning')),
+          error === null ? null : h('p', { id: 'dshcl-dialog-error', className: 'dshcl-error', role: 'alert' }, error),
+          h('div', { className: 'dshcl-dialog-footer' },
+            h('button', {
+              type: 'button',
+              ref: cancelRef,
+              className: 'dshcl-btn dshcl-btn-secondary',
+              'aria-disabled': busy ? 'true' : undefined,
+              onClick: close,
+            }, t('dialog.cancel')),
+            h('button', {
+              type: 'button',
+              className: 'dshcl-btn dshcl-btn-danger',
+              disabled: busy,
+              'aria-disabled': busy ? 'true' : undefined,
+              onClick: () => { void confirmExportVersions() },
+            }, busy ? t('exportVersions.busy') : t('exportVersions.confirm.confirm')),
+          ),
+        )
       } else if (active?.kind === 'share') {
         body = h(ShareDialog, { key: active.messageId, active, close, t })
       } else if (active?.kind === 'delete') {
@@ -6641,14 +6695,22 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           ? [
             error === null ? null : 'dshcl-dialog-error',
           ].filter(Boolean).join(' ') || undefined
+          : active?.kind === 'exportVersionsConfirm'
+            ? [
+              'dshcl-export-confirm-warning',
+              error === null ? null : 'dshcl-dialog-error',
+            ].filter(Boolean).join(' ')
           : active?.kind === 'share'
-            ? 'dshcl-share-description'
+            ? undefined
         : active?.kind === 'edit'
           ? [
             editCaution === null ? null : 'dshcl-edit-caution',
             error === null ? null : 'dshcl-dialog-error',
           ].filter(Boolean).join(' ') || undefined
           : undefined
+      const centeredConfirmation = active?.kind === 'regenerateConfirm'
+        || active?.kind === 'continueConfirm'
+        || active?.kind === 'exportVersionsConfirm'
 
       return h(React.Fragment, null,
         h('style', { 'data-dshcl-style': '1' }, CSS),
@@ -6659,8 +6721,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           },
         }, h('div', {
           ref: dialogRef,
-          className: active?.kind === 'share' ? 'dshcl-dialog dshcl-share-dialog' : 'dshcl-dialog',
-          role: active?.kind === 'delete' ? 'alertdialog' : 'dialog',
+          className: active?.kind === 'share'
+            ? 'dshcl-dialog dshcl-share-dialog'
+            : centeredConfirmation ? 'dshcl-dialog dshcl-dialog-confirm' : 'dshcl-dialog',
+          role: active?.kind === 'delete' || active?.kind === 'exportVersionsConfirm' ? 'alertdialog' : 'dialog',
           'aria-modal': 'true',
           'aria-labelledby': 'dshcl-dialog-title',
           'aria-describedby': describedBy,
@@ -6871,37 +6935,44 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
-    function ExportVersionsButton({ subject, t }) {
+    function ExportVersionsButton({ subject, t, dialog }) {
       const target = subject?.kind === 'bundle'
         && subject.pkg?.name === SETTINGS_NAMESPACE
         && subject.pkg?.installed === true
       const [busy, setBusy] = useState(false)
       const [result, setResult] = useState(null)
       if (!target) return null
-      const run = () => {
+      const run = async () => {
         if (busy) return
         setBusy(true)
         setResult(null)
-        requestJson('/export-versions', {
-          method: 'POST',
-          body: '{}',
-        })
-          .then((answer) => {
-            const count = Array.isArray(answer.exported) ? answer.exported.length : 0
-            const skipped = Number.isSafeInteger(answer.skipped) ? answer.skipped : 0
-            if (count === 0 && skipped === 0) {
-              setResult({ tone: 'status', key: 'exportVersions.none' })
-            } else if (skipped > 0) {
-              setResult({ tone: 'status', key: 'exportVersions.doneSkipped', params: { count, skipped } })
-            } else {
-              setResult({ tone: 'status', key: 'exportVersions.done', params: { count } })
-            }
-            setBusy(false)
+        try {
+          const answer = await requestJson('/export-versions', {
+            method: 'POST',
+            body: '{}',
           })
-          .catch(() => {
-            setResult({ tone: 'error', key: 'exportVersions.error' })
-            setBusy(false)
-          })
+          const count = Array.isArray(answer.exported) ? answer.exported.length : 0
+          const skipped = Number.isSafeInteger(answer.skipped) ? answer.skipped : 0
+          if (count === 0 && skipped === 0) {
+            setResult({ tone: 'status', key: 'exportVersions.none' })
+          } else if (skipped > 0) {
+            setResult({ tone: 'status', key: 'exportVersions.doneSkipped', params: { count, skipped } })
+          } else {
+            setResult({ tone: 'status', key: 'exportVersions.done', params: { count } })
+          }
+        } catch {
+          setResult({ tone: 'error', key: 'exportVersions.error' })
+        } finally {
+          setBusy(false)
+        }
+      }
+      const ask = () => {
+        if (busy) return
+        if (dialog !== undefined && dialog !== null && typeof dialog.set === 'function') {
+          dialog.set({ kind: 'exportVersionsConfirm', submit: run })
+        } else {
+          void run()
+        }
       }
       return h('div', { className: 'dshcl-export-action' },
         h('button', {
@@ -6909,7 +6980,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           className: 'dshcl-btn dshcl-btn-secondary dshcl-export-button',
           title: t('exportVersions.description'),
           disabled: busy,
-          onClick: run,
+          onClick: ask,
         }, busy ? t('exportVersions.busy') : t('exportVersions.label')),
         result === null ? null : h('span', {
           className: `dshcl-export-status${result.tone === 'error' ? ' dshcl-export-error' : ''}`,
@@ -7234,7 +7305,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           id: 'chatlike-export-versions',
           order: 0,
           locale: NS,
-          inject: () => ({}),
+          inject: () => ({ dialog: dialogStore }),
         }, ExportVersionsButton),
       )
     }
