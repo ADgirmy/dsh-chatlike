@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 — 2026-12-18
+
+### 中文
+- **续写回答。** 回答操作栏新增“续写”：把当前回答版本的完整 content 作为 assistant 前缀继续生成，不插入“继续”用户消息；流式 reasoning／text 直接接到末尾同类型 block，结果保存为新的 branch2（kind 为 continue），原版本不变。未完成的 tool-call 不进入前缀或新版本；已完成的 tool-call 会连同匹配的 tool result 一起发送。 续写期间新增的 reasoning 会合回已有 reasoning block 或放在 text 前，不会把文本拆成多个区块，让续写后的回答仍可编辑和重新生成。 续写完成前会先通知页面隐藏将被替换的旧行，再提交路径切换，避免完成时在下方闪出相同的重放消息。 续写期间输入框的发送按钮会被同款停止按钮覆盖；停止后续写的部分内容会保留为新的未完成版本。 设置中新增“续写前确认”：开启后点击续写先显示“确认开始续写？”，可选“取消”或“开始”。
+- **分享回答为图片。** 回答操作栏新增“分享”按钮，打开带实际 PNG 预览的分享窗口；可勾选“包含提问”并导出图片。分享图优先直接克隆 DSH 已渲染的回答 DOM，和原生聊天排版一致（保留公式、脚注等完整 Markdown）；不可用时回退到内嵌 Tiptap。图片由内嵌的 html-to-image 生成。提问显示为 DSH 原生气泡并支持图片／文件附件，回答排版向 DSH Markdown 的字体与间距 token 对齐。分享窗口还新增“显示会话标题”和“显示本轮详情”复选框，在用户气泡上方显示会话标题及模型、耗时、步数（并尽可能带工具调用、子代理、token 用量）；续写、编辑、未完成等非 DSH 原生回合不提供详情。
+
+### English
+- **Continue reply.** A Continue action sends the complete current reply content as an assistant prefix, with no synthetic “continue” user prompt; streamed reasoning/text joins the trailing same-type block and the result is saved as a new branch2 with kind continue. Unresolved tool calls are dropped from the prefix/new version, while completed tool calls carry their matching tool results. New reasoning is merged into the existing reasoning block (or placed before the text), keeping one editable text region after a continuation. Before committing the final path switch, the page now gets a state read that hides the rows about to be replaced, removing the duplicate replay message that flashed below. While a continuation runs, the composer Send button is covered by the matching Stop button; stopping preserves the partial continuation as a new unfinished version. A new “Confirm before continuing” setting shows a Start-continuation? dialog with Cancel and Start before the request is sent.
+- **Share a reply as an image.** A Share action in the reply bar opens a dialog with an actual PNG preview, an Include question option, and an Export image action. The card preferentially clones DSH’s already-rendered answer DOM so the result matches the native transcript (including math and footnotes); it falls back to the bundled Tiptap renderer only when that snapshot is unavailable. PNG export uses the bundled html-to-image runtime. Prompt rows follow DSH’s native bubble and show image/file attachments; answer typography follows DSH Markdown tokens. The dialog also offers Show conversation title and Show turn details checkboxes above the user bubble, including model, duration, steps and any available tool-call, subagent and token counts; non-native flows such as continuation and edit do not offer turn details.
+
+
 ## 1.1.0 — 2026-12-18
 
 ### 中文
@@ -13,6 +24,7 @@
 - **本地文件链接。** 视觉编辑器接受 DSH 风格的本地文件链接（相对路径、盘符与反斜杠路径、行号后缀、百分号转义及含空格路径），Tiptap 的链接校验与编辑表单使用同一规则。
 - **代码块与表格显示。** 编辑区内的代码块显示来自围栏 info string 的语言标题与复制按钮，表格采用 DSH Markdown 的字号、分隔线和宽表滚动样式；对应的围栏语言与表格对齐仍正常往返 Markdown。
 - 更新第三方声明与完整行为参考；166 个逻辑／路由／Client 模块测试和 13 个真实 DSH 契约检查通过。
+
 
 ### English
 

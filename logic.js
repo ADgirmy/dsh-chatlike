@@ -29,7 +29,7 @@ const EXPLICIT_TURN_TYPES = new Set([
   'tool/call', 'tool/result',
 ])
 
-const BRANCH2_KINDS = new Set(['original', 'edit', 'regenerate', 'copy', 'unfinished'])
+const BRANCH2_KINDS = new Set(['original', 'edit', 'regenerate', 'continue', 'copy', 'unfinished'])
 
 /** A planning failure with a small machine-readable code. */
 export class LogicError extends Error {
@@ -561,6 +561,63 @@ export function replaceTextContent(content, text) {
   }
   if (count === 1) return source.map(block => (block?.type === 'text' ? { ...block, text } : block))
   return [...source, { type: 'text', text }]
+}
+
+/**
+ * Build the assistant prefix for a continuation request. All content blocks
+ * are retained in order, except tool calls whose id has no leading tool
+ * result after this assistant message. A retained tool call is followed by
+ * its result message by the caller.
+ */
+export function continuationPrefixBlocks(content, completedToolCallIds) {
+  if (!Array.isArray(content)) return undefined
+  return content.filter(block => {
+    if (block?.type !== 'tool-call') return true
+    const id = typeof block.id === 'string'
+      ? block.id
+      : (typeof block.callId === 'string' ? block.callId : undefined)
+    return id !== undefined && completedToolCallIds?.has(id) === true
+  }).map(block => structuredClone(block))
+}
+
+/**
+ * Append newly streamed continuation blocks without inserting any separator.
+ * Text joins the existing text block and reasoning joins the existing
+ * reasoning block, so the continued answer still has one editable text region
+ * (new reasoning goes before the first text block when none exists yet).
+ * Other block kinds append in stream order.
+ */
+export function appendContinuationBlocks(content, addition) {
+  if (!Array.isArray(content) || !Array.isArray(addition)) return undefined
+  const next = content.map(block => structuredClone(block))
+  for (const block of addition) {
+    if (block === null || typeof block !== 'object' || typeof block.type !== 'string') continue
+    if (block.type === 'reasoning' && typeof block.text === 'string') {
+      let target = -1
+      for (let index = next.length - 1; index >= 0; index -= 1) {
+        if (next[index]?.type === 'reasoning') { target = index; break }
+      }
+      if (target >= 0) {
+        next[target] = { ...next[target], text: String(next[target].text ?? '') + block.text }
+      } else {
+        const textIndex = next.findIndex(candidate => candidate?.type === 'text')
+        const inserted = structuredClone(block)
+        if (textIndex >= 0) next.splice(textIndex, 0, inserted)
+        else next.push(inserted)
+      }
+      continue
+    }
+    if (block.type === 'text' && typeof block.text === 'string') {
+      if (next[next.length - 1]?.type === 'text') {
+        next[next.length - 1] = { ...next[next.length - 1], text: String(next[next.length - 1].text ?? '') + block.text }
+      } else {
+        next.push(structuredClone(block))
+      }
+      continue
+    }
+    next.push(structuredClone(block))
+  }
+  return next
 }
 
 /**

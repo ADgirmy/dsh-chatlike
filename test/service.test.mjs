@@ -1197,6 +1197,7 @@ test('state lists branchable prompts and their closing replies', async () => {
   assert.equal(result.json.messages.a1.canDelete, true)
   assert.equal(result.json.messages.a1.hasAnswer, true)
   assert.equal(result.json.messages.a1.answerVersionCount, 1)
+  assert.equal(result.json.messages.a1.branchKind, 'original')
   assert.deepEqual(result.json.messages.a1.branch2, { index: 1, total: 1 })
   assert.deepEqual(result.json.hiddenTurns, [])
   assert.equal(result.json.generation, null)
@@ -2219,6 +2220,251 @@ test('regenerate uses the active prefix and adds a branch2 without a new session
   assert.equal(harness.sourceSession.events.filter(item => item.type === 'turn/start').length, 3)
   const activeAssistant = harness.sourceSession.deriveMessages().filter(message => message.role === 'assistant').at(-1)
   assert.equal(activeAssistant.content[0].text, 'regenerated answer')
+})
+
+test('continue sends the selected assistant content as a prefix and saves a new branch2', async () => {
+  const harness = createHarness({
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.ok, true)
+  assert.equal(started.json.pending, true)
+  let finalizing
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const view = await getState(harness, 's1')
+    if (view.json.generation?.finalizing === true) { finalizing = view.json; break }
+    if (view.json.generation?.pending !== true) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  assert.ok(finalizing)
+  assert.equal(finalizing.generation.pending, true)
+  assert.equal(finalizing.messages.a2.text, 'second answer')
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a2.text, 'second answer continued')
+  assert.equal(finished.json.messages.a2.canEdit, true)
+  assert.equal(finished.json.messages.a2.canRegenerate, true)
+  assert.deepEqual(finished.json.messages.a2.branch2, { index: 2, total: 2 })
+  const record = harness.records.get('s1:9')
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'original')
+  assert.equal(record.branch1s[0].branch2s[0].text, 'second answer')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'continue')
+  assert.deepEqual(record.branch1s[0].branch2s[1].content, [
+    { type: 'text', text: 'second answer continued' },
+  ])
+  const call = harness.llmCalls[0]
+  assert.deepEqual(call.messages.map(message => String(message.id)), ['s', 'u1', 'a1', 'u2', 'a2'])
+  assert.equal(call.messages.at(-1).role, 'assistant')
+  assert.deepEqual(call.messages.at(-1).content, [{ type: 'text', text: 'second answer' }])
+  assert.equal(call.messages.filter(message => message.role === 'user').length, 2)
+})
+
+test('aborting a continuation keeps its partial reply as a new unfinished branch', async () => {
+  let markYielded
+  const yielded = new Promise((resolve) => { markYielded = resolve })
+  const harness = createHarness({
+    llm: request => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' partial' }
+      markYielded()
+      await new Promise((resolve) => {
+        if (request.signal?.aborted === true) resolve()
+        else request.signal?.addEventListener('abort', resolve, { once: true })
+      })
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+    })(),
+  })
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.state.generation.continuation, true)
+  await yielded
+  const stopped = await post(harness, 'continue-abort', { sessionId: 's1' })
+  assert.equal(stopped.status, 200)
+  assert.equal(stopped.json.ok, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'continuation-aborted')
+  assert.equal(finished.json.messages.a2.text, 'second answer partial')
+  assert.equal(finished.json.messages.a2.unfinished, true)
+  assert.deepEqual(finished.json.messages.a2.branch2, { index: 2, total: 2 })
+  const record = harness.records.get('s1:9')
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'original')
+  assert.equal(record.branch1s[0].branch2s[0].text, 'second answer')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[1].text, 'second answer partial')
+})
+
+test('aborting before any new continuation text still creates an unfinished version', async () => {
+  let markWaiting
+  const waiting = new Promise((resolve) => { markWaiting = resolve })
+  const harness = createHarness({
+    llm: request => (async function* chunks() {
+      markWaiting()
+      await new Promise((resolve) => {
+        if (request.signal?.aborted === true) resolve()
+        else request.signal?.addEventListener('abort', resolve, { once: true })
+      })
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+    })(),
+  })
+  await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  await waiting
+  await post(harness, 'continue-abort', { sessionId: 's1' })
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error.code, 'continuation-aborted')
+  assert.equal(finished.json.messages.a2.unfinished, true)
+  assert.equal(finished.json.messages.a2.text, 'second answer')
+  const record = harness.records.get('s1:9')
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'original')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[1].text, 'second answer')
+})
+
+test('a continuation that emits reasoning remains editable and regenerable', async () => {
+  const harness = createHarness({
+    llm: () => (async function* chunks() {
+      yield { type: 'reasoning-delta', index: 0, text: 'more thinking' }
+      yield { type: 'text-delta', index: 1, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a2.text, 'second answer continued')
+  assert.equal(finished.json.messages.a2.canEdit, true)
+  assert.equal(finished.json.messages.a2.canRegenerate, true)
+  assert.deepEqual(finished.json.messages.a2.content, [
+    { type: 'reasoning', text: 'more thinking' },
+    { type: 'text', text: 'second answer continued' },
+  ])
+})
+
+test('continue accepts a reasoning-only interrupted reply as its prefix', async () => {
+  const harness = createHarness({
+    events: fixtureEventsWithStoppedReply(),
+    llm: () => (async function* chunks() {
+      yield { type: 'reasoning-delta', index: 0, text: ' more thinking' }
+      yield { type: 'text-delta', index: 1, text: 'new answer' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.u3.unfinished, true)
+  assert.equal(before.json.messages.u3.canContinue, true)
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'u3' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  const call = harness.llmCalls[0]
+  assert.equal(call.messages.at(-1).role, 'assistant')
+  assert.deepEqual(call.messages.at(-1).content, [{ type: 'reasoning', text: 'partial reasoning' }])
+  const record = harness.records.get('s1:15')
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'continue')
+  assert.deepEqual(record.branch1s[0].branch2s[1].content, [
+    { type: 'reasoning', text: 'partial reasoning more thinking' },
+    { type: 'text', text: 'new answer' },
+  ])
+  assert.equal(record.branch1s[0].branch2s[1].text, 'new answer')
+  assert.ok(Object.values(finished.json.messages).some(message => message.role === 'assistant' && message.text === 'new answer'))
+})
+
+test('continue sends all content blocks, drops only unresolved tool calls, and carries completed tool results', async () => {
+  const events = [
+    ...fixtureEvents(),
+    event(13, 'turn/start', { turn: 3 }),
+    event(14, 'step/start', { turn: 3, step: 1 }),
+    event(15, 'user/message', {
+      id: 'u3', role: 'user', content: [{ type: 'text', text: 'mixed prompt' }], source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(16, 'assistant/message', {
+      turn: 3, step: 1,
+      message: {
+        id: 'a3',
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'mixed reasoning' },
+          { type: 'text', text: 'mixed answer' },
+          { type: 'tool-call', id: 'call-complete', name: 'read', arguments: '{"path":"a"}' },
+          { type: 'tool-call', id: 'call-partial', name: 'write', arguments: '{"path":' },
+        ],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(17, 'tool/result', {
+      turn: 3, step: 1,
+      message: {
+        id: 'result-1', role: 'tool', content: [{ type: 'text', text: 'tool result text' }],
+        source: { kind: 'tool', callId: 'call-complete', name: 'read' }, toolCallId: 'call-complete',
+      },
+    }, { surfaceOp: 'append' }),
+    event(18, 'step/end', { turn: 3, step: 1 }),
+    event(19, 'turn/end', { turn: 3, reason: { kind: 'completed' } }),
+  ]
+  const harness = createHarness({
+    events,
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued after tool' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.a3.canContinue, true)
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a3' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  const call = harness.llmCalls[0]
+  assert.equal(call.messages.at(-2).id, 'a3')
+  assert.deepEqual(call.messages.at(-2).content, [
+    { type: 'reasoning', text: 'mixed reasoning' },
+    { type: 'text', text: 'mixed answer' },
+    { type: 'tool-call', id: 'call-complete', name: 'read', arguments: '{"path":"a"}' },
+  ])
+  assert.equal(call.messages.at(-1).role, 'tool')
+  assert.equal(call.messages.at(-1).toolCallId, 'call-complete')
+  const record = harness.records.get('s1:15')
+  const continued = record.branch1s[0].branch2s.at(-1)
+  assert.equal(continued.kind, 'continue')
+  assert.deepEqual(continued.content, [
+    { type: 'reasoning', text: 'mixed reasoning' },
+    { type: 'text', text: 'mixed answer' },
+    { type: 'tool-call', id: 'call-complete', name: 'read', arguments: '{"path":"a"}' },
+    { type: 'text', text: ' continued after tool' },
+  ])
+})
+
+test('a failed continuation preserves its partial stream as a new unfinished branch', async () => {
+  const harness = createHarness({
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' partial continuation' }
+      throw new Error('stream broke')
+    })(),
+  })
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'continuation-failed')
+  const record = harness.records.get('s1:9')
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'original')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[1].text, 'second answer partial continuation')
+  assert.deepEqual(record.branch1s[0].branch2s[1].content, [
+    { type: 'text', text: 'second answer partial continuation' },
+  ])
 })
 
 test('direct regeneration of an earlier turn hides its descendant path', async () => {
@@ -3904,6 +4150,8 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/attachment',
     '/dsh-chatlike/branch1',
     '/dsh-chatlike/branch2',
+    '/dsh-chatlike/continue',
+    '/dsh-chatlike/continue-abort',
     '/dsh-chatlike/delete',
     '/dsh-chatlike/edit',
     '/dsh-chatlike/export-versions',
@@ -4908,6 +5156,10 @@ test('Chatlike settings are validated volatile values with safe image-mapping de
   assert.equal(selected.confirmRegenerate.get(), false)
   assert.equal(Config({ confirmRegenerate: true }).confirmRegenerate.get(), true)
   assert.throws(() => Config({ confirmRegenerate: 'yes' }))
+  assert.equal(typeof selected.confirmContinue.get, 'function')
+  assert.equal(selected.confirmContinue.get(), false)
+  assert.equal(Config({ confirmContinue: true }).confirmContinue.get(), true)
+  assert.throws(() => Config({ confirmContinue: 'yes' }))
   assert.equal(typeof selected.assistantImageTextEnabled.get, 'function')
   assert.equal(selected.assistantImageTextEnabled.get(), true)
   assert.equal(Config({ assistantImageTextEnabled: false }).assistantImageTextEnabled.get(), false)

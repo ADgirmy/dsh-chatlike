@@ -1,6 +1,6 @@
 {
   "name": "dsh-chatlike",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "adgirmy",
   "license": "MIT",
   "homepage": "https://github.com/ADgirmy/dsh-chatlike#readme",
@@ -23,7 +23,8 @@
   "type": "module",
   "main": "./index.js",
   "scripts": {
-    "build:editor-runtime": "node scripts/build-editor-runtime.mjs"
+    "build:editor-runtime": "node scripts/build-editor-runtime.mjs",
+    "build:share-runtime": "node scripts/build-share-runtime.mjs"
   },
   "exports": {
     ".": "./index.js",
@@ -77,6 +78,7 @@
     "@tiptap/extension-task-list": "3.35.2",
     "@tiptap/starter-kit": "3.35.2",
     "esbuild": "0.28.2",
+    "html-to-image": "1.11.13",
     "katex": "0.18.10"
   }
 }

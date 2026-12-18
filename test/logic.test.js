@@ -7,6 +7,7 @@ import {
   activeBranch2Of,
   addBranch1,
   addBranch2,
+  appendContinuationBlocks,
   answerAnchorOfTurn,
   ASSISTANT_IMAGE_MODEL_PLACEHOLDER,
   assistantEditableRegion,
@@ -14,6 +15,7 @@ import {
   buildVariantRecordData,
   buildVisibilityRecordData,
   closingAssistantOfTurn,
+  continuationPrefixBlocks,
   createExchangeRecord,
   deleteTurnsCarrier,
   extractText,
@@ -286,6 +288,45 @@ test('the assistant editor owns one contiguous text/image region and replaces on
     { type: 'reasoning', text: 'think' },
     { type: 'image', attachment: { attachmentId: 'only' } },
   ]), undefined)
+})
+
+test('continuation keeps completed content, drops unresolved tool calls, and appends without separators', () => {
+  const content = [
+    { type: 'reasoning', text: 'thinking' },
+    { type: 'text', text: 'body' },
+    { type: 'tool-call', id: 'call-complete', name: 'read', arguments: '{}' },
+    { type: 'tool-call', id: 'call-open', name: 'write', arguments: '{' },
+  ]
+  const prefix = continuationPrefixBlocks(content, new Set(['call-complete']))
+  assert.deepEqual(prefix, [
+    { type: 'reasoning', text: 'thinking' },
+    { type: 'text', text: 'body' },
+    { type: 'tool-call', id: 'call-complete', name: 'read', arguments: '{}' },
+  ])
+  assert.equal(content.length, 4)
+  assert.deepEqual(appendContinuationBlocks([
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'body' },
+  ], [
+    { type: 'text', text: ' continuation' },
+    { type: 'reasoning', text: 'more' },
+  ]), [
+    { type: 'reasoning', text: 'thinkmore' },
+    { type: 'text', text: 'body continuation' },
+  ])
+  assert.deepEqual(appendContinuationBlocks([
+    { type: 'reasoning', text: 'think' },
+  ], [
+    { type: 'reasoning', text: ' more' },
+    { type: 'text', text: 'answer' },
+  ]), [
+    { type: 'reasoning', text: 'think more' },
+    { type: 'text', text: 'answer' },
+  ])
+  assert.deepEqual(continuationPrefixBlocks([
+    { type: 'reasoning', text: 'only reasoning' },
+    { type: 'tool-call', callId: 'legacy-tool' },
+  ], new Set()), [{ type: 'reasoning', text: 'only reasoning' }])
 })
 
 test('assistant image blocks are projected to [image] text only for model requests', () => {

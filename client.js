@@ -418,6 +418,10 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
                     please report what input caused this bug`);return n=n.slice(1,-1),{type:"verb",mode:"text",body:n,star:i}}Object.prototype.hasOwnProperty.call(E1,t[0])&&!ve[this.mode][t[0]]&&(this.settings.strict&&this.mode==="math"&&this.settings.reportNonstrict("unicodeTextInMathMode",'Accented Unicode text character "'+t[0]+'" used in math mode',e),t=E1[t[0]]+t.slice(1));var s=Kb.exec(t);s&&(t=t.substring(0,s.index),t==="i"?t="ı":t==="j"&&(t="ȷ"));var o;if(ve[this.mode][t]){this.settings.strict&&this.mode==="math"&&xc.includes(t)&&this.settings.reportNonstrict("unicodeTextInMathMode",'Latin-1/Unicode text character "'+t[0]+'" used in math mode',e);var a=ve[this.mode][t].group,l=st.range(e),c;nb(a)?c={type:"atom",mode:this.mode,family:a,loc:l,text:t}:c={type:a,mode:this.mode,loc:l,text:t},o=c}else if(t.charCodeAt(0)>=128)this.settings.strict&&(N1(t.charCodeAt(0))?this.mode==="math"&&this.settings.reportNonstrict("unicodeTextInMathMode",'Unicode text character "'+t[0]+'" used in math mode',e):this.settings.reportNonstrict("unknownSymbol",'Unrecognized Unicode character "'+t[0]+'"'+(" ("+t.charCodeAt(0)+")"),e)),o={type:"textord",mode:"text",loc:st.range(e),text:t};else return null;if(this.consume(),s)for(var u=0;u<s[0].length;u++){var d=s[0][u];if(!mc[d])throw new D("Unknown accent ' "+d+"'",e);var h=mc[d][this.mode]||mc[d].text;if(!h)throw new D("Accent "+d+" unsupported in "+this.mode+" mode",e);o={type:"accent",mode:this.mode,loc:st.range(e),label:h,isStretchy:!1,isShifty:!0,base:o}}return o}};fa.endOfExpression=new Set(["}","\\endgroup","\\end","\\right","&"]);var _c=function(e,t){if(!(typeof e=="string"||e instanceof String))throw new TypeError("KaTeX can only parse string typed expression");var n=new fa(e,t);delete n.gullet.macros.current["\\df@tag"];var i=n.parse();if(delete n.gullet.macros.current["\\current@color"],delete n.gullet.macros.current["\\color"],n.gullet.macros.get("\\df@tag")){if(!t.displayMode)throw new D("\\tag works only in display equations");i=[{type:"tag",mode:"text",body:i,tag:n.subparse([new ut("\\df@tag")])}]}return i},v4=function(e,t,n){t.textContent="";var i=Yc(e,n).toNode();t.appendChild(i)};typeof document<"u"&&document.compatMode!=="CSS1Compat"&&(typeof console<"u"&&console.warn("Warning: KaTeX doesn't work in quirks mode. Make sure your website has a suitable doctype."),v4=function(){throw new D("KaTeX doesn't work in quirks mode.")});var _b=function(e,t){var n=Yc(e,t).toMarkup();return n},Yb=function(e,t){var n=new Gi(t);return _c(e,n)},b4=function(e,t,n){if(n.throwOnError||!(e instanceof D))throw e;var i=O(["katex-error"],[new rt(t)]);return i.setAttribute("title",e.toString()),i.setAttribute("style","color:"+n.errorColor),i},Yc=function(e,t){var n=new Gi(t);try{var i=_c(e,n);return Gv(i,e,n)}catch(s){return b4(s,e,n)}},Zb=function(e,t){var n=new Gi(t);try{var i=_c(e,n);return Jv(i,e,n)}catch(s){return b4(s,e,n)}},Qb="0.18.10",e9={Span:Rr,Anchor:Kn,SymbolNode:rt,SvgNode:Et,PathNode:jt,LineNode:Xi},Zc={version:Qb,render:v4,renderToString:_b,ParseError:D,SETTINGS_SCHEMA:gc,__parse:Yb,__renderToDomTree:Yc,__renderToHTMLTree:Zb,__setFontMetrics:Ev,__defineSymbol:p,__defineFunction:H,__defineMacro:x,__domTree:e9};var t9=oe.create({name:"blockMath",group:"block",atom:!0,addOptions(){return{onClick:void 0,katexOptions:void 0}},addAttributes(){return{latex:{default:"",parseHTML:r=>r.getAttribute("data-latex"),renderHTML:r=>({"data-latex":r.latex})}}},addCommands(){return{insertBlockMath:r=>({commands:e,editor:t})=>{let{latex:n,pos:i}=r;return n?e.insertContentAt(i??t.state.selection.from,{type:this.name,attrs:{latex:n}}):!1},deleteBlockMath:r=>({editor:e,tr:t})=>{var n;let i=(n=r?.pos)!==null&&n!==void 0?n:e.state.selection.$from.pos,s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.delete(i,i+s.nodeSize),!0)},updateBlockMath:r=>({editor:e,tr:t})=>{let n=r?.latex,i=r?.pos;i===void 0&&(i=e.state.selection.$from.pos);let s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.setNodeMarkup(i,this.type,{...s.attrs,latex:n??s.attrs.latex}),!0)}}},parseHTML(){return[{tag:'div[data-type="block-math"]'}]},renderHTML({HTMLAttributes:r}){return["div",Z(r,{"data-type":"block-math"})]},parseMarkdown:r=>({type:"blockMath",attrs:{latex:r.latex}}),renderMarkdown:r=>{var e;return["$$",((e=r.attrs)===null||e===void 0?void 0:e.latex)||"","$$"].join(`
 `)},markdownTokenizer:{name:"blockMath",level:"block",start:r=>r.indexOf("$$"),tokenize:r=>{let e=r.match(/^\$\$([^$]+)\$\$/);if(!e)return;let[t,n]=e;return{type:"blockMath",raw:t,latex:n.trim()}}},addInputRules(){return[new tr({find:/^\$\$\$([^$]+)\$\$\$$/,handler:({state:r,range:e,match:t})=>{let[,n]=t,{tr:i}=r,s=r.doc.resolve(e.from),o=this.type.create({latex:n}),a=s.depth>0&&s.parent.isTextblock&&e.from===s.start()&&e.to===s.end()&&s.node(-1).canReplaceWith(s.index(-1),s.indexAfter(-1),this.type)?{from:s.before(),to:s.after()}:e;i.replaceWith(a.from,a.to,o)}})]},addNodeView(){let{katexOptions:r}=this.options;return({node:e,getPos:t})=>{let n=document.createElement("div"),i=document.createElement("div");n.className="tiptap-mathematics-render",this.editor.isEditable&&n.classList.add("tiptap-mathematics-render--editable"),i.className="block-math-inner",n.dataset.type="block-math",n.setAttribute("data-latex",e.attrs.latex),n.appendChild(i);function s(){try{Zc.render(e.attrs.latex,i,r),n.classList.remove("block-math-error")}catch{n.textContent=e.attrs.latex,n.classList.add("block-math-error")}}let o=a=>{a.preventDefault(),a.stopPropagation();let l=t();l!=null&&this.options.onClick&&this.options.onClick(e,l)};return this.options.onClick&&n.addEventListener("click",o),s(),{dom:n,destroy(){n.removeEventListener("click",o)}}}}}),r9=r=>{let e=/\$\$([^$\n]+?)\$\$(?!\$)/g,t=e.exec(r);for(;t!==null;){if(t.index===0||r[t.index-1]!=="$")return{index:t.index,text:t[0],data:{latex:t[1]}};e.lastIndex=t.index+1,t=e.exec(r)}return null},n9=oe.create({name:"inlineMath",group:"inline",inline:!0,atom:!0,addOptions(){return{onClick:void 0,katexOptions:void 0}},addAttributes(){return{latex:{default:"",parseHTML:r=>r.getAttribute("data-latex"),renderHTML:r=>({"data-latex":r.latex})}}},addCommands(){return{insertInlineMath:r=>({editor:e,tr:t})=>{var n;let i=r.latex,s=(n=r?.pos)!==null&&n!==void 0?n:e.state.selection.from;return i?(t.replaceWith(s,s,this.type.create({latex:i})),!0):!1},deleteInlineMath:r=>({editor:e,tr:t})=>{var n;let i=(n=r?.pos)!==null&&n!==void 0?n:e.state.selection.$from.pos,s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.delete(i,i+s.nodeSize),!0)},updateInlineMath:r=>({editor:e,tr:t})=>{let n=r?.latex,i=r?.pos;i===void 0&&(i=e.state.selection.$from.pos);let s=e.state.doc.nodeAt(i);return!s||s.type.name!==this.name?!1:(t.setNodeMarkup(i,this.type,{...s.attrs,latex:n}),!0)}}},parseHTML(){return[{tag:'span[data-type="inline-math"]'}]},renderHTML({HTMLAttributes:r}){return["span",Z(r,{"data-type":"inline-math"})]},parseMarkdown:r=>({type:"inlineMath",attrs:{latex:r.latex}}),renderMarkdown:r=>{var e;return`$${((e=r.attrs)===null||e===void 0?void 0:e.latex)||""}$`},markdownTokenizer:{name:"inlineMath",level:"inline",start:r=>r.indexOf("$"),tokenize:r=>{let e=r.match(/^\$([^$]+)\$(?!\$)/);if(!e)return;let[t,n]=e;return{type:"inlineMath",raw:t,latex:n.trim()}}},addInputRules(){return[new tr({find:r9,handler:({state:r,range:e,match:t})=>{var n;let i=(n=t.data)===null||n===void 0?void 0:n.latex;if(typeof i!="string")return null;let{tr:s}=r,o=e.from,a=e.to;s.replaceWith(o,a,this.type.create({latex:i}))}})]},addNodeView(){let{katexOptions:r}=this.options;return({node:e,getPos:t})=>{let n=document.createElement("span");n.className="tiptap-mathematics-render",this.editor.isEditable&&n.classList.add("tiptap-mathematics-render--editable"),n.dataset.type="inline-math",n.setAttribute("data-latex",e.attrs.latex);function i(){try{Zc.render(e.attrs.latex,n,r),n.classList.remove("inline-math-error")}catch{n.textContent=e.attrs.latex,n.classList.add("inline-math-error")}}let s=o=>{o.preventDefault(),o.stopPropagation();let a=t();a!=null&&this.options.onClick&&this.options.onClick(e,a)};return this.options.onClick&&n.addEventListener("click",s),i(),{dom:n,destroy(){n.removeEventListener("click",s)}}}}}),x4=ce.create({name:"Mathematics",addOptions(){return{inlineOptions:void 0,blockOptions:void 0,katexOptions:void 0}},addExtensions(){return[t9.configure({...this.options.blockOptions,katexOptions:this.options.katexOptions}),n9.configure({...this.options.inlineOptions,katexOptions:this.options.katexOptions})]}});var i9=to.extend({addOptions(){return{...this.parent?.(),copyLabel:"Copy",copiedLabel:"Copied"}},addAttributes(){let r=this.parent?.()??{};return{...r,language:{...r.language,rendered:!0,parseHTML:e=>e.getAttribute("data-dshcl-lang")??null,renderHTML:e=>e.language?{"data-dshcl-lang":e.language}:{}}}},addNodeView(){return({node:r})=>{let e=globalThis.document,t=e.createElement("div");t.className="dshcl-code-block";let n=e.createElement("div");n.className="dshcl-code-banner",n.setAttribute("data-code-block-banner",""),n.contentEditable="false";let i=e.createElement("div");i.className="dshcl-code-language",i.setAttribute("data-text-interaction-exclude","");let s=e.createElement("div");s.className="dshcl-code-actions";let o=e.createElement("button");o.type="button",o.className="dshcl-code-copy",s.appendChild(o),n.append(i,s);let a=e.createElement("pre");a.className="dshcl-code-pre",a.tabIndex=0;let l=e.createElement("code");a.appendChild(l),t.append(n,a);let c=!1,u=null,d=!1,h=()=>{o.textContent=c?this.options.copiedLabel:this.options.copyLabel},f=w=>{let C=String(w.attrs.language??"").trim();i.textContent=C===""?"":C.split(/[ \t]+/)[0]};h(),f(r);let g=w=>{let C=globalThis.navigator?.clipboard;if(C?.writeText)return C.writeText(w).then(()=>!0,()=>!1);try{let A=e.createElement("textarea");A.value=w,A.style.position="fixed",A.style.opacity="0",e.body.appendChild(A),A.select();let T=e.execCommand("copy");return A.remove(),Promise.resolve(T)}catch{return Promise.resolve(!1)}},y=()=>{c||g(l.textContent??"").then(w=>{!w||d||(c=!0,h(),u=globalThis.setTimeout(()=>{c=!1,h(),u=null},1e3))})},b=w=>{w.preventDefault(),w.stopPropagation()};return o.addEventListener("mousedown",b),o.addEventListener("click",w=>{w.preventDefault(),w.stopPropagation(),y()}),{dom:t,contentDOM:l,update(w){return w.type!==r.type?!1:(f(w),!0)},stopEvent(w){return n.contains(w.target)},destroy(){d=!0,u!==null&&globalThis.clearTimeout(u)}}}}}),s9=Um.extend({addAttributes(){return{...this.parent?.(),attachmentId:{default:null,parseHTML:r=>r.getAttribute("data-dshcl-attachment-id")??null,renderHTML:r=>r.attachmentId?{"data-dshcl-attachment-id":r.attachmentId}:{}}}}});return I4(o9);})();
 /* dsh-chatlike tiptap runtime end */
+/* dsh-chatlike share runtime begin */
+var __DshChatlikeShareImageRuntime=(()=>{function F(t,e){if(t.match(/^[a-z]+:\/\//i))return t;if(t.match(/^\/\//))return window.location.protocol+t;if(t.match(/^[a-z]+:/i))return t;let r=document.implementation.createHTMLDocument(),n=r.createElement("base"),o=r.createElement("a");return r.head.appendChild(n),r.body.appendChild(o),e&&(n.href=e),o.href=t,o.href}var A=(()=>{let t=0,e=()=>`0000${(Math.random()*36**4<<0).toString(36)}`.slice(-4);return()=>(t+=1,`u${e()}${t}`)})();function f(t){let e=[];for(let r=0,n=t.length;r<n;r++)e.push(t[r]);return e}var g=null;function E(t={}){return g||(t.includeStyleProperties?(g=t.includeStyleProperties,g):(g=f(window.getComputedStyle(document.documentElement)),g))}function S(t,e){let n=(t.ownerDocument.defaultView||window).getComputedStyle(t).getPropertyValue(e);return n?parseFloat(n.replace("px","")):0}function Z(t){let e=S(t,"border-left-width"),r=S(t,"border-right-width");return t.clientWidth+e+r}function N(t){let e=S(t,"border-top-width"),r=S(t,"border-bottom-width");return t.clientHeight+e+r}function P(t,e={}){let r=e.width||Z(t),n=e.height||N(t);return{width:r,height:n}}function U(){let t,e;try{e=process}catch{}let r=e&&e.env?e.env.devicePixelRatio:null;return r&&(t=parseInt(r,10),Number.isNaN(t)&&(t=1)),t||window.devicePixelRatio||1}var u=16384;function v(t){(t.width>u||t.height>u)&&(t.width>u&&t.height>u?t.width>t.height?(t.height*=u/t.width,t.width=u):(t.width*=u/t.height,t.height=u):t.width>u?(t.height*=u/t.width,t.width=u):(t.width*=u/t.height,t.height=u))}function d(t){return new Promise((e,r)=>{let n=new Image;n.onload=()=>{n.decode().then(()=>{requestAnimationFrame(()=>e(n))})},n.onerror=r,n.crossOrigin="anonymous",n.decoding="async",n.src=t})}async function tt(t){return Promise.resolve().then(()=>new XMLSerializer().serializeToString(t)).then(encodeURIComponent).then(e=>`data:image/svg+xml;charset=utf-8,${e}`)}async function k(t,e,r){let n="http://www.w3.org/2000/svg",o=document.createElementNS(n,"svg"),i=document.createElementNS(n,"foreignObject");return o.setAttribute("width",`${e}`),o.setAttribute("height",`${r}`),o.setAttribute("viewBox",`0 0 ${e} ${r}`),i.setAttribute("width","100%"),i.setAttribute("height","100%"),i.setAttribute("x","0"),i.setAttribute("y","0"),i.setAttribute("externalResourcesRequired","true"),o.appendChild(i),i.appendChild(t),tt(o)}var l=(t,e)=>{if(t instanceof e)return!0;let r=Object.getPrototypeOf(t);return r===null?!1:r.constructor.name===e.name||l(r,e)};function et(t){let e=t.getPropertyValue("content");return`${t.cssText} content: '${e.replace(/'|"/g,"")}';`}function rt(t,e){return E(e).map(r=>{let n=t.getPropertyValue(r),o=t.getPropertyPriority(r);return`${r}: ${n}${o?" !important":""};`}).join(" ")}function nt(t,e,r,n){let o=`.${t}:${e}`,i=r.cssText?et(r):rt(r,n);return document.createTextNode(`${o}{${i}}`)}function M(t,e,r,n){let o=window.getComputedStyle(t,r),i=o.getPropertyValue("content");if(i===""||i==="none")return;let a=A();try{e.className=`${e.className} ${a}`}catch{return}let s=document.createElement("style");s.appendChild(nt(a,r,o,n)),e.appendChild(s)}function H(t,e,r){M(t,e,":before",r),M(t,e,":after",r)}var V="application/font-woff",O="image/jpeg",it={woff:V,woff2:V,ttf:"application/font-truetype",eot:"application/vnd.ms-fontobject",png:"image/png",jpg:O,jpeg:O,gif:"image/gif",tiff:"image/tiff",svg:"image/svg+xml",webp:"image/webp"};function ot(t){let e=/\.([^./]*?)$/g.exec(t);return e?e[1]:""}function p(t){let e=ot(t).toLowerCase();return it[e]||""}function at(t){return t.split(/,/)[1]}function x(t){return t.search(/^(data:)/)!==-1}function L(t,e){return`data:${e};base64,${t}`}async function $(t,e,r){let n=await fetch(t,e);if(n.status===404)throw new Error(`Resource "${n.url}" not found`);let o=await n.blob();return new Promise((i,a)=>{let s=new FileReader;s.onerror=a,s.onloadend=()=>{try{i(r({res:n,result:s.result}))}catch(c){a(c)}},s.readAsDataURL(o)})}var T={};function st(t,e,r){let n=t.replace(/\?.*/,"");return r&&(n=t),/ttf|otf|eot|woff2?/i.test(n)&&(n=n.replace(/.*\//,"")),e?`[${e}]${n}`:n}async function y(t,e,r){let n=st(t,e,r.includeQueryParams);if(T[n]!=null)return T[n];r.cacheBust&&(t+=(/\?/.test(t)?"&":"?")+new Date().getTime());let o;try{let i=await $(t,r.fetchRequestInit,({res:a,result:s})=>(e||(e=a.headers.get("Content-Type")||""),at(s)));o=L(i,e)}catch(i){o=r.imagePlaceholder||"";let a=`Failed to fetch resource: ${t}`;i&&(a=typeof i=="string"?i:i.message),a&&console.warn(a)}return T[n]=o,o}async function ct(t){let e=t.toDataURL();return e==="data:,"?t.cloneNode(!1):d(e)}async function lt(t,e){if(t.currentSrc){let i=document.createElement("canvas"),a=i.getContext("2d");i.width=t.clientWidth,i.height=t.clientHeight,a?.drawImage(t,0,0,i.width,i.height);let s=i.toDataURL();return d(s)}let r=t.poster,n=p(r),o=await y(r,n,e);return d(o)}async function ut(t,e){var r;try{if(!((r=t?.contentDocument)===null||r===void 0)&&r.body)return await b(t.contentDocument.body,e,!0)}catch{}return t.cloneNode(!1)}async function ft(t,e){return l(t,HTMLCanvasElement)?ct(t):l(t,HTMLVideoElement)?lt(t,e):l(t,HTMLIFrameElement)?ut(t,e):t.cloneNode(_(t))}var mt=t=>t.tagName!=null&&t.tagName.toUpperCase()==="SLOT",_=t=>t.tagName!=null&&t.tagName.toUpperCase()==="SVG";async function ht(t,e,r){var n,o;if(_(e))return e;let i=[];return mt(t)&&t.assignedNodes?i=f(t.assignedNodes()):l(t,HTMLIFrameElement)&&(!((n=t.contentDocument)===null||n===void 0)&&n.body)?i=f(t.contentDocument.body.childNodes):i=f(((o=t.shadowRoot)!==null&&o!==void 0?o:t).childNodes),i.length===0||l(t,HTMLVideoElement)||await i.reduce((a,s)=>a.then(()=>b(s,r)).then(c=>{c&&e.appendChild(c)}),Promise.resolve()),e}function gt(t,e,r){let n=e.style;if(!n)return;let o=window.getComputedStyle(t);o.cssText?(n.cssText=o.cssText,n.transformOrigin=o.transformOrigin):E(r).forEach(i=>{let a=o.getPropertyValue(i);i==="font-size"&&a.endsWith("px")&&(a=`${Math.floor(parseFloat(a.substring(0,a.length-2)))-.1}px`),l(t,HTMLIFrameElement)&&i==="display"&&a==="inline"&&(a="block"),i==="d"&&e.getAttribute("d")&&(a=`path(${e.getAttribute("d")})`),n.setProperty(i,a,o.getPropertyPriority(i))})}function dt(t,e){l(t,HTMLTextAreaElement)&&(e.innerHTML=t.value),l(t,HTMLInputElement)&&e.setAttribute("value",t.value)}function pt(t,e){if(l(t,HTMLSelectElement)){let n=Array.from(e.children).find(o=>t.value===o.getAttribute("value"));n&&n.setAttribute("selected","")}}function yt(t,e,r){return l(e,Element)&&(gt(t,e,r),H(t,e,r),dt(t,e),pt(t,e)),e}async function wt(t,e){let r=t.querySelectorAll?t.querySelectorAll("use"):[];if(r.length===0)return t;let n={};for(let i=0;i<r.length;i++){let s=r[i].getAttribute("xlink:href");if(s){let c=t.querySelector(s),m=document.querySelector(s);!c&&m&&!n[s]&&(n[s]=await b(m,e,!0))}}let o=Object.values(n);if(o.length){let i="http://www.w3.org/1999/xhtml",a=document.createElementNS(i,"svg");a.setAttribute("xmlns",i),a.style.position="absolute",a.style.width="0",a.style.height="0",a.style.overflow="hidden",a.style.display="none";let s=document.createElementNS(i,"defs");a.appendChild(s);for(let c=0;c<o.length;c++)s.appendChild(o[c]);t.appendChild(a)}return t}async function b(t,e,r){return!r&&e.filter&&!e.filter(t)?null:Promise.resolve(t).then(n=>ft(n,e)).then(n=>ht(t,n,e)).then(n=>yt(t,n,e)).then(n=>wt(n,e))}var W=/url\((['"]?)([^'"]+?)\1\)/g,xt=/url\([^)]+\)\s*format\((["']?)([^"']+)\1\)/g,bt=/src:\s*(?:url\([^)]+\)\s*format\([^)]+\)[,;]\s*)+/g;function St(t){let e=t.replace(/([.*+?^${}()|\[\]\/\\])/g,"\\$1");return new RegExp(`(url\\(['"]?)(${e})(['"]?\\))`,"g")}function Et(t){let e=[];return t.replace(W,(r,n,o)=>(e.push(o),r)),e.filter(r=>!x(r))}async function Rt(t,e,r,n,o){try{let i=r?F(e,r):e,a=p(e),s;if(o){let c=await o(i);s=L(c,a)}else s=await y(i,a,n);return t.replace(St(e),`$1${s}$3`)}catch{}return t}function Ct(t,{preferredFontFormat:e}){return e?t.replace(bt,r=>{for(;;){let[n,,o]=xt.exec(r)||[];if(!o)return"";if(o===e)return`src: ${n};`}}):t}function I(t){return t.search(W)!==-1}async function R(t,e,r){if(!I(t))return t;let n=Ct(t,r);return Et(n).reduce((i,a)=>i.then(s=>Rt(s,a,e,r)),Promise.resolve(n))}async function w(t,e,r){var n;let o=(n=e.style)===null||n===void 0?void 0:n.getPropertyValue(t);if(o){let i=await R(o,null,r);return e.style.setProperty(t,i,e.style.getPropertyPriority(t)),!0}return!1}async function Pt(t,e){await w("background",t,e)||await w("background-image",t,e),await w("mask",t,e)||await w("-webkit-mask",t,e)||await w("mask-image",t,e)||await w("-webkit-mask-image",t,e)}async function Tt(t,e){let r=l(t,HTMLImageElement);if(!(r&&!x(t.src))&&!(l(t,SVGImageElement)&&!x(t.href.baseVal)))return;let n=r?t.src:t.href.baseVal,o=await y(n,p(n),e);await new Promise((i,a)=>{t.onload=i,t.onerror=e.onImageErrorHandler?(...c)=>{try{i(e.onImageErrorHandler(...c))}catch(m){a(m)}}:a;let s=t;s.decode&&(s.decode=i),s.loading==="lazy"&&(s.loading="eager"),r?(t.srcset="",t.src=o):t.href.baseVal=o})}async function Lt(t,e){let n=f(t.childNodes).map(o=>D(o,e));await Promise.all(n).then(()=>t)}async function D(t,e){l(t,Element)&&(await Pt(t,e),await Tt(t,e),await Lt(t,e))}function q(t,e){let{style:r}=t;e.backgroundColor&&(r.backgroundColor=e.backgroundColor),e.width&&(r.width=`${e.width}px`),e.height&&(r.height=`${e.height}px`);let n=e.style;return n!=null&&Object.keys(n).forEach(o=>{r[o]=n[o]}),t}var B={};async function j(t){let e=B[t];if(e!=null)return e;let n=await(await fetch(t)).text();return e={url:t,cssText:n},B[t]=e,e}async function z(t,e){let r=t.cssText,n=/url\(["']?([^"')]+)["']?\)/g,i=(r.match(/url\([^)]+\)/g)||[]).map(async a=>{let s=a.replace(n,"$1");return s.startsWith("https://")||(s=new URL(s,t.url).href),$(s,e.fetchRequestInit,({result:c})=>(r=r.replace(a,`url(${c})`),[a,c]))});return Promise.all(i).then(()=>r)}function G(t){if(t==null)return[];let e=[],r=/(\/\*[\s\S]*?\*\/)/gi,n=t.replace(r,""),o=new RegExp("((@.*?keyframes [\\s\\S]*?){([\\s\\S]*?}\\s*?)})","gi");for(;;){let c=o.exec(n);if(c===null)break;e.push(c[0])}n=n.replace(o,"");let i=/@import[\s\S]*?url\([^)]*\)[\s\S]*?;/gi,a="((\\s*?(?:\\/\\*[\\s\\S]*?\\*\\/)?\\s*?@media[\\s\\S]*?){([\\s\\S]*?)}\\s*?})|(([\\s\\S]*?){([\\s\\S]*?)})",s=new RegExp(a,"gi");for(;;){let c=i.exec(n);if(c===null){if(c=s.exec(n),c===null)break;i.lastIndex=s.lastIndex}else s.lastIndex=i.lastIndex;e.push(c[0])}return e}async function $t(t,e){let r=[],n=[];return t.forEach(o=>{if("cssRules"in o)try{f(o.cssRules||[]).forEach((i,a)=>{if(i.type===CSSRule.IMPORT_RULE){let s=a+1,c=i.href,m=j(c).then(h=>z(h,e)).then(h=>G(h).forEach(C=>{try{o.insertRule(C,C.startsWith("@import")?s+=1:o.cssRules.length)}catch(Y){console.error("Error inserting rule from remote css",{rule:C,error:Y})}})).catch(h=>{console.error("Error loading remote css",h.toString())});n.push(m)}})}catch(i){let a=t.find(s=>s.href==null)||document.styleSheets[0];o.href!=null&&n.push(j(o.href).then(s=>z(s,e)).then(s=>G(s).forEach(c=>{a.insertRule(c,a.cssRules.length)})).catch(s=>{console.error("Error loading remote stylesheet",s)})),console.error("Error inlining remote css file",i)}}),Promise.all(n).then(()=>(t.forEach(o=>{if("cssRules"in o)try{f(o.cssRules||[]).forEach(i=>{r.push(i)})}catch(i){console.error(`Error while reading CSS rules from ${o.href}`,i)}}),r))}function It(t){return t.filter(e=>e.type===CSSRule.FONT_FACE_RULE).filter(e=>I(e.style.getPropertyValue("src")))}async function Dt(t,e){if(t.ownerDocument==null)throw new Error("Provided element is not within a Document");let r=f(t.ownerDocument.styleSheets),n=await $t(r,e);return It(n)}function X(t){return t.trim().replace(/["']/g,"")}function Ft(t){let e=new Set;function r(n){(n.style.fontFamily||getComputedStyle(n).fontFamily).split(",").forEach(i=>{e.add(X(i))}),Array.from(n.children).forEach(i=>{i instanceof HTMLElement&&r(i)})}return r(t),e}async function J(t,e){let r=await Dt(t,e),n=Ft(t);return(await Promise.all(r.filter(i=>n.has(X(i.style.fontFamily))).map(i=>{let a=i.parentStyleSheet?i.parentStyleSheet.href:null;return R(i.cssText,a,e)}))).join(`
+`)}async function K(t,e){let r=e.fontEmbedCSS!=null?e.fontEmbedCSS:e.skipFonts?null:await J(t,e);if(r){let n=document.createElement("style"),o=document.createTextNode(r);n.appendChild(o),t.firstChild?t.insertBefore(n,t.firstChild):t.appendChild(n)}}async function At(t,e={}){let{width:r,height:n}=P(t,e),o=await b(t,e,!0);return await K(o,e),await D(o,e),q(o,e),await k(o,r,n)}async function Ut(t,e={}){let{width:r,height:n}=P(t,e),o=await At(t,e),i=await d(o),a=document.createElement("canvas"),s=a.getContext("2d"),c=e.pixelRatio||U(),m=e.canvasWidth||r,h=e.canvasHeight||n;return a.width=m*c,a.height=h*c,e.skipAutoScale||v(a),a.style.width=`${m}`,a.style.height=`${h}`,e.backgroundColor&&(s.fillStyle=e.backgroundColor,s.fillRect(0,0,a.width,a.height)),s.drawImage(i,0,0,a.width,a.height),a}async function Q(t,e={}){return(await Ut(t,e)).toDataURL()}globalThis.__DshChatlikeShareImage={toPng:Q};})();
+/* dsh-chatlike share runtime end */
 window.__ModuleLoader__.load({
   id: 'dsh-chatlike',
   factory(require) {
@@ -425,6 +429,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useState, useEffect, useRef } = React
     const TiptapRuntime = globalThis.__DshChatlikeTiptap
+    const ShareImageRuntime = globalThis.__DshChatlikeShareImage
 
     const NS = 'chatlike'
     const API = '/dsh-chatlike'
@@ -432,11 +437,12 @@ window.__ModuleLoader__.load({
     const BOLD_UI_FIELD = 'boldUi'
     const CHAT_MODE_ONLY_FIELD = 'chatModeOnly'
     const CONFIRM_REGENERATE_FIELD = 'confirmRegenerate'
+    const CONFIRM_CONTINUE_FIELD = 'confirmContinue'
     const ASSISTANT_IMAGE_TEXT_ENABLED_FIELD = 'assistantImageTextEnabled'
     const ASSISTANT_IMAGE_TEXT_FIELD = 'assistantImageText'
     const DEFAULT_ASSISTANT_IMAGE_TEXT = '[image]'
     const UI_SETTING_FIELDS = [
-      BOLD_UI_FIELD, CHAT_MODE_ONLY_FIELD, CONFIRM_REGENERATE_FIELD,
+      BOLD_UI_FIELD, CHAT_MODE_ONLY_FIELD, CONFIRM_REGENERATE_FIELD, CONFIRM_CONTINUE_FIELD,
       ASSISTANT_IMAGE_TEXT_ENABLED_FIELD, ASSISTANT_IMAGE_TEXT_FIELD,
     ]
     const BUILT_IN_LOCALES = ['en', 'zh', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
@@ -444,6 +450,9 @@ window.__ModuleLoader__.load({
     const EN = {
       'action.edit': 'Edit',
       'action.regenerate': 'Regenerate',
+      'action.continue': 'Continue',
+      'action.stopContinue': 'Stop continuation',
+      'action.share': 'Share',
       'action.retry': 'Retry',
       'action.hideTurn': 'Hide',
       'action.showTurn': 'Show',
@@ -595,6 +604,9 @@ window.__ModuleLoader__.load({
       'error.regenerateUnavailable': 'This reply cannot be regenerated because it or its prompt does not have a single editable text block.',
       'error.regenerateFailed': 'Could not regenerate the reply.',
       'error.regenerateAborted': 'Regeneration was cancelled.',
+      'error.continueUnavailable': 'This reply cannot be continued right now.',
+      'error.continueFailed': 'Could not continue the reply.',
+      'error.continueAborted': 'Continuation was cancelled.',
       'error.nativeRequired': 'This unfinished reply needs the native streaming path; file attachments or an unavailable session agent prevent retry.',
       'error.attachmentFailed': 'The edited message attachments could not be prepared for regeneration.',
       'error.unfinishedNotPreserved': 'The unfinished attempt could not be saved as a branch version (the branch may have changed during generation).',
@@ -618,6 +630,10 @@ window.__ModuleLoader__.load({
       'settings.confirmRegenerate.description': 'Ask for confirmation before Regenerate or Retry is sent. Regenerating sends a real model request, may call tools, use tokens, and have real side effects. Saving an edited prompt with the composer’s round pencil button goes directly into its save-and-regenerate flow and does not ask again. Default: off.',
       'settings.confirmRegenerate.error': 'Could not save this setting. Try again.',
       'settings.confirmRegenerate.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.confirmContinue.title': 'Confirm before continuing',
+      'settings.confirmContinue.description': 'Ask for confirmation when Continue is clicked before sending the continuation request. Nothing is sent until you choose Start. Default: off.',
+      'settings.confirmContinue.error': 'Could not save this setting. Try again.',
+      'settings.confirmContinue.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.assistantImageTextEnabled.title': 'Map images in model messages to text',
       'settings.assistantImageTextEnabled.description': 'Recommended on. For DeepSeek requests only, replace each image block in assistant messages with the replacement text below before sending. This avoids UNSUPPORTED_CONTENT. The transcript, editor and other providers stay unchanged, but the model sees only the text and not the image. If off, later DeepSeek turns with assistant images will likely fail. Default: on.',
       'settings.assistantImageTextEnabled.error': 'Could not save this setting. Try again.',
@@ -639,11 +655,36 @@ window.__ModuleLoader__.load({
       'exportVersions.error': 'Could not export the version conversations. Try again.',
       'regenerateConfirm.title': 'Confirm regenerate?',
       'regenerateConfirm.confirm': 'Regenerate',
+      'continueConfirm.title': 'Start continuation?',
+      'continueConfirm.confirm': 'Start',
+      'share.title': 'Share message',
+      'share.description': 'Preview the current selected reply as an image. Reasoning and tool calls are not included.',
+      'share.previewAlt': 'Share image preview',
+      'share.includeQuestion': 'Include question',
+      'share.showConversationTitle': 'Show conversation title',
+      'share.showTurnDetails': 'Show turn details',
+      'share.turnModel': 'Model {model}',
+      'share.turnDuration': 'Duration {duration}',
+      'share.turnSteps': '{count} steps',
+      'share.turnToolCalls': '{count} tool calls',
+      'share.turnSubagents': '{count} subagents',
+      'share.turnTokens': '{count} tokens',
+      'share.durationHours': '{hours}h {minutes}m {seconds}s',
+      'share.durationMinutes': '{minutes}m {seconds}s',
+      'share.durationSeconds': '{seconds}s',
+      'share.imageLoading': 'Loading image…',
+      'share.imageUnavailable': 'Image unavailable',
+      'share.rendering': 'Generating image preview…',
+      'share.exportImage': 'Export image',
+      'share.error': 'Could not generate or export this image. Try again.',
     }
 
     const ZH = {
       'action.edit': '编辑',
       'action.regenerate': '重新生成',
+      'action.continue': '续写',
+      'action.stopContinue': '停止续写',
+      'action.share': '分享',
       'action.retry': '重试',
       'action.hideTurn': '隐藏',
       'action.showTurn': '显示',
@@ -795,6 +836,9 @@ window.__ModuleLoader__.load({
       'error.regenerateUnavailable': '这条回答暂时不能重新生成；回答和对应提问都需要有可编辑的文本。',
       'error.regenerateFailed': '重新生成失败。',
       'error.regenerateAborted': '重新生成已取消。',
+      'error.continueUnavailable': '这条回答暂时不能续写。',
+      'error.continueFailed': '续写失败。',
+      'error.continueAborted': '续写已取消。',
       'error.nativeRequired': '这个未完成回答需要走原生流式路径；带文件附件或当前会话代理不可用，暂时无法重试。',
       'error.attachmentFailed': '无法为重新生成准备编辑后的消息附件。',
       'error.unfinishedNotPreserved': '这次未完成尝试未能保存为分支版本（生成期间分支可能发生了变化）。',
@@ -818,6 +862,10 @@ window.__ModuleLoader__.load({
       'settings.confirmRegenerate.description': '点击消息操作栏的“重新生成”或未完成回答的“重试”时，先弹出确认窗口。重新生成会发送真实的模型请求，可能调用工具、消耗用量并产生实际副作用。用输入框的圆形铅笔保存提问编辑会直接进入保存并重新生成流程，不再重复询问。默认关闭。',
       'settings.confirmRegenerate.error': '无法保存这个设置，请重试。',
       'settings.confirmRegenerate.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.confirmContinue.title': '续写前确认',
+      'settings.confirmContinue.description': '点击“续写”时先弹出确认窗口，选择“开始”后才发送续写请求。默认关闭。',
+      'settings.confirmContinue.error': '无法保存这个设置，请重试。',
+      'settings.confirmContinue.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.assistantImageTextEnabled.title': '将模型消息中的图片映射成文本',
       'settings.assistantImageTextEnabled.description': '建议开启。仅对 DeepSeek 请求生效：发送前把 assistant 消息中的每个图片块原位替换成下方的文本，避免 UNSUPPORTED_CONTENT。聊天记录、编辑器和其他 provider 不变，但模型只看到替换文本，看不到图片内容。关闭后，后续包含 assistant 图片的 DeepSeek 轮次很可能报错。默认开启。',
       'settings.assistantImageTextEnabled.error': '无法保存这个设置，请重试。',
@@ -839,6 +887,28 @@ window.__ModuleLoader__.load({
       'exportVersions.error': '导出失败，请重试。',
       'regenerateConfirm.title': '确认重新生成？',
       'regenerateConfirm.confirm': '确认重新生成',
+      'continueConfirm.title': '确认开始续写？',
+      'continueConfirm.confirm': '开始',
+      'share.title': '分享消息',
+      'share.description': '把当前选中的回答版本生成为图片并预览；不包含思考过程和工具调用。',
+      'share.previewAlt': '分享图片预览',
+      'share.includeQuestion': '包含提问',
+      'share.showConversationTitle': '显示会话标题',
+      'share.showTurnDetails': '显示本轮详情',
+      'share.turnModel': '模型 {model}',
+      'share.turnDuration': '耗时 {duration}',
+      'share.turnSteps': '{count} 步',
+      'share.turnToolCalls': '{count} 次工具调用',
+      'share.turnSubagents': '{count} 个子代理',
+      'share.turnTokens': '{count} tokens',
+      'share.durationHours': '{hours} 小时 {minutes} 分 {seconds} 秒',
+      'share.durationMinutes': '{minutes} 分 {seconds} 秒',
+      'share.durationSeconds': '{seconds} 秒',
+      'share.imageLoading': '正在加载图片…',
+      'share.imageUnavailable': '图片不可用',
+      'share.rendering': '正在生成图片预览…',
+      'share.exportImage': '导出图片',
+      'share.error': '无法生成或导出这张图片，请重试。',
     }
 
     const CSS = `
@@ -892,7 +962,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-export-status{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:16px}
 .dshcl-export-error{color:var(--dsw-alias-state-error-primary)}
 /* Edit mode reuses the native composer; only its submit glyph becomes Chatlike's pencil. */
-[data-conversation-session]:has(.dshcl-edit-submit) [data-composer-card] button[class$="_primary"]{visibility:hidden!important;pointer-events:none!important}
+[data-conversation-session]:has(.dshcl-edit-submit, .dshcl-continue-stop) [data-composer-card] button[class$="_primary"]{visibility:hidden!important;pointer-events:none!important}
 /* The edit strip is a normal conversation.input.dock card, matching GoalBar's row. */
 .dshcl-edit-dock{box-sizing:border-box;flex:none;width:calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));max-width:calc(var(--dsh-composer-card-max-width) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));margin:0 auto}
 .dshcl-edit-dock-bar{position:relative;isolation:isolate;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;max-width:calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset));height:36px;margin:0 auto;padding:4px 5px 4px 12px;border:0;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-panel)}
@@ -913,6 +983,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-edit-submit:hover:not(:disabled){background:var(--dsw-alias-button-info-hover)}
 .dshcl-edit-submit:disabled{opacity:.4;cursor:default}
 .dshcl-edit-submit:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.dshcl-continue-stop{position:absolute;right:8px;bottom:8px;z-index:5;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-button-info-fill);color:var(--dsw-alias-label-on-color);cursor:pointer;transition:background-color 100ms ease}
+.dshcl-continue-stop:hover:not(:disabled){background:var(--dsw-alias-button-info-hover)}
+.dshcl-continue-stop:disabled{opacity:.4;cursor:default}
+.dshcl-continue-stop:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.dshcl-continue-stop svg{display:block;width:16px;height:16px}
 .dshcl-backdrop{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1);backdrop-filter:var(--dsw-mask-blur);pointer-events:auto}
 .dshcl-dialog{box-sizing:border-box;width:min(560px,100%);max-height:min(82vh,720px);overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);padding:20px;box-shadow:var(--dsw-elevation-prominent)}
 .dshcl-dialog h2{margin:0 0 10px;font-size:17px;line-height:1.35;font-weight:600}
@@ -936,6 +1011,66 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-delete-option-title{color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.45}
 .dshcl-error{margin:10px 0 0!important;color:var(--dsw-alias-state-error-primary)!important}
 .dshcl-dialog-footer{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:14px}
+.dshcl-dialog.dshcl-share-dialog{width:min(860px,100%);max-height:min(94vh,960px)}
+.dshcl-share-dialog-content{display:flex;flex-direction:column;min-width:0}
+.dshcl-share-header{margin-bottom:14px}
+.dshcl-share-header h2{margin:0}
+.dshcl-share-description{margin:4px 0 0!important;font-size:12px!important;line-height:1.6!important}
+.dshcl-share-stage{position:relative;display:flex;align-items:flex-start;justify-content:center;box-sizing:border-box;min-height:200px;max-height:min(54vh,560px);overflow:auto;overscroll-behavior:contain;padding:18px;border-radius:12px;background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-share-card{box-sizing:border-box;display:flex;flex:none;flex-direction:column;gap:20px;width:760px;min-width:760px;padding:28px 24px 24px;border:1px solid var(--dsw-alias-border-l1);border-radius:18px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-soft);font-family:var(--dsw-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.dshcl-share-context{display:flex;flex-direction:column;gap:3px;min-width:0;padding-bottom:14px;border-bottom:.5px solid var(--dsw-alias-border-l2)}
+.dshcl-share-conversation-title{overflow:hidden;color:var(--dsw-alias-label-primary);font-size:16px;font-weight:600;line-height:24px;text-overflow:ellipsis;white-space:nowrap}
+.dshcl-share-turn-details{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:19px;overflow-wrap:anywhere}
+.dshcl-share-question{display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:0;max-width:min(calc(var(--dsh-chat-content-width,748px)*.702),82%);margin-left:auto}
+.dshcl-share-attachments{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;max-width:100%}
+.dshcl-share-bubble{box-sizing:border-box;max-width:100%;padding:10px 16px;border-radius:var(--dsw-radius-xl);background:var(--dsw-specific-bubble);color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + var(--dsh-content-font-delta,0px));white-space:pre-wrap;word-break:break-word}
+.dshcl-share-attachment-image{box-sizing:border-box;display:grid;flex:0 0 auto;place-items:center;min-width:44px;min-height:44px;overflow:hidden;border:.5px solid var(--dsw-alias-border-l2-darkmode-thin);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-share-attachment-image img{display:block;width:100%;height:100%;object-fit:cover}
+.dshcl-share-attachment-loading{padding:6px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;text-align:center}
+.dshcl-share-file{box-sizing:border-box;display:inline-flex;flex:0 0 240px;align-items:center;gap:10px;width:240px;min-height:64px;padding:8px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-input-major,transparent)}
+.dshcl-share-file-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;color:var(--dsw-alias-label-secondary)}
+.dshcl-share-file-copy{display:flex;flex:1;flex-direction:column;min-width:0}
+.dshcl-share-file-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}
+.dshcl-share-file-meta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:15px}
+.dshcl-share-answer{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dshcl-share-native-answer{min-width:0}
+.dshcl-share-native-answer > :first-child{max-width:100%}
+.dshcl-share-unfinished{align-self:flex-start;display:inline-flex;align-items:center;height:22px;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor{min-height:0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-markdown-base)}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor strong{font-weight:600}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor :is(h1,h2,h3){margin:32px 0 16px}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor h1{font:var(--dsw-font-markdown-h1)}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor h2{font:var(--dsw-font-markdown-h2)}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor h3{font:var(--dsw-font-markdown-h3)}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor h4{font:var(--dsw-font-markdown-h4);margin:16px 0}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor :is(h5,h6){font:var(--dsw-font-markdown-base-strong);margin:16px 0}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor :is(h1,h2,h3,h4,h5,h6) strong{font-weight:inherit}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor p{margin:16px 0}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor :is(ul,ol){margin:16px 0;padding-left:18px}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor ul[data-type="taskList"]{padding-left:0}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor li:not(:first-child){margin-top:6px}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor li>p{margin:8px 0}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor blockquote{margin:16px 0 0;padding-left:14px;border-left:2px solid var(--dsw-alias-label-caption);color:var(--dsw-alias-label-primary)}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor hr{height:.5px;margin:32px 0;border:0;background:var(--dsw-alias-border-l2)}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor a{color:var(--dsw-alias-link);font-weight:500;text-decoration:none}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor :not(pre)>code{padding:0 5px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-markdown-inline-code);font:var(--dsw-font-markdown-code);font-family:var(--ds-font-family-code);font-size:.875em!important}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor .ProseMirror>:first-child{margin-top:0!important}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-editor .ProseMirror>:last-child{margin-bottom:0!important}
+.dshcl-share-card .dshcl-share-answer p{margin:16px 0;color:inherit;font-size:inherit;line-height:inherit}
+.dshcl-share-card .dshcl-share-answer li>p{margin:8px 0}
+.dshcl-share-card .dshcl-share-answer h2{margin:32px 0 16px;font:var(--dsw-font-markdown-h2)}
+.dshcl-share-card .dshcl-share-answer :not(pre)>code{overflow-wrap:normal;word-break:normal}
+.dshcl-share-card .dshcl-share-answer .dshcl-code-actions{display:none!important}
+.dshcl-share-card .dshcl-share-answer .dshcl-code-block pre{white-space:pre-wrap!important;word-break:break-word!important}
+.dshcl-share-card .dshcl-share-answer .dshcl-inline-image-node{max-width:100%;height:auto}
+.dshcl-share-plain{white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-markdown-base)}
+.dshcl-share-image{display:block;flex:none;width:760px;max-width:100%;height:auto;border-radius:18px}
+.dshcl-share-options{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;min-height:28px;margin-top:10px}
+.dshcl-share-option{display:inline-flex;align-items:center;gap:7px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;cursor:pointer;user-select:none}
+.dshcl-share-option input{width:16px;height:16px;margin:0;accent-color:var(--dsw-alias-brand-primary)}
+.dshcl-share-option input:disabled{cursor:default;opacity:.55}
+.dshcl-share-status{margin-left:auto;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dshcl-share-footer{margin-top:8px}
 .dshcl-hint{margin-right:auto!important;font-size:12px!important;color:var(--dsw-alias-label-secondary)!important}
 .dshcl-btn{height:32px;padding:0 14px;border:1px solid transparent;border-radius:8px;font:inherit;font-size:13px;cursor:pointer;background:transparent;color:var(--dsw-alias-label-primary)}
 .dshcl-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
@@ -1815,6 +1950,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       'projection-unavailable': 'error.branchFailed',
       'branch-unavailable': 'error.service',
       'regenerate-failed': 'error.regenerateFailed',
+      'continuation-failed': 'error.continueFailed',
+      'continuation-aborted': 'error.continueAborted',
       'empty-answer': 'error.regenerateFailed',
       'model-unavailable': 'error.regenerateFailed',
       aborted: 'error.regenerateAborted',
@@ -1867,7 +2004,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
     const emptyEditingStore = createStore({})
     const emptyInlineEditingStore = createStore({})
-    const uiPreferences = createStore({ chatModeOnly: false, confirmRegenerate: false })
+    const uiPreferences = createStore({ chatModeOnly: false, confirmRegenerate: false, confirmContinue: false })
     const DEFAULT_FIXED_SHORTCUTS = {
       send: { id: 'fixed.send', keys: ['Enter'], bindings: [{ code: 'Enter', modifiers: [] }] },
       newline: { id: 'fixed.newline', keys: ['Shift+Enter'], bindings: [{ code: 'Enter', modifiers: ['shift'] }] },
@@ -2148,6 +2285,27 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function applyServerState(data) {
         if (disposed) return
+        const messages = data?.messages !== null && typeof data?.messages === 'object' ? data.messages : {}
+        const generation = data?.generation !== null && typeof data?.generation === 'object' ? data.generation : null
+        let hiddenTurns = [...new Set([
+          ...(Array.isArray(data?.hiddenTurns) ? data.hiddenTurns : []),
+          ...(Array.isArray(data?.supersededTurns) ? data.supersededTurns : []),
+        ])].sort((a, b) => a - b)
+        if (generation?.finalizing === true) {
+          // DSH applies the replay path immediately, while the old rows stay
+          // in the DOM until the next state application. Hide the replaced
+          // suffix as soon as the server announces finalization, before it
+          // commits the path switch, so the same reply never appears twice.
+          const targetTurn = messages?.[generation.targetMessageId]?.turn
+          if (Number.isInteger(targetTurn)) {
+            const hidden = new Set(hiddenTurns)
+            hidden.add(targetTurn)
+            for (const message of Object.values(messages)) {
+              if (Number.isInteger(message?.turn) && message.turn >= targetTurn) hidden.add(message.turn)
+            }
+            hiddenTurns = [...hidden].sort((a, b) => a - b)
+          }
+        }
         snapshot = {
           ...snapshot,
           loaded: true,
@@ -2155,12 +2313,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           error: null,
           busy: data?.busy === true,
           writable: data?.writable === true,
-          hiddenTurns: [...new Set([
-            ...(Array.isArray(data?.hiddenTurns) ? data.hiddenTurns : []),
-            ...(Array.isArray(data?.supersededTurns) ? data.supersededTurns : []),
-          ])].sort((a, b) => a - b),
-          messages: data?.messages !== null && typeof data?.messages === 'object' ? data.messages : {},
-          generation: data?.generation !== null && typeof data?.generation === 'object' ? data.generation : null,
+          hiddenTurns,
+          messages,
+          generation,
         }
         writeHiddenCache(sessionId, snapshot.hiddenTurns)
         emit()
@@ -2214,7 +2369,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             drainWaiters()
             return
           }
-          pollTimer = setTimeout(() => { void tick() }, GENERATION_POLL_MS)
+          const delay = snapshot.generation?.finalizing === true ? 40 : GENERATION_POLL_MS
+          pollTimer = setTimeout(() => { void tick() }, delay)
         }
         pollTimer = setTimeout(() => { void tick() }, GENERATION_POLL_MS)
       }
@@ -2369,6 +2525,58 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
+      async function continueReply(messageId) {
+        assertCanMutate()
+        setPending({ kind: 'continue', messageId })
+        try {
+          const data = await requestJson('/continue', {
+            method: 'POST',
+            body: JSON.stringify({ sessionId, messageId }),
+          })
+          if (data?.state !== undefined) applyServerState(data.state)
+          else await load(true)
+          const result = snapshot.generation?.pending === true
+            ? await waitForGeneration()
+            : { state: snapshot, error: snapshot.generation?.error ?? null }
+          if (snapshot.generation?.pending === true) {
+            return {
+              ok: false,
+              error: { code: 'pending', message: 'pending' },
+              state: snapshot,
+            }
+          }
+          if (result.error !== null && result.error !== undefined) {
+            return { ok: false, error: result.error, state: result.state ?? snapshot }
+          }
+          if (snapshot.generation?.result !== undefined) {
+            return {
+              ok: true,
+              error: null,
+              state: result.state ?? snapshot,
+              messageId: snapshot.generation.result.messageId,
+              branch2: snapshot.generation.result.branch2,
+            }
+          }
+          return {
+            ok: false,
+            error: { code: 'generation-lost', message: 'generation-lost' },
+            state: result.state ?? snapshot,
+          }
+        } finally {
+          setPending(null)
+        }
+      }
+
+      async function abortContinuation() {
+        if (snapshot.generation?.pending !== true || snapshot.generation?.continuation !== true) {
+          return { ok: true, pending: false }
+        }
+        return requestJson('/continue-abort', {
+          method: 'POST',
+          body: JSON.stringify({ sessionId }),
+        })
+      }
+
       function dispose() {
         disposed = true
         if (pollTimer !== null) clearTimeout(pollTimer)
@@ -2394,6 +2602,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         deleteTurn,
         setHidden,
         regenerate,
+        continueReply,
+        abortContinuation,
         dispose,
       }
     }
@@ -2813,9 +3023,26 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
+    function ContinueIcon() {
+      return h(Icon, null,
+        h('path', { d: 'M3 8h9.3' }),
+        h('path', { d: 'M8.3 3.4L12.9 8l-4.6 4.6' }),
+      )
+    }
+
+    function ShareIcon() {
+      return h(Icon, null,
+        h('path', {
+          d: 'M14.1256 7.58723C14.3483 7.81942 14.3482 8.18589 14.1254 8.41799L8.6646 14.1077C8.53985 14.2377 8.32031 14.1494 8.32031 13.9692L8.32035 10.2039C8.32035 10.1943 8.31534 10.1864 8.30592 10.1849C8.08306 10.148 5.30067 9.7729 1.50993 13.2904C1.49711 13.3023 1.47561 13.2943 1.4757 13.2768C1.49273 9.87168 3.42001 5.07166 8.29999 5.05835C8.31103 5.05832 8.32035 5.04937 8.32035 5.03832L8.32031 2.03109C8.32031 1.85088 8.53993 1.76259 8.66466 1.89266L14.1256 7.58723Z',
+          transform: 'translate(8 8) scale(0.86) translate(-8 -8)',
+          vectorEffect: 'non-scaling-stroke',
+        }),
+      )
+    }
+
     function TrashIcon() {
       return h(Icon, null,
-        h('path', { d: 'M3 4.5h10M6 4.5V3h4v1.5M4.6 4.5l.6 8.2h5.6l.6-8.2M6.6 7v3.4M9.4 7v3.4' }),
+        h('path', { d: 'M2.8 4.6h10.4M5.7 4.6V2.9h4.6v1.7M4 4.6l.7 8.7h6.6l.7-8.7M6.4 7.2v3.8M9.6 7.2v3.8' }),
       )
     }
 
@@ -3104,6 +3331,190 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (child.tag !== undefined && editorHasNestedImage(child)) return true
       }
       return false
+    }
+
+    /**
+     * Turn one reply snapshot into the same semantic HTML the visual editor
+     * renders. Reasoning and tool calls are deliberately not part of a share
+     * card; text and answer images keep their original order.
+     */
+    function shareAnswerFromMessage(info, ui, sessionId) {
+      const content = Array.isArray(info?.content) ? info.content : undefined
+      if (content !== undefined) {
+        const parts = []
+        const images = []
+        let supported = true
+        for (const block of content) {
+          if (block?.type === 'text') {
+            const parsed = typeof block.text === 'string' ? markdownToEditorHtml(block.text) : null
+            if (parsed === null) {
+              supported = false
+              break
+            }
+            if (parsed.html !== '') parts.push(parsed.html)
+          } else if (block?.type === 'image' && block.attachment !== undefined) {
+            images.push(block.attachment)
+            let preview
+            try {
+              preview = typeof ui?.peekImageUrl === 'function' ? ui.peekImageUrl(sessionId, block.attachment) : undefined
+            } catch { preview = undefined }
+            parts.push(editorImageBlockHtml(block, preview))
+          }
+        }
+        if (supported && parts.length > 0) {
+          return { html: parts.join('\n'), plainText: null, images }
+        }
+      }
+      const text = typeof info?.text === 'string' ? info.text : ''
+      const parsed = markdownToEditorHtml(text)
+      if (parsed !== null) return { html: parsed.html, plainText: null, images: [] }
+      return { html: '', plainText: text, images: [] }
+    }
+
+    function shareQuestionAttachments(blocks, ui, sessionId) {
+      if (!Array.isArray(blocks)) return []
+      const attachments = []
+      for (const block of blocks) {
+        if (block?.type === 'image' && block.attachment !== undefined) {
+          let src
+          try {
+            src = typeof ui?.peekImageUrl === 'function' ? ui.peekImageUrl(sessionId, block.attachment) : undefined
+          } catch { src = undefined }
+          attachments.push({
+            type: 'image',
+            attachment: block.attachment,
+            ...(typeof src === 'string' && src !== '' ? { src } : {}),
+          })
+        } else if (block?.type === 'file' && block.attachment !== undefined) {
+          attachments.push({ type: 'file', attachment: block.attachment })
+        }
+      }
+      return attachments
+    }
+
+    function shareFileMeta(attachment) {
+      const name = typeof attachment?.name === 'string' && attachment.name !== '' ? attachment.name : ''
+      const dot = name.lastIndexOf('.')
+      const extension = dot < 0 ? '' : name.slice(dot + 1).toUpperCase().slice(0, 8)
+      const bytes = Number(attachment?.bytes)
+      let size = ''
+      if (Number.isFinite(bytes) && bytes >= 0) {
+        if (bytes < 1024) size = `${bytes}B`
+        else if (bytes < 1024 * 1024) size = `${bytes / 1024 < 10 ? (bytes / 1024).toFixed(1) : Math.round(bytes / 1024)}KB`
+        else if (bytes < 1024 * 1024 * 1024) size = `${bytes / 1024 / 1024 < 10 ? (bytes / 1024 / 1024).toFixed(1) : Math.round(bytes / 1024 / 1024)}MB`
+        else size = `${bytes / 1024 / 1024 / 1024 < 10 ? (bytes / 1024 / 1024 / 1024).toFixed(1) : Math.round(bytes / 1024 / 1024 / 1024)}GB`
+      }
+      return [extension, size].filter(Boolean).join(' ')
+    }
+
+    function shareImagePosition(attachment) {
+      const width = Number(attachment?.width)
+      const height = Number(attachment?.height)
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 'center'
+      const natural = width / height
+      if (natural < 0.25) return 'center top'
+      if (natural > 4) return 'left center'
+      return 'center'
+    }
+
+    /**
+     * Take the answer from DSH's own rendered Markdown DOM when it is the
+     * authoritative visible version. This keeps the share preview identical to
+     * the transcript (math, footnotes, diagrams, links, image galleries and
+     * every Markdown construct DSH supports) instead of re-rendering through
+     * Chatlike's smaller editor Markdown subset.
+     */
+    function shareNativeAnswerHtml(sessionId, nodeKey) {
+      if (typeof document === 'undefined' || typeof nodeKey !== 'string' || nodeKey === '') return undefined
+      const rows = rowsByNodeKeyForSession(sessionId).get(nodeKey) ?? []
+      for (const row of rows) {
+        if (row.getAttribute('data-chat-group-part') === 'reasoning') continue
+        if (row.querySelector('[data-dshcl-variant-content="1"]') !== null) continue
+        const textRoot = [...row.querySelectorAll('[data-text-interaction-source]')].find((root) => {
+          return root.getAttribute('data-markdown-variant') !== 'compact'
+            && root.closest('[hidden], [data-dshcl-variant-hidden="1"]') === null
+        })
+        if (textRoot === undefined) continue
+        const root = textRoot.parentElement?.parentElement
+        if (root === null || root === undefined) continue
+        const clone = root.cloneNode(true)
+        cloneWithoutIds(clone)
+        for (const node of clone.querySelectorAll('[data-text-interaction-source]')) {
+          node.removeAttribute('data-text-interaction-source')
+        }
+        return clone.outerHTML
+      }
+      return undefined
+    }
+
+    function shareTurnDetailsFromChat(snapshot, nodeKey, turnNumber) {
+      if (snapshot === null || snapshot === undefined || !Number.isInteger(turnNumber)) return undefined
+      const timeline = snapshot.timeline
+      const turn = timeline !== undefined && typeof timeline.turns?.get === 'function'
+        ? timeline.turns.get(turnNumber)
+        : undefined
+      if (turn === undefined || turn === null) return undefined
+      const startTime = turn.start?.time
+      const endTime = turn.end?.time
+      const durationMs = Number.isFinite(startTime) && Number.isFinite(endTime)
+        ? Math.max(1000, endTime - startTime)
+        : undefined
+      const steps = Array.isArray(turn.steps) ? turn.steps.length : undefined
+      const node = typeof snapshot.nodes?.get === 'function' && typeof nodeKey === 'string'
+        ? snapshot.nodes.get(nodeKey)
+        : undefined
+      const finalNode = node?.data?.finalNode
+      let provider = finalNode?.providerMetadata?.provider ?? finalNode?.requestConfig?.provider
+      let model = finalNode?.providerMetadata?.model ?? finalNode?.requestConfig?.model
+      let toolCalls
+      let subagents
+      let tokens
+      let routeModels
+      if (typeof snapshot.nodes?.values === 'function') {
+        for (const item of snapshot.nodes.values()) {
+          const data = item?.data
+          if (item?.kind === 'turn-process' && data?.turn === turnNumber) {
+            toolCalls = data.toolCallCount
+            subagents = data.subagentCount
+          }
+          if (item?.kind === 'turn-tail' && data?.turn === turnNumber) {
+            const usage = data.tokenUsage
+            if (usage !== undefined) {
+              tokens = usage.totalTokens
+              if (Array.isArray(usage.routes) && usage.routes.length > 0) routeModels = usage.routes
+            }
+          }
+        }
+      }
+      if (routeModels !== undefined) {
+        const names = [...new Set(routeModels.map(route =>
+          typeof route?.model === 'string' ? route.model : '').filter(Boolean))]
+        if (names.length > 0) model = names.join(' / ')
+        if (provider === undefined && typeof routeModels[0]?.provider === 'string') {
+          provider = routeModels[0].provider
+        }
+      }
+      if (model === undefined && provider === undefined && durationMs === undefined && steps === undefined
+        && toolCalls === undefined && subagents === undefined && tokens === undefined) return undefined
+      return {
+        ...(typeof model === 'string' && model !== '' ? { model } : {}),
+        ...(typeof provider === 'string' && provider !== '' ? { provider } : {}),
+        ...(durationMs === undefined ? {} : { durationMs }),
+        ...(steps === undefined ? {} : { steps }),
+        ...(Number.isFinite(toolCalls) ? { toolCalls } : {}),
+        ...(Number.isFinite(subagents) ? { subagents } : {}),
+        ...(Number.isFinite(tokens) ? { tokens } : {}),
+      }
+    }
+
+    function shareDurationText(ms, t) {
+      const total = Math.max(0, Math.floor(ms / 1000))
+      const hours = Math.floor(total / 3600)
+      const minutes = Math.floor(total / 60) % 60
+      const seconds = total % 60
+      if (hours > 0) return t('share.durationHours', { hours, minutes, seconds })
+      if (total >= 60) return t('share.durationMinutes', { minutes, seconds })
+      return t('share.durationSeconds', { seconds })
     }
 
     /**
@@ -4127,12 +4538,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
-    function AssistantMessageActions({ sessionId, messageId, controller, dialog, notice, editing, inlineEditing, setInlineEditing, t, useChat, useProjection, getUiConversation }) {
+    function AssistantMessageActions({ sessionId, messageId, controller, dialog, notice, editing, inlineEditing, setInlineEditing, t, useChat, useProjection, getUiConversation, getSessionSummary }) {
       const state = useStore(controller)
       const editingState = useStore(editing ?? emptyEditingStore)
       const inlineEditingState = useStore(inlineEditing ?? emptyInlineEditingStore)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
+      const chatHook = typeof useChat === 'function' ? useChat : useNoopChat
+      const shareChatSnapshotRef = useRef(null)
+      const nodeKey = chatHook(snapshot => {
+        shareChatSnapshotRef.current = snapshot
+        return findChatNodeKey(snapshot, 'assistant', messageId)
+      })
       const [regenerating, setRegenerating] = useState(false)
+      const [continuing, setContinuing] = useState(false)
       useEffect(() => {
         controller.ensureLoaded()
       }, [controller])
@@ -4158,7 +4576,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const goalLocked = info.goalLocked === true
       const lockTitle = editLocked ? t('error.editingLocked') : busyTitle
       const goalReason = goalLocked ? t('error.goalLocked') : undefined
-      const locked = busy || regenerating || editLocked
+      const locked = busy || regenerating || continuing || editLocked
       const hidden = info.hidden === true
       const switchBranch2 = (index) => {
         if (locked || info.canBranch === false) return
@@ -4210,6 +4628,64 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         void run()
       }
+      const startContinue = () => {
+        if (locked || info.canContinue !== true) return
+        const run = () => {
+          setContinuing(true)
+          return controller.continueReply(messageId)
+            .then((result) => {
+              if (result?.error?.code === 'continuation-aborted') return
+              if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
+                showNotice(notice, localizedError(result?.error ?? { code: 'continuation-failed' }, t), { tone: 'error' })
+              }
+            })
+            .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
+            .finally(() => { setContinuing(false) })
+        }
+        if (uiPreferences.get().confirmContinue === true) {
+          dialog.set({ kind: 'continueConfirm', submit: run })
+          return
+        }
+        void run()
+      }
+      const shareable = typeof info.text === 'string' && info.text.trim() !== ''
+        || (Array.isArray(info.content) && info.content.some(block => block?.type === 'image'))
+      const startShare = () => {
+        if (locked) return
+        const prompt = Number.isInteger(info.turn)
+          ? Object.values(state.messages ?? {}).find(message =>
+            message?.role === 'user' && message.turn === info.turn)
+          : undefined
+        const question = typeof prompt?.text === 'string' ? prompt.text : ''
+        const ui = typeof getUiConversation === 'function' ? getUiConversation() : undefined
+        const answer = shareAnswerFromMessage(info, ui, sessionId)
+        const questionAttachments = shareQuestionAttachments(prompt?.attachments, ui, sessionId)
+        const nativeAnswerHtml = shareNativeAnswerHtml(sessionId, nodeKey)
+        const summary = typeof getSessionSummary === 'function' ? getSessionSummary() : undefined
+        const conversationTitle = typeof summary?.displayTitle === 'string' ? summary.displayTitle : ''
+        const branchKind = info.branchKind ?? 'original'
+        const turnDetails = branchKind === 'original' || branchKind === 'regenerate'
+          ? shareTurnDetailsFromChat(shareChatSnapshotRef.current, nodeKey, info.turn)
+          : undefined
+        dialog.set({
+          kind: 'share',
+          messageId,
+          question,
+          questionAttachments,
+          nativeAnswerHtml,
+          conversationTitle,
+          turnDetails,
+          html: answer.html,
+          plainText: answer.plainText,
+          rawText: typeof info.text === 'string' ? info.text : '',
+          images: answer.images,
+          unfinished: info.unfinished === true,
+          createdAt: info.createdAt,
+          resolveImageUrl: typeof ui?.imageUrl === 'function'
+            ? attachment => ui.imageUrl(sessionId, attachment)
+            : undefined,
+        })
+      }
       const toggleHidden = () => {
         if (locked || info.canHide !== true) return
         void changeModelVisibility(controller, notice, info.turn, !hidden, t)
@@ -4219,6 +4695,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         : locked ? lockTitle : undefined
       const regenerateDescription = info.canRegenerate !== true
         ? (goalLocked ? goalReason : t('error.regenerateUnavailable'))
+        : locked ? lockTitle : undefined
+      const continueDescription = info.canContinue !== true
+        ? (goalLocked ? goalReason : t('error.continueUnavailable'))
         : locked ? lockTitle : undefined
       const hideDescription = locked
         ? lockTitle
@@ -4254,6 +4733,21 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             ongoing: regenerating,
             onClick: startRegenerate,
           }, h(RegenerateIcon)),
+          h(IconButton, {
+            label: t('action.continue'),
+            description: continueDescription,
+            disabled: locked || info.canContinue !== true,
+            ongoing: continuing,
+            onClick: startContinue,
+          }, h(ContinueIcon)),
+          shareable
+            ? h(IconButton, {
+              label: t('action.share'),
+              description: locked ? lockTitle : undefined,
+              disabled: locked,
+              onClick: startShare,
+            }, h(ShareIcon))
+            : null,
           info.canDelete === true
             ? h(IconButton, {
               label: t('action.deleteTurn'),
@@ -4282,6 +4776,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const inlineEditingState = useStore(inlineEditing ?? emptyInlineEditingStore)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const [regenerating, setRegenerating] = useState(false)
+      const [continuing, setContinuing] = useState(false)
       useEffect(() => {
         controller.ensureLoaded()
       }, [controller])
@@ -4300,7 +4795,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const editLocked = editingState[sessionId] !== undefined || inlineEditingState[sessionId] !== undefined
       const busyTitle = pending ? t('error.pending') : t('error.busy')
       const lockTitle = editLocked ? t('error.editingLocked') : busyTitle
-      const locked = busy || regenerating || editLocked
+      const locked = busy || regenerating || continuing || editLocked
       const hidden = info.hidden === true
       const toggleHidden = () => {
         if (locked || (!hidden && info.canHide !== true)) return
@@ -4331,6 +4826,26 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         void run()
       }
+      const startContinue = () => {
+        if (locked || info.canContinue !== true) return
+        const run = () => {
+          setContinuing(true)
+          return controller.continueReply(userMessageId)
+            .then((result) => {
+              if (result?.error?.code === 'continuation-aborted') return
+              if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
+                showNotice(notice, localizedError(result?.error ?? { code: 'continuation-failed' }, t), { tone: 'error' })
+              }
+            })
+            .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
+            .finally(() => { setContinuing(false) })
+        }
+        if (uiPreferences.get().confirmContinue === true) {
+          dialog.set({ kind: 'continueConfirm', submit: run })
+          return
+        }
+        void run()
+      }
       const switchBranch2 = (index) => {
         if (locked) return
         controller.selectBranch2(userMessageId, index)
@@ -4351,6 +4866,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         ? lockTitle
         : hidden ? undefined : info.canHide === true ? undefined : t('error.unavailable')
       const retryDescription = locked ? lockTitle : undefined
+      const continueDescription = info.canContinue !== true ? t('error.continueUnavailable') : locked ? lockTitle : undefined
       const deleteDescription = locked ? lockTitle : undefined
       return h(React.Fragment, null,
         info.branch2 !== undefined && info.branch2.total > 1
@@ -4377,6 +4893,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               onClick: startRegenerate,
             }, h(RegenerateIcon))
             : null,
+          info.canContinue === true
+            ? h(IconButton, {
+              label: t('action.continue'),
+              description: continueDescription,
+              disabled: locked,
+              ongoing: continuing,
+              onClick: startContinue,
+            }, h(ContinueIcon))
+            : null,
           info.canDelete === true
             ? h(IconButton, {
               label: t('action.deleteTurn'),
@@ -4396,6 +4921,41 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (element.getAttribute('data-conversation-session') === sessionId) roots.push(element)
       }
       return roots
+    }
+
+    function ContinuationStopButton({ sessionId, controller, notice, t }) {
+      const state = useStore(controller)
+      const [stopping, setStopping] = useState(false)
+      const active = state.generation?.pending === true && state.generation?.continuation === true
+      useEffect(() => {
+        if (!active) setStopping(false)
+      }, [active])
+      if (!active) return null
+      const stop = () => {
+        if (stopping) return
+        setStopping(true)
+        Promise.resolve(controller.abortContinuation())
+          .then((result) => {
+            if (result?.ok !== true) {
+              setStopping(false)
+              showNotice(notice, t('error.continueAborted'), { tone: 'error' })
+            }
+          })
+          .catch((error) => {
+            setStopping(false)
+            showNotice(notice, localizedError(error, t), { tone: 'error' })
+          })
+      }
+      return h('button', {
+        type: 'button',
+        className: 'dshcl-continue-stop',
+        'aria-label': t('action.stopContinue'),
+        title: t('action.stopContinue'),
+        disabled: stopping,
+        onClick: stop,
+      }, h('svg', {
+        viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': 'true',
+      }, h('rect', { x: 3, y: 3, width: 10, height: 10, rx: 3, fill: 'currentColor' })))
     }
 
     function TranscriptPatcher({ sessionId, controller, notice, useSession, useProjection, t, getComposerBlocks, getSessionBinding }) {
@@ -5057,6 +5617,440 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (fallback !== null && typeof fallback.focus === 'function') fallback.focus()
     }
 
+    function ShareAnswerPreview({ html, plainText, images, resolveImageUrl, t }) {
+      const hostRef = useRef(null)
+      const [failed, setFailed] = useState(false)
+      useEffect(() => {
+        const host = hostRef.current
+        if (host === null) return undefined
+        if (typeof TiptapRuntime?.Editor !== 'function') {
+          setFailed(true)
+          return undefined
+        }
+        let editor = null
+        let disposed = false
+        try {
+          editor = new TiptapRuntime.Editor({
+            element: host,
+            extensions: [
+              TiptapRuntime.StarterKit.configure({
+                underline: false,
+                codeBlock: false,
+                link: {
+                  openOnClick: false,
+                  autolink: false,
+                  isAllowedUri: value => editorLinkAllowed(value),
+                },
+              }),
+              TiptapRuntime.DshCodeBlock.configure({
+                copyLabel: t('editor.copyCode'),
+                copiedLabel: t('editor.copiedCode'),
+              }),
+              TiptapRuntime.DshImage.configure({
+                allowBase64: true,
+                HTMLAttributes: { class: 'dshcl-inline-image-node' },
+              }),
+              TiptapRuntime.TaskList,
+              TiptapRuntime.TaskItem,
+              TiptapRuntime.Mathematics.configure({
+                katexOptions: { throwOnError: false },
+              }),
+              TiptapRuntime.Table,
+              TiptapRuntime.TableCell,
+              TiptapRuntime.TableHeader,
+              TiptapRuntime.TableRow,
+            ],
+            content: html,
+            editable: false,
+            injectCSS: false,
+          })
+          if (Array.isArray(images) && images.length > 0 && typeof resolveImageUrl === 'function') {
+            const byId = new Map()
+            for (const attachment of images) {
+              if (typeof attachment?.attachmentId === 'string' && attachment.attachmentId !== '') {
+                byId.set(attachment.attachmentId, attachment)
+              }
+            }
+            const missing = new Map()
+            editor.state.doc.descendants((node) => {
+              if (node.type.name !== 'image' || typeof node.attrs.attachmentId !== 'string') return
+              if (!node.attrs.src && byId.has(node.attrs.attachmentId)) {
+                missing.set(node.attrs.attachmentId, byId.get(node.attrs.attachmentId))
+              }
+            })
+            for (const [attachmentId, attachment] of missing) {
+              Promise.resolve().then(() => resolveImageUrl(attachment)).then((url) => {
+                if (disposed || editor === null || editor.isDestroyed || typeof url !== 'string' || url === '') return
+                const tr = editor.state.tr
+                let changed = false
+                editor.state.doc.descendants((node, pos) => {
+                  if (node.type.name !== 'image' || node.attrs.attachmentId !== attachmentId
+                    || node.attrs.src === url) return
+                  tr.setNodeMarkup(pos, undefined, { ...node.attrs, src: url })
+                  changed = true
+                })
+                if (changed) editor.view.dispatch(tr)
+              }).catch(() => {})
+            }
+          }
+          setFailed(false)
+        } catch {
+          host.replaceChildren()
+          setFailed(true)
+        }
+        return () => {
+          disposed = true
+          if (editor !== null && !editor.isDestroyed) {
+            try { editor.destroy() } catch { /* already detached */ }
+          }
+        }
+      }, [html, images, resolveImageUrl, t])
+      if (failed) return h('div', { className: 'dshcl-share-plain' }, plainText ?? '')
+      return h('div', {
+        ref: hostRef,
+        className: 'dshcl-inline-editor dshcl-share-editor',
+        'data-dshcl-share-editor': '1',
+      })
+    }
+
+    function ShareFileIcon() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 28, height: 28, fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round',
+        strokeLinejoin: 'round', 'aria-hidden': 'true',
+      },
+        h('path', { d: 'M4.1 1.8h4.8l3 3v9.4H4.1z' }),
+        h('path', { d: 'M8.9 1.8v3h3' }),
+        h('path', { d: 'M5.8 8h4.4M5.8 10.4h4.4' }),
+      )
+    }
+
+    function ShareDialog({ active, close, t }) {
+      const questionText = typeof active?.question === 'string' ? active.question : ''
+      const questionAttachments = Array.isArray(active?.questionAttachments) ? active.questionAttachments : []
+      const hasQuestion = questionText.trim() !== '' || questionAttachments.length > 0
+      const conversationTitle = typeof active?.conversationTitle === 'string' ? active.conversationTitle : ''
+      const hasConversationTitle = conversationTitle.trim() !== ''
+      const turnDetails = active?.turnDetails !== null && typeof active?.turnDetails === 'object'
+        ? active.turnDetails
+        : undefined
+      const hasTurnDetails = turnDetails !== undefined
+      const [includeQuestion, setIncludeQuestion] = useState(hasQuestion)
+      const [showConversationTitle, setShowConversationTitle] = useState(hasConversationTitle)
+      const [showTurnDetails, setShowTurnDetails] = useState(hasTurnDetails)
+      const [previewUrl, setPreviewUrl] = useState(null)
+      const [rendering, setRendering] = useState(true)
+      const [exporting, setExporting] = useState(false)
+      const [error, setError] = useState(null)
+      const [resolvedImages, setResolvedImages] = useState({})
+      const cardRef = useRef(null)
+      const cancelRef = useRef(null)
+
+      useEffect(() => {
+        cancelRef.current?.focus()
+      }, [])
+
+      useEffect(() => {
+        if (!includeQuestion) return undefined
+        let alive = true
+        for (const item of questionAttachments) {
+          if (item?.type !== 'image' || item.src !== undefined) continue
+          const attachmentId = item.attachment?.attachmentId
+          if (typeof attachmentId !== 'string' || attachmentId === ''
+            || Object.prototype.hasOwnProperty.call(resolvedImages, attachmentId)) continue
+          const remember = (url) => {
+            if (!alive) return
+            setResolvedImages(previous => previous[attachmentId] === url
+              ? previous
+              : { ...previous, [attachmentId]: url })
+          }
+          if (typeof active.resolveImageUrl !== 'function') {
+            remember('')
+            continue
+          }
+          Promise.resolve().then(() => active.resolveImageUrl(item.attachment))
+            .then(url => remember(typeof url === 'string' ? url : ''))
+            .catch(() => remember(''))
+        }
+        return () => { alive = false }
+      }, [active, includeQuestion, questionAttachments, resolvedImages])
+
+      const pendingQuestionImage = includeQuestion && questionAttachments.some((item) => {
+        if (item?.type !== 'image' || item.src !== undefined) return false
+        const attachmentId = item.attachment?.attachmentId
+        return typeof attachmentId === 'string' && attachmentId !== ''
+          && !Object.prototype.hasOwnProperty.call(resolvedImages, attachmentId)
+      })
+
+      const turnDetailParts = []
+      if (hasTurnDetails) {
+        if (typeof turnDetails.model === 'string' && turnDetails.model !== '') {
+          const namedModel = typeof turnDetails.provider === 'string' && turnDetails.provider !== ''
+            ? `${turnDetails.provider}/${turnDetails.model}`
+            : turnDetails.model
+          turnDetailParts.push(t('share.turnModel', { model: namedModel }))
+        }
+        if (Number.isFinite(turnDetails.durationMs)) {
+          turnDetailParts.push(t('share.turnDuration', { duration: shareDurationText(turnDetails.durationMs, t) }))
+        }
+        if (Number.isFinite(turnDetails.steps)) {
+          turnDetailParts.push(t('share.turnSteps', { count: turnDetails.steps }))
+        }
+        if (Number.isFinite(turnDetails.toolCalls) && turnDetails.toolCalls > 0) {
+          turnDetailParts.push(t('share.turnToolCalls', { count: turnDetails.toolCalls }))
+        }
+        if (Number.isFinite(turnDetails.subagents) && turnDetails.subagents > 0) {
+          turnDetailParts.push(t('share.turnSubagents', { count: turnDetails.subagents }))
+        }
+        if (Number.isFinite(turnDetails.tokens) && turnDetails.tokens > 0) {
+          turnDetailParts.push(t('share.turnTokens', { count: Math.round(turnDetails.tokens).toLocaleString() }))
+        }
+      }
+      const hasTurnDetailText = turnDetailParts.length > 0
+
+      useEffect(() => {
+        let alive = true
+        setRendering(true)
+        setPreviewUrl(null)
+        setError(null)
+        if (pendingQuestionImage) return () => { alive = false }
+        const run = async () => {
+          try {
+            await new Promise(resolve => setTimeout(resolve, 0))
+            if (typeof document !== 'undefined' && document.fonts !== undefined
+              && typeof document.fonts.ready?.then === 'function') {
+              await document.fonts.ready
+            }
+            if (!alive) return
+            const card = cardRef.current
+            if (card === null || typeof ShareImageRuntime?.toPng !== 'function') {
+              throw new Error('share-image-unavailable')
+            }
+            await Promise.all([...card.querySelectorAll('img')].map(image =>
+              typeof image.decode === 'function' ? image.decode().catch(() => {}) : Promise.resolve()))
+            if (!alive) return
+            const backgroundColor = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+              ? window.getComputedStyle(card).backgroundColor
+              : '#ffffff'
+            const height = Math.max(1, card.scrollHeight)
+            const pixelRatio = Math.max(1, Math.min(2, 16000 / height))
+            const dataUrl = await ShareImageRuntime.toPng(card, {
+              cacheBust: false,
+              skipFonts: true,
+              pixelRatio,
+              backgroundColor,
+            })
+            if (!alive) return
+            setPreviewUrl(dataUrl)
+            setRendering(false)
+          } catch {
+            if (!alive) return
+            setRendering(false)
+            setError(t('share.error'))
+          }
+        }
+        void run()
+        return () => { alive = false }
+      }, [active, includeQuestion, showConversationTitle, showTurnDetails, pendingQuestionImage, resolvedImages])
+
+      const changeIncludeQuestion = (event) => {
+        setIncludeQuestion(event.target.checked)
+        setPreviewUrl(null)
+        setRendering(true)
+        setError(null)
+      }
+
+      const changeShowConversationTitle = (event) => {
+        setShowConversationTitle(event.target.checked)
+        setPreviewUrl(null)
+        setRendering(true)
+        setError(null)
+      }
+
+      const changeShowTurnDetails = (event) => {
+        setShowTurnDetails(event.target.checked)
+        setPreviewUrl(null)
+        setRendering(true)
+        setError(null)
+      }
+
+      const exportImage = () => {
+        if (previewUrl === null || exporting) return
+        setExporting(true)
+        try {
+          const link = document.createElement('a')
+          link.href = previewUrl
+          link.download = `chatlike-share-${Date.now()}.png`
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+        } finally {
+          setExporting(false)
+        }
+      }
+
+      const cardChildren = []
+      if ((showConversationTitle && hasConversationTitle) || (showTurnDetails && hasTurnDetailText)) {
+        cardChildren.push(h('header', { key: 'context', className: 'dshcl-share-context' },
+          showConversationTitle && hasConversationTitle
+            ? h('div', { className: 'dshcl-share-conversation-title' }, conversationTitle)
+            : null,
+          showTurnDetails && hasTurnDetailText
+            ? h('div', { className: 'dshcl-share-turn-details' }, turnDetailParts.join(' · '))
+            : null,
+        ))
+      }
+      if (includeQuestion && hasQuestion) {
+        const attachmentNodes = questionAttachments.map((item, index) => {
+          if (item?.type === 'image' && item.attachment !== undefined) {
+            const attachment = item.attachment
+            const attachmentId = typeof attachment?.attachmentId === 'string' ? attachment.attachmentId : ''
+            const resolved = attachmentId === '' ? undefined : resolvedImages[attachmentId]
+            const src = typeof item.src === 'string' && item.src !== ''
+              ? item.src
+              : (typeof resolved === 'string' ? resolved : '')
+            const compact = questionAttachments.length > 1
+            const fit = compact
+              ? { width: 64, height: 64 }
+              : (editorImageFit(Number(attachment?.width), Number(attachment?.height)) ?? { width: 240, height: 240 })
+            const alt = typeof attachment?.name === 'string' && attachment.name !== '' ? attachment.name : 'image'
+            return h('div', {
+              key: `image-${index}`,
+              className: 'dshcl-share-attachment-image',
+              style: { width: fit.width, height: fit.height },
+              title: alt,
+            }, src !== ''
+              ? h('img', {
+                src,
+                alt,
+                style: { objectPosition: compact ? 'center' : shareImagePosition(attachment) },
+              })
+              : h('span', { className: 'dshcl-share-attachment-loading' },
+                t(attachmentId === '' || resolved === '' ? 'share.imageUnavailable' : 'share.imageLoading')))
+          }
+          if (item?.type === 'file') {
+            const attachment = item.attachment ?? {}
+            const name = typeof attachment.name === 'string' && attachment.name !== '' ? attachment.name : 'file'
+            const meta = shareFileMeta(attachment)
+            return h('div', { key: `file-${index}`, className: 'dshcl-share-file', title: name },
+              h('span', { className: 'dshcl-share-file-icon' }, h(ShareFileIcon)),
+              h('span', { className: 'dshcl-share-file-copy' },
+                h('span', { className: 'dshcl-share-file-name' }, name),
+                meta === '' ? null : h('span', { className: 'dshcl-share-file-meta' }, meta),
+              ),
+            )
+          }
+          return null
+        }).filter(Boolean)
+        cardChildren.push(h('section', { key: 'question', className: 'dshcl-share-question' },
+          attachmentNodes.length > 0 ? h('div', { className: 'dshcl-share-attachments' }, attachmentNodes) : null,
+          questionText !== '' ? h('div', { className: 'dshcl-share-bubble' }, questionText) : null,
+        ))
+      }
+      cardChildren.push(h('section', { key: 'answer', className: 'dshcl-share-answer' },
+        active.unfinished === true
+          ? h('div', { className: 'dshcl-share-unfinished' }, t('unfinished.badge'))
+          : null,
+        typeof active.nativeAnswerHtml === 'string' && active.nativeAnswerHtml !== ''
+          ? h('div', {
+            className: 'dshcl-share-native-answer',
+            dangerouslySetInnerHTML: { __html: active.nativeAnswerHtml },
+          })
+          : active.plainText !== null && active.plainText !== undefined
+            ? h('div', { className: 'dshcl-share-plain' }, active.plainText)
+            : h(ShareAnswerPreview, {
+              html: active.html,
+              plainText: active.rawText ?? '',
+              images: active.images,
+              resolveImageUrl: active.resolveImageUrl,
+              t,
+            }),
+      ))
+      return h('div', { className: 'dshcl-share-dialog-content' },
+        h('div', { className: 'dshcl-dialog-header dshcl-share-header' },
+          h('div', null,
+            h('h2', { id: 'dshcl-dialog-title' }, t('share.title')),
+            h('p', { id: 'dshcl-share-description', className: 'dshcl-share-description' }, t('share.description')),
+          ),
+          h('button', {
+            type: 'button',
+            className: 'dshcl-dialog-close',
+            'aria-label': t('dialog.close'),
+            title: t('dialog.close'),
+            onClick: close,
+          }, '×'),
+        ),
+        h('div', {
+          className: 'dshcl-share-stage',
+          'aria-busy': rendering ? 'true' : 'false',
+        },
+          h('div', {
+            ref: cardRef,
+            className: 'dshcl-share-card',
+            style: previewUrl === null ? undefined : { display: 'none' },
+            'aria-hidden': previewUrl === null ? undefined : 'true',
+          }, ...cardChildren),
+          previewUrl === null ? null : h('img', {
+            className: 'dshcl-share-image',
+            src: previewUrl,
+            alt: t('share.previewAlt'),
+          }),
+        ),
+        h('div', { className: 'dshcl-share-options' },
+          hasQuestion
+            ? h('label', { className: 'dshcl-share-option' },
+              h('input', {
+                type: 'checkbox',
+                checked: includeQuestion,
+                disabled: rendering || exporting,
+                onChange: changeIncludeQuestion,
+              }),
+              h('span', null, t('share.includeQuestion')),
+            )
+            : null,
+          hasConversationTitle
+            ? h('label', { className: 'dshcl-share-option' },
+              h('input', {
+                type: 'checkbox',
+                checked: showConversationTitle,
+                disabled: rendering || exporting,
+                onChange: changeShowConversationTitle,
+              }),
+              h('span', null, t('share.showConversationTitle')),
+            )
+            : null,
+          hasTurnDetailText
+            ? h('label', { className: 'dshcl-share-option' },
+              h('input', {
+                type: 'checkbox',
+                checked: showTurnDetails,
+                disabled: rendering || exporting,
+                onChange: changeShowTurnDetails,
+              }),
+              h('span', null, t('share.showTurnDetails')),
+            )
+            : null,
+          rendering ? h('span', { className: 'dshcl-share-status', role: 'status' }, t('share.rendering')) : null,
+        ),
+        error === null ? null : h('p', { id: 'dshcl-share-error', className: 'dshcl-error', role: 'alert' }, error),
+        h('div', { className: 'dshcl-dialog-footer dshcl-share-footer' },
+          h('button', {
+            type: 'button',
+            ref: cancelRef,
+            className: 'dshcl-btn dshcl-btn-secondary',
+            onClick: close,
+          }, t('dialog.cancel')),
+          h('button', {
+            type: 'button',
+            className: 'dshcl-btn dshcl-btn-primary',
+            disabled: rendering || previewUrl === null || exporting,
+            'aria-busy': exporting ? 'true' : undefined,
+            onClick: exportImage,
+          }, t('share.exportImage')),
+        ),
+      )
+    }
+
     function DialogHost({ dialog, notice, t }) {
       const active = useStore(dialog)
       const toast = useStore(notice)
@@ -5212,6 +6206,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         })
       }
 
+      const confirmContinue = () => {
+        if (busy || active?.kind !== 'continueConfirm') return
+        const submit = active.submit
+        setBusy(true)
+        setError(null)
+        // controller.continueReply() resolves only after the continuation
+        // ends. Close the dialog now; its action flow reports any error.
+        dialog.set(null)
+        Promise.resolve().then(() => submit()).catch((submitError) => {
+          showNotice(notice, localizedError(submitError, t), { tone: 'error' })
+        })
+      }
+
       const onTextKeyDown = (event) => {
         if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
         if (matchesFixedShortcut(event, shortcuts.send)) {
@@ -5314,6 +6321,29 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }, t('regenerateConfirm.confirm')),
           ),
         )
+      } else if (active?.kind === 'continueConfirm') {
+        body = h(React.Fragment, null,
+          h('h2', { id: 'dshcl-dialog-title' }, t('continueConfirm.title')),
+          error === null ? null : h('p', { id: 'dshcl-dialog-error', className: 'dshcl-error', role: 'alert' }, error),
+          h('div', { className: 'dshcl-dialog-footer' },
+            h('button', {
+              type: 'button',
+              ref: cancelRef,
+              className: 'dshcl-btn dshcl-btn-secondary',
+              'aria-disabled': busy ? 'true' : undefined,
+              onClick: close,
+            }, t('dialog.cancel')),
+            h('button', {
+              type: 'button',
+              className: 'dshcl-btn dshcl-btn-primary',
+              disabled: busy,
+              'aria-disabled': busy ? 'true' : undefined,
+              onClick: () => { void confirmContinue() },
+            }, t('continueConfirm.confirm')),
+          ),
+        )
+      } else if (active?.kind === 'share') {
+        body = h(ShareDialog, { key: active.messageId, active, close, t })
       } else if (active?.kind === 'delete') {
         body = h(React.Fragment, null,
           h('div', { className: 'dshcl-dialog-header' },
@@ -5400,10 +6430,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           completed ? null : 'dshcl-delete-warning',
           error === null ? null : 'dshcl-dialog-error',
         ].filter(Boolean).join(' ') || undefined
-        : active?.kind === 'regenerateConfirm'
+        : active?.kind === 'regenerateConfirm' || active?.kind === 'continueConfirm'
           ? [
             error === null ? null : 'dshcl-dialog-error',
           ].filter(Boolean).join(' ') || undefined
+          : active?.kind === 'share'
+            ? 'dshcl-share-description'
         : active?.kind === 'edit'
           ? [
             editCaution === null ? null : 'dshcl-edit-caution',
@@ -5420,7 +6452,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           },
         }, h('div', {
           ref: dialogRef,
-          className: 'dshcl-dialog',
+          className: active?.kind === 'share' ? 'dshcl-dialog dshcl-share-dialog' : 'dshcl-dialog',
           role: active?.kind === 'delete' ? 'alertdialog' : 'dialog',
           'aria-modal': 'true',
           'aria-labelledby': 'dshcl-dialog-title',
@@ -5586,6 +6618,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         settingRow(BOLD_UI_FIELD, 'boldUi', values.boldUi !== false),
         settingRow(CHAT_MODE_ONLY_FIELD, 'chatModeOnly', values.chatModeOnly === true),
         settingRow(CONFIRM_REGENERATE_FIELD, 'confirmRegenerate', values.confirmRegenerate === true),
+        settingRow(CONFIRM_CONTINUE_FIELD, 'confirmContinue', values.confirmContinue === true),
         h('div', { className: 'dshcl-settings-footer' },
           h('button', {
             type: 'button',
@@ -5742,6 +6775,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
+      const getSessionSummary = (sessionId) => {
+        try {
+          return typeof ctx.get === 'function'
+            ? ctx.get('sessions')?.list?.getSnapshot?.().byId?.[sessionId]
+            : undefined
+        } catch {
+          return undefined
+        }
+      }
+
       const controllerFor = (sessionId) => {
         let controller = controllers.get(sessionId)
         if (controller === undefined) {
@@ -5784,9 +6827,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }
             const chatModeOnly = value?.chatModeOnly === true
             const confirmRegenerate = value?.confirmRegenerate === true
+            const confirmContinue = value?.confirmContinue === true
             const previous = uiPreferences.get()
-            if (previous.chatModeOnly !== chatModeOnly || previous.confirmRegenerate !== confirmRegenerate) {
-              uiPreferences.set({ chatModeOnly, confirmRegenerate })
+            if (previous.chatModeOnly !== chatModeOnly || previous.confirmRegenerate !== confirmRegenerate
+              || previous.confirmContinue !== confirmContinue) {
+              uiPreferences.set({ chatModeOnly, confirmRegenerate, confirmContinue })
             }
           }
           applyUiPreferences()
@@ -5795,7 +6840,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             unsubscribe()
             const root = typeof document === 'undefined' ? undefined : document.documentElement
             if (root !== undefined && root !== null) root.removeAttribute('data-dshcl-ui-weight')
-            uiPreferences.set({ chatModeOnly: false, confirmRegenerate: false })
+            uiPreferences.set({ chatModeOnly: false, confirmRegenerate: false, confirmContinue: false })
           }
         }, 'dsh-chatlike: ui preferences')
 
@@ -5854,6 +6899,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         getConversation,
         getUiConversation,
         getSessionBinding,
+        getSessionSummary: () => getSessionSummary(sessionId),
       })
 
       ctx.slots.inject('conversation.chat.user-actions', () =>
@@ -5906,6 +6952,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }, ComposerEditBar),
       )
 
+      ctx.slots.inject('conversation.input.right', () =>
+        ctx.slots.register({
+          name: 'conversation.input.right',
+          id: 'chatlike-continue-stop',
+          order: 10,
+          locale: NS,
+          inject: injectSession,
+        }, ContinuationStopButton),
+      )
+
       ctx.slots.inject('conversation.input.dock', () =>
         ctx.slots.register({
           name: 'conversation.input.dock',
@@ -5941,6 +6997,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       inject: ['slots', 'locale', 'configForms', 'shortcuts'],
       apply,
       __chatlikeEditor: { markdownToEditorHtml, editorHtmlToMarkdown, editorFormatStateFromSelection, editorBlocksFromEditorHtml, editorImageFit, editorSetTableColumnAlign },
+      __chatlikeShare: {
+        shareAnswerFromMessage,
+        shareQuestionAttachments,
+        shareFileMeta,
+        shareImagePosition,
+        shareTurnDetailsFromChat,
+      },
     }
   },
 })

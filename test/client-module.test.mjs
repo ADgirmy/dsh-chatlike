@@ -120,6 +120,13 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(Object.hasOwn(en, 'regenerateConfirm.description'), false)
   assert.equal(Object.hasOwn(en, 'regenerateConfirm.starting'), false)
   assert.equal(zh['regenerateConfirm.title'], '确认重新生成？')
+  assert.equal(zh['continueConfirm.title'], '确认开始续写？')
+  assert.equal(zh['continueConfirm.confirm'], '开始')
+  assert.equal(zh['dialog.cancel'], '取消')
+  assert.equal(zh['share.title'], '分享消息')
+  assert.equal(zh['share.exportImage'], '导出图片')
+  assert.equal(zh['share.includeQuestion'], '包含提问')
+  assert.ok(enKeys.includes('share.previewAlt'))
   assert.equal(source.includes("t('edit.caution.user')"), true)
   for (const removed of [
     'action.editHint',
@@ -179,6 +186,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes("agentPreset === 'chat'"))
   assert.ok(enKeys.includes('settings.confirmRegenerate.title'))
   assert.ok(zh['settings.confirmRegenerate.title'].includes('重新生成前确认'))
+  assert.equal(zh['settings.confirmContinue.title'], '续写前确认')
+  assert.ok(enKeys.includes('settings.confirmContinue.description'))
   assert.equal(zh['settings.assistantImageTextEnabled.title'], '将模型消息中的图片映射成文本')
   assert.ok(enKeys.includes('settings.assistantImageTextEnabled.description'))
   assert.ok(en['settings.assistantImageTextEnabled.description'].includes('Default: on'))
@@ -187,6 +196,19 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('settings.reset.label'))
   assert.ok(enKeys.includes('regenerateConfirm.title'))
   assert.ok(source.includes("kind: 'regenerateConfirm'"))
+  assert.ok(source.includes("kind: 'continueConfirm'"))
+  assert.ok(source.includes("kind: 'share'"))
+  assert.ok(source.includes('dshcl-share-dialog'))
+  assert.ok(source.includes('ShareImageRuntime.toPng'))
+  assert.ok(source.includes('shareNativeAnswerHtml(sessionId, nodeKey)'))
+  assert.ok(source.includes("className: 'dshcl-share-native-answer'"))
+  assert.ok(source.includes('dangerouslySetInnerHTML: { __html: active.nativeAnswerHtml }'))
+  assert.ok(source.includes('.dshcl-share-card .dshcl-share-answer :not(pre)>code{overflow-wrap:normal;word-break:normal}'))
+  assert.ok(source.includes('shareTurnDetailsFromChat(shareChatSnapshotRef.current, nodeKey, info.turn)'))
+  assert.ok(source.includes("branchKind === 'original' || branchKind === 'regenerate'"))
+  assert.ok(source.includes("className: 'dshcl-share-context'"))
+  assert.ok(source.includes("t('share.showConversationTitle')"))
+  assert.ok(source.includes("t('share.showTurnDetails')"))
   assert.equal(zh['exportVersions.label'], '导出各版本会话')
   assert.ok(enKeys.includes('exportVersions.description'))
   assert.equal(Object.hasOwn(en, 'uninstallExport.label'), false)
@@ -207,6 +229,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
     ['conversation.chat.turnTail', 'chatlike-turn-tail'],
     ['conversation.input.overlay', 'chatlike-hidden-rows'],
     ['conversation.input.right', 'chatlike-edit-mode'],
+    ['conversation.input.right', 'chatlike-continue-stop'],
     ['conversation.input.dock', 'chatlike-edit-mode'],
     ['shell.overlay', 'chatlike-dialog'],
     ['plugins.detail.actions', 'chatlike-export-versions'],
@@ -902,6 +925,53 @@ test('client controller starts a regenerate, polls until it finishes, and serial
   ])
 })
 
+test('client controller sends a continuation abort request only while continuation is pending', async () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const state = {
+    ok: true,
+    writable: true,
+    busy: true,
+    hiddenTurns: [],
+    generation: { pending: true, continuation: true, targetMessageId: 'a2', startedAt: 1 },
+    messages: { a2: { role: 'assistant', turn: 2, text: 'old answer' } },
+  }
+  const requests = []
+  sandbox.fetch = async (url, init) => {
+    requests.push({ url, method: init?.method ?? 'GET' })
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return { ok: true, status: 200, async json() { return state } }
+    if (url === '/dsh-chatlike/continue-abort' && init?.method === 'POST') {
+      return { ok: true, status: 200, async json() { return { ok: true, pending: true } } }
+    }
+    throw new Error('unexpected fetch: ' + url)
+  }
+  const ctx = {
+    effect(fn) {
+      const cleanup = fn()
+      return () => { if (typeof cleanup === 'function') cleanup() }
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const result = await controller.abortContinuation()
+  assert.equal(result.ok, true)
+  assert.deepEqual(requests.at(-1), { url: '/dsh-chatlike/continue-abort', method: 'POST' })
+  controller.dispose()
+})
+
 test('client edits can request automatic regeneration and expose start failures', async () => {
   let loaded
   const sandbox = {
@@ -1197,6 +1267,53 @@ test('a branch switch hides its replaced suffix before the response renders dupl
   assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
 })
 
+test('a finalizing continuation hides the suffix before its replayed message can duplicate it', async () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const finalizing = {
+    ok: true,
+    writable: true,
+    busy: true,
+    hiddenTurns: [],
+    supersededTurns: [],
+    generation: { pending: true, finalizing: true, targetMessageId: 'a-reply-2', startedAt: 1 },
+    messages: {
+      'u-user-2': { role: 'user', turn: 2, text: 'second prompt' },
+      'a-reply-2': { role: 'assistant', turn: 2, text: 'second answer' },
+      'u-user-3': { role: 'user', turn: 3, text: 'third prompt' },
+    },
+  }
+  sandbox.fetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() { return finalizing },
+  })
+  const ctx = {
+    effect(fn) {
+      fn()
+      return () => {}
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [2, 3])
+  assert.equal(controller.get().generation.finalizing, true)
+  controller.dispose()
+})
+
 test('bold Chatlike icons default on and follow the live config form setting', async () => {
   const react = {
     Fragment: Symbol('Fragment'),
@@ -1225,14 +1342,14 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   let snapshot = {
     status: 'ready',
     value: {
-      boldUi: true, chatModeOnly: false, confirmRegenerate: false,
+      boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: false,
       assistantImageTextEnabled: true, assistantImageText: '[image]',
     },
     writable: true,
     revision: 1,
   }
   const defaults = {
-    boldUi: true, chatModeOnly: false, confirmRegenerate: false,
+    boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: false,
     assistantImageTextEnabled: true, assistantImageText: '[image]',
   }
   const listeners = new Set()
@@ -1325,10 +1442,11 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   const switchWithLabel = (row, label) => switchesOf(row).find(item => item.props['aria-label'] === label)
 
   const row = renderRow()
-  assert.equal(switchesOf(row).length, 4)
+  assert.equal(switchesOf(row).length, 5)
   assert.equal(switchWithLabel(row, 'settings.boldUi.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(row, 'settings.confirmContinue.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.assistantImageTextEnabled.title').props['aria-checked'], 'true')
   assert.equal(inputsOf(row)[0].props['aria-label'], 'settings.assistantImageText.title')
   assert.equal(inputsOf(row)[0].props.value, '[image]')
@@ -1348,6 +1466,11 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true], ['confirmRegenerate', true]])
   assert.equal(switchWithLabel(renderRow(), 'settings.confirmRegenerate.title').props['aria-checked'], 'true')
+
+  switchWithLabel(renderRow(), 'settings.confirmContinue.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true], ['confirmRegenerate', true], ['confirmContinue', true]])
+  assert.equal(switchWithLabel(renderRow(), 'settings.confirmContinue.title').props['aria-checked'], 'true')
 
   switchWithLabel(renderRow(), 'settings.assistantImageTextEnabled.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -1372,14 +1495,16 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   buttonWithText(renderRow(), 'settings.reset.label').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes.slice(-5), [
+  assert.deepEqual(writes.slice(-6), [
     ['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate'],
+    ['unset', 'confirmContinue'],
     ['unset', 'assistantImageTextEnabled'], ['unset', 'assistantImageText'],
   ])
   const resetRow = renderRow()
   assert.equal(switchesOf(resetRow).some(item => item.props['aria-checked'] === 'true' && item.props['aria-label'] === 'settings.boldUi.title'), true)
   assert.equal(switchWithLabel(resetRow, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(resetRow, 'settings.confirmContinue.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageTextEnabled.title').props['aria-checked'], 'true')
   assert.equal(inputsOf(resetRow)[0].props.value, '[image]')
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
@@ -1553,22 +1678,28 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
     busy: false,
     pending: null,
     messages: {
+      u1: {
+        role: 'user', turn: 1, hidden: false, text: 'prompt', canHide: true, canDelete: true,
+        attachments: [{ type: 'image', attachment: { attachmentId: 'shot1', name: 'screen.png', width: 1270, height: 694 } }],
+      },
       a1: {
         role: 'assistant', turn: 1, hidden: false, text: 'reply',
-        canEdit: true, canRegenerate: true, canHide: true, canDelete: true,
+        canEdit: true, canRegenerate: true, canContinue: true, canHide: true, canDelete: true,
       },
       u2: {
         role: 'user', turn: 2, hidden: false, text: 'unfinished prompt',
-        hostActions: false, unfinished: true, canHide: true, canDelete: true,
+        hostActions: false, unfinished: true, canContinue: true, canHide: true, canDelete: true,
       },
     },
   }
   const calls = []
+  const continueCalls = []
   const controller = {
     get: () => actionState,
     subscribe: () => () => {},
     ensureLoaded() {},
     async regenerate(messageId) { calls.push(messageId); return { ok: true } },
+    async continueReply(messageId) { continueCalls.push(messageId); return { ok: true } },
   }
   let activeDialog = null
   const dialog = {
@@ -1664,6 +1795,55 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   assert.equal(activeDialog.kind, 'regenerateConfirm')
   await activeDialog.submit()
   assert.deepEqual(calls, ['a1', 'a1', 'u2'])
+  activeDialog = null
+
+  // Continue confirmation defaults off and runs the existing continuation flow.
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.continue').props.onClick()
+  await tick()
+  assert.deepEqual(continueCalls, ['a1'])
+  assert.equal(activeDialog, null)
+
+  await configForm.set('confirmContinue', true)
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.continue').props.onClick()
+  assert.deepEqual(continueCalls, ['a1'])
+  assert.equal(activeDialog.kind, 'continueConfirm')
+  const continueDialog = renderDialog()
+  const continueContent = findNode(continueDialog, node => node.props?.className === 'dshcl-dialog')
+  assert.deepEqual(Array.from(visibleText(continueContent)), [
+    'continueConfirm.title', 'dialog.cancel', 'continueConfirm.confirm',
+  ])
+  const cancelContinue = findNode(continueDialog, node =>
+    node.type === 'button' && Array.isArray(node.children) && node.children.includes('dialog.cancel'))
+  cancelContinue.props.onClick()
+  assert.equal(activeDialog, null)
+  assert.deepEqual(continueCalls, ['a1'])
+
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.continue').props.onClick()
+  assert.equal(activeDialog.kind, 'continueConfirm')
+  primaryButton(renderDialog()).props.onClick()
+  assert.equal(activeDialog, null)
+  await tick()
+  assert.deepEqual(continueCalls, ['a1', 'a1'])
+
+  // The unfinished turn's Continue action uses the same confirmation.
+  buttonByLabel(tail({ ...baseProps, turn: { turn: 2 } }), 'action.continue').props.onClick()
+  assert.equal(activeDialog.kind, 'continueConfirm')
+  await activeDialog.submit()
+  assert.deepEqual(continueCalls, ['a1', 'a1', 'u2'])
+
+  activeDialog = null
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.share').props.onClick()
+  assert.equal(activeDialog.kind, 'share')
+  assert.equal(activeDialog.html.includes('reply'), true)
+  assert.equal(activeDialog.question, 'prompt')
+  assert.equal(activeDialog.questionAttachments.length, 1)
+  assert.equal(activeDialog.questionAttachments[0].type, 'image')
+  const shareView = renderDialog()
+  const shareElement = findNode(shareView, node => node.props?.active === activeDialog)
+  assert.equal(typeof shareElement?.type, 'function')
+  const shareContent = shareElement.type(shareElement.props)
+  assert.ok(Array.from(visibleText(shareContent)).includes('share.title'))
+  assert.ok(Array.from(visibleText(shareContent)).includes('share.exportImage'))
 })
 
 test('edit dialog follows shortcuts.fixedCatalog send/newline entries live', () => {
@@ -2925,6 +3105,17 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes('chain.addRowBefore()'), true)
   assert.equal(source.includes("kind: 'codeLanguage'"), true)
   assert.equal(source.includes('TiptapRuntime.DshImage.configure'), true)
+  assert.equal(source.includes('controller.continueReply(messageId)'), true)
+  assert.equal(source.includes('controller.continueReply(userMessageId)'), true)
+  assert.equal(source.includes("label: t('action.continue')"), true)
+  assert.equal(source.includes('h(ContinueIcon)'), true)
+  assert.equal(source.includes("id: 'chatlike-continue-stop'"), true)
+  assert.equal(source.includes("className: 'dshcl-continue-stop'"), true)
+  assert.equal(source.includes('controller.abortContinuation()'), true)
+  assert.equal(source.includes('dshcl-edit-submit, .dshcl-continue-stop'), true)
+
+
+
   assert.equal(source.includes('TiptapRuntime.DshCodeBlock.configure({'), true)
   assert.equal(source.includes('dshcl-code-banner'), true)
   assert.equal(source.includes('dshcl-code-language'), true)
@@ -2973,4 +3164,119 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes("root.className = nativeMarkdownClass === ''"), true)
   const userTree = userActions({ ...common, messageId: 'u1' })
   assert.equal(findAll(userTree, node => node.props?.label === 'action.edit')[0].props.disabled, true)
+})
+
+test('share snapshot keeps visible reply text and images but skips reasoning and tool calls', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const share = loaded.factory(() => reactStub()).__chatlikeShare.shareAnswerFromMessage
+  const seen = []
+  const rich = share({
+    text: '**bold**\n\n## next',
+    content: [
+      { type: 'reasoning', text: 'hidden reasoning' },
+      { type: 'text', text: '**bold**' },
+      { type: 'image', attachment: { attachmentId: 'img-1', name: 'chart.png', width: 320, height: 200 } },
+      { type: 'text', text: '## next' },
+      { type: 'tool-call', name: 'never-share-this-tool' },
+    ],
+  }, {
+    peekImageUrl(sessionId, attachment) {
+      seen.push([sessionId, attachment.attachmentId])
+      return 'data:image/png;base64,AA=='
+    },
+  }, 'session-x')
+  assert.equal(rich.plainText, null)
+  assert.equal(rich.html.includes('<strong>bold</strong>'), true)
+  assert.equal(rich.html.includes('<h2>next</h2>'), true)
+  assert.equal(rich.html.includes('data-dshcl-attachment-id="img-1"'), true)
+  assert.equal(rich.html.includes('src="data:image/png;base64,AA=="'), true)
+  assert.equal(rich.html.includes('hidden reasoning'), false)
+  assert.equal(rich.html.includes('never-share-this-tool'), false)
+  assert.deepEqual(seen, [['session-x', 'img-1']])
+  assert.equal(rich.images.length, 1)
+
+  const fallback = share({ text: '![image](https://example.com/a.png)', content: null }, undefined, 'session-x')
+  assert.equal(fallback.html, '')
+  assert.equal(fallback.plainText, '![image](https://example.com/a.png)')
+})
+
+test('share prompt snapshot keeps image previews and native-like file metadata', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const helpers = loaded.factory(() => reactStub()).__chatlikeShare
+  const seen = []
+  const attachments = helpers.shareQuestionAttachments([
+    { type: 'text', text: 'text is rendered separately' },
+    { type: 'image', attachment: { attachmentId: 'shot', name: 'screen.png', width: 1270, height: 694 } },
+    { type: 'file', attachment: { attachmentId: 'doc', name: 'report.pdf', bytes: 1536 } },
+    { type: 'unknown' },
+  ], {
+    peekImageUrl(sessionId, attachment) {
+      seen.push([sessionId, attachment.attachmentId])
+      return 'blob:share-shot'
+    },
+  }, 'session-x')
+  assert.deepEqual(seen, [['session-x', 'shot']])
+  assert.equal(attachments.length, 2)
+  assert.equal(attachments[0].type, 'image')
+  assert.equal(attachments[0].src, 'blob:share-shot')
+  assert.equal(attachments[1].type, 'file')
+  assert.equal(attachments[1].attachment.name, 'report.pdf')
+  assert.equal(helpers.shareFileMeta(attachments[1].attachment), 'PDF 1.5KB')
+  assert.equal(helpers.shareFileMeta({ name: 'plain', bytes: 12 }), '12B')
+  assert.equal(helpers.shareImagePosition({ width: 100, height: 1000 }), 'center top')
+  assert.equal(helpers.shareImagePosition({ width: 1000, height: 100 }), 'left center')
+})
+
+test('share turn details read native model, duration, steps and turn counters', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const helpers = loaded.factory(() => reactStub()).__chatlikeShare
+  const snapshot = {
+    timeline: {
+      turns: new Map([[3, {
+        start: { time: 1000 },
+        end: { time: 64000 },
+        steps: [{}, {}, {}],
+      }]]),
+    },
+    nodes: {
+      get(key) {
+        return key === 'assistant-node'
+          ? { data: { finalNode: { providerMetadata: { provider: 'deepseek', model: 'deepseek-chat' } } } }
+          : undefined
+      },
+      values() {
+        return [
+          { kind: 'turn-process', data: { turn: 3, toolCallCount: 2, subagentCount: 1 } },
+          { kind: 'turn-tail', data: { turn: 3, tokenUsage: { totalTokens: 1234 } } },
+          { kind: 'turn-process', data: { turn: 4, toolCallCount: 99, subagentCount: 99 } },
+        ]
+      },
+    },
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(helpers.shareTurnDetailsFromChat(snapshot, 'assistant-node', 3))), {
+    model: 'deepseek-chat',
+    provider: 'deepseek',
+    durationMs: 63000,
+    steps: 3,
+    toolCalls: 2,
+    subagents: 1,
+    tokens: 1234,
+  })
+  assert.equal(helpers.shareTurnDetailsFromChat(snapshot, 'assistant-node', 5), undefined)
+  assert.equal(helpers.shareTurnDetailsFromChat(undefined, 'assistant-node', 3), undefined)
 })

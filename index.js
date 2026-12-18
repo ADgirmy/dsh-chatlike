@@ -34,6 +34,7 @@ import {
   activeBranch2Of,
   addBranch1,
   addBranch2,
+  appendContinuationBlocks,
   answerAnchorOfTurn,
   applyVariantContent,
   assistantEditableRegion,
@@ -44,6 +45,7 @@ import {
   buildVariantRecordData,
   buildVisibilityRecordData,
   closingAssistantOfTurn,
+  continuationPrefixBlocks,
   createExchangeRecord,
   deleteTurnsCarrier,
   extractText,
@@ -162,6 +164,7 @@ export const Config = Schema.object({
   boldUi: Schema.boolean().default(true).volatile(),
   chatModeOnly: Schema.boolean().default(false).volatile(),
   confirmRegenerate: Schema.boolean().default(false).volatile(),
+  confirmContinue: Schema.boolean().default(false).volatile(),
   assistantImageTextEnabled: Schema.boolean().default(true).volatile(),
   assistantImageText: Schema.string().default('[image]').volatile(),
 })
@@ -1220,6 +1223,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     return {
       pending: entry.pending === true,
       mode: entry.native === true ? 'native' : 'direct',
+      ...(entry.continuation === true ? { continuation: true } : {}),
+      ...(entry.finalizing === true ? { finalizing: true } : {}),
       ...(entry.targetMessageId === undefined ? {} : { targetMessageId: entry.targetMessageId }),
       ...(entry.startedAt === undefined ? {} : { startedAt: entry.startedAt }),
       ...(entry.finishedAt === undefined ? {} : { finishedAt: entry.finishedAt }),
@@ -1233,6 +1238,36 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         },
       }),
     }
+  }
+
+  /**
+   * A continuation path switch replaces the visible turn and replays it with
+   * fresh message ids. Give the Web controller a state read first so it can
+   * hide the soon-to-be-replaced rows and avoid a one-frame duplicate, then
+   * wait for one more read before committing the switch.
+   */
+  async function waitForContinuationFinalizeWindow(entry) {
+    entry.finalizing = true
+    entry.finalizePolls = 0
+    await new Promise(resolve => {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (entry.finalizeRelease === finish) entry.finalizeRelease = undefined
+        resolve()
+      }
+      entry.finalizeRelease = finish
+      const timer = setTimeout(finish, 2000)
+    })
+  }
+
+  function noteContinuationFinalizePoll(sessionId) {
+    const entry = generations.get(sessionId)
+    if (entry?.finalizing !== true) return
+    entry.finalizePolls = (entry.finalizePolls ?? 0) + 1
+    if (entry.finalizePolls >= 2 && typeof entry.finalizeRelease === 'function') entry.finalizeRelease()
   }
 
   async function state(sessionId) {
@@ -1378,6 +1413,12 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         : ALL_GOAL_CAPABILITIES
       const hidden = exchange === undefined ? false : isActivePairHidden(exchange)
       const hasAnswer = anchor !== undefined
+      const continuationContent = primary !== undefined
+        ? (branch2?.content ?? assistantContent)
+        : (branch2?.content ?? (anchor !== undefined && anchor.virtual !== true ? messageContentOf(anchor) : undefined))
+      const canContinue = writable && closed && goalCaps.regenerate && !hidden
+        && anchor?.virtual !== true
+        && Array.isArray(continuationContent) && continuationContent.length > 0
       const answerVersionCount = exchange !== undefined && branch1 !== undefined
         ? branch1.branch2s.length
         : (hasAnswer ? 1 : 0)
@@ -1396,6 +1437,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
         canHide: writable && closed && goalCaps.hide,
         canDelete: writable && goalCaps.delete,
         canBranch: goalCaps.branch,
+        canContinue: primary === undefined && canContinue,
         goalLocked,
         hostActions: primary !== undefined || goalLocked,
         hasAnswer,
@@ -1425,11 +1467,13 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
           canHide: writable && closed && goalCaps.hide,
           canDelete: writable && goalCaps.delete,
           canBranch: goalCaps.branch,
+          canContinue: primary !== undefined && canContinue,
           goalLocked,
           hostActions: true,
           hasAnswer: true,
           answerVersionCount,
           unfinished,
+          branchKind: branch2?.kind ?? 'original',
           hidden,
           nonTextBlocks: nonTextCount(assistantContent),
           ...(assistantContent === undefined
@@ -1442,6 +1486,7 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       }
     }
 
+    noteContinuationFinalizePoll(sessionId)
     return {
       ok: true,
       sessionId,
@@ -3542,6 +3587,153 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     return answer
   }
 
+  function continuationToolCallId(block) {
+    if (block?.type !== 'tool-call') return undefined
+    if (typeof block.id === 'string') return block.id
+    return typeof block.callId === 'string' ? block.callId : undefined
+  }
+
+  /**
+   * Build the exact context leading into the target answer. The target
+   * assistant message keeps all of its content blocks except tool calls with
+   * no leading result message. A retained tool call carries its matching tool
+   * result messages immediately afterwards.
+   */
+  function continuationMessagesFor(agent, targetMessageId, sourceContent) {
+    const derived = agent.session.deriveMessages()
+    const targetIndex = derived.findIndex(message => (
+      message.role === 'assistant' && String(message.id) === targetMessageId
+    ))
+    if (targetIndex < 0) {
+      throw new HttpError(409, 'not-available', 'This reply is no longer in the model context.')
+    }
+    const after = derived.slice(targetIndex + 1)
+    const completedToolCalls = new Set()
+    for (const message of after) {
+      if (message.role !== 'tool') break
+      if (typeof message.toolCallId === 'string') completedToolCalls.add(message.toolCallId)
+    }
+    const content = continuationPrefixBlocks(sourceContent, completedToolCalls)
+    if (content === undefined || content.length === 0) {
+      throw new HttpError(409, 'not-available', 'This reply has no content that can be used as a continuation prefix.')
+    }
+    const retainedToolCalls = new Set()
+    for (const block of content) {
+      const id = continuationToolCallId(block)
+      if (id !== undefined) retainedToolCalls.add(id)
+    }
+    const results = []
+    for (const message of after) {
+      if (message.role !== 'tool') break
+      if (retainedToolCalls.has(message.toolCallId)) results.push(message)
+    }
+    return {
+      content,
+      messages: [
+        ...derived.slice(0, targetIndex),
+        { ...derived[targetIndex], content },
+        ...results,
+      ],
+    }
+  }
+
+  /**
+   * Assemble a continuation stream without losing reasoning blocks or the
+   * exact boundary whitespace. This follows DSH's BlockAssembler rules for
+   * text, reasoning, and tool-call blocks but only retains the pieces needed
+   * by this one-shot continuation request.
+   */
+  async function generateContinuation(ctxValue, request, signal) {
+    const llm = requireService(ctxValue, 'llm')
+    const partials = new Map()
+    const order = []
+    let failure
+    let finish
+    let usage
+    const ensure = (index, type) => {
+      let partial = partials.get(index)
+      if (partial === undefined) {
+        partial = { type, text: '', arguments: '', id: undefined, name: undefined, block: undefined }
+        partials.set(index, partial)
+        order.push(index)
+      }
+      return partial
+    }
+    const blocks = () => order.map(index => {
+      const partial = partials.get(index)
+      if (partial.block !== undefined) return blockClone(partial.block)
+      if (partial.type === 'text' || partial.type === 'reasoning') {
+        return { type: partial.type, text: partial.text }
+      }
+      if (partial.type === 'tool-call') {
+        return {
+          type: 'tool-call',
+          ...(partial.id === undefined ? {} : { id: partial.id }),
+          name: partial.name ?? '',
+          arguments: partial.arguments,
+        }
+      }
+      return undefined
+    }).filter(block => block !== undefined)
+    try {
+      const stream = llm.stream({ ...request, signal })
+      for await (const chunk of stream) {
+        if (signal.aborted) {
+          const error = new Error('The continuation was cancelled.')
+          error.code = 'continuation-aborted'
+          error.partialBlocks = blocks()
+          throw error
+        }
+        if (chunk.type === 'block-start') {
+          ensure(chunk.index, chunk.blockType)
+        } else if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
+          const partial = ensure(chunk.index, chunk.type === 'text-delta' ? 'text' : 'reasoning')
+          if (partial.block === undefined) partial.text += chunk.text
+        } else if (chunk.type === 'tool-call-delta') {
+          const partial = ensure(chunk.index, 'tool-call')
+          if (partial.block === undefined) {
+            partial.id = chunk.id
+            if (chunk.name !== undefined) partial.name = chunk.name
+            partial.arguments += chunk.argumentsDelta
+          }
+        } else if (chunk.type === 'block-end') {
+          const partial = ensure(chunk.index, chunk.block?.type ?? 'unknown')
+          if (partial.block === undefined && chunk.block !== undefined) partial.block = blockClone(chunk.block)
+        } else if (chunk.type === 'usage') {
+          usage = chunk.usage
+        } else if (chunk.type === 'finish') {
+          finish = chunk.reason
+          if (finish?.kind === 'error' || finish?.kind === 'aborted') {
+            failure = finish.failure ?? new Error(`model call finished with ${finish.kind}`)
+          }
+        }
+      }
+    } catch (error) {
+      if (error !== null && typeof error === 'object' && error.partialBlocks === undefined) {
+        error.partialBlocks = blocks()
+      }
+      throw error
+    }
+    if (failure !== undefined) {
+      const error = new Error(errorText(failure))
+      error.code = finish?.kind === 'aborted' ? 'continuation-aborted' : 'continuation-failed'
+      error.partialBlocks = blocks()
+      throw error
+    }
+    const answer = blocks()
+    if (answer.length === 0) {
+      const error = new Error('The model returned no content for the continuation.')
+      error.code = 'empty-answer'
+      error.partialBlocks = []
+      throw error
+    }
+    return { blocks: answer, usage }
+  }
+
+  function blockClone(block) {
+    return block === null || typeof block !== 'object' ? block : structuredClone(block)
+  }
+
   function buildGenerationMessages(agent, userMessageId, replacement) {
     const derived = agent.session.deriveMessages()
     const promptIndex = derived.findIndex(message => String(message.id) === userMessageId)
@@ -3973,6 +4165,253 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
       state: view,
       ...(started.native ? { native: true } : {}),
     }
+  }
+
+  async function completeContinuation(sessionId, entry, plan, addedBlocks, kind) {
+    return withSessionLock(sessionId, async () => {
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const prompt = messages.find(message => (
+        message.role === 'user'
+        && message.messageId === plan.promptMessageId
+        && message.seq === plan.promptSeq
+      ))
+      const closing = messages.find(message => (
+        message.role === 'assistant'
+        && message.messageId === plan.assistantMessageId
+        && message.seq === plan.assistantSeq
+      ))
+      if (prompt === undefined || closing === undefined
+        || prompt.turn !== plan.turn
+        || answerAnchorOfTurn(messages, prompt.turn, index)?.messageId !== closing.messageId) {
+        throw new HttpError(409, 'target-gone', 'The continuation target moved while its text was being generated.')
+      }
+      const table = await getExchangeTable()
+      const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing })
+      if ((previous === undefined && plan.branch1IdAtStart !== undefined)
+        || (previous !== undefined && previous.activeBranch1Id !== plan.branch1IdAtStart)) {
+        throw new HttpError(409, 'target-gone', 'The active branch changed while the continuation was being generated.')
+      }
+      const promptText = contentForRole(prompt).text
+      const closingContent = contentForRole(closing).content
+      const assistantText = contentForRole(closing).text
+      const base = previous ?? newExchange({
+        key, sessionId, prompt, closing, userText: promptText, assistantText, assistantContent: closingContent,
+      })
+      const nextContent = appendContinuationBlocks(plan.sourceContent, addedBlocks)
+      if (nextContent === undefined || nextContent.length === 0) {
+        throw new HttpError(409, 'not-available', 'The continuation produced no content.')
+      }
+      const next = addBranch2(base, {
+        id: randomUUID(),
+        text: extractText(nextContent),
+        kind,
+        content: nextContent,
+        now: Date.now(),
+      })
+      let warnings = await commitExchange({
+        session: agent.session,
+        table,
+        key,
+        previous,
+        next,
+        prompt,
+        closing,
+        promptText,
+        assistantText,
+        nodes,
+        index,
+      })
+      const branchSync = await syncDescendantsLocked({
+        sessionId,
+        agent,
+        table,
+        target: next,
+      })
+      if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
+      const synced = branchSync.target ?? next
+      const branch1 = activeBranch1Of(next)
+      entry.result = {
+        messageId: synced.assistantMessageId,
+        branch1: {
+          index: branch1IndexOf(next) + 1,
+          total: next.branch1s.length,
+        },
+        branch2: {
+          index: branch2IndexOf(branch1) + 1,
+          total: branch1.branch2s.length,
+        },
+      }
+      return { warnings, events }
+    })
+  }
+
+  async function executeContinuation(sessionId, entry, plan) {
+    let finalizeWindowOpened = false
+    const announceFinalize = async () => {
+      if (finalizeWindowOpened) return
+      finalizeWindowOpened = true
+      await waitForContinuationFinalizeWindow(entry)
+    }
+    try {
+      const generated = await generateContinuation(ctx, plan.request, entry.signal)
+      await announceFinalize()
+      if (entry.signal?.aborted === true) {
+        const cancelled = new Error('The continuation was cancelled.')
+        cancelled.code = 'continuation-aborted'
+        cancelled.partialBlocks = generated.blocks
+        throw cancelled
+      }
+      await completeContinuation(sessionId, entry, plan, generated.blocks, 'continue')
+      entry.finalizing = false
+      finishGeneration(sessionId, entry, undefined)
+    } catch (error) {
+      const aborted = entry.signal?.aborted === true || error?.code === 'continuation-aborted'
+      const partialBlocks = Array.isArray(error?.partialBlocks)
+        ? error.partialBlocks.filter(block => (
+          (block?.type === 'text' || block?.type === 'reasoning')
+          && typeof block.text === 'string' && block.text.trim() !== ''
+        ))
+        : []
+      if (aborted || partialBlocks.length > 0) {
+        try {
+          await announceFinalize()
+          await completeContinuation(sessionId, entry, plan, partialBlocks, 'unfinished')
+        } catch (preserveError) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not preserve the unfinished continuation: ${errorText(preserveError)}`)
+        }
+      }
+      entry.finalizing = false
+      if (aborted) {
+        const cancelled = new Error('The continuation was cancelled.')
+        cancelled.code = 'continuation-aborted'
+        finishGeneration(sessionId, entry, cancelled)
+      } else if (typeof error?.code !== 'string') {
+        finishGeneration(sessionId, entry, Object.assign(new Error(errorText(error)), {
+          code: 'continuation-failed',
+        }))
+      } else {
+        finishGeneration(sessionId, entry, error)
+      }
+      if (!aborted) {
+        logWarn(ctx, `[${PLUGIN_ID}] continuation failed: ${errorText(error)}`)
+      }
+    }
+  }
+
+  /**
+   * Continue the selected assistant reply from its complete content prefix.
+   * This is a direct model request: the preceding messages plus the target
+   * assistant message are sent again, with no synthetic user prompt.
+   */
+  async function continueReply(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    const messageId = requireBodyString(body.messageId, 'messageId')
+    await ensureReady()
+    const started = await withSessionLock(sessionId, async () => {
+      assertNoGeneration(sessionId)
+      await recoverNativeOperationsLocked(sessionId, { requireSettled: true })
+      const agent = await liveAgentFor(ctx, sessionId)
+      const events = [...(await agent.session.readEvents())]
+      assertWritableSession(agent, events)
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const table = await getExchangeTable()
+      await ensureTreeLocked({ sessionId, table, index, messages })
+      const { item, prompt, closing: primaryClosing, answer, closed } = await resolveLivePair({
+        sessionId, messageId, events, nodes, index, messages,
+      })
+      if (!closed) throw new HttpError(409, 'busy', 'This turn has not finished yet. Try again when it is idle.')
+      if (item.role === 'user') {
+        if (primaryClosing !== undefined) {
+          throw new HttpError(409, 'not-available', 'Choose the reply message to continue an existing answer.')
+        }
+        validatePair({ prompt, closing: answer, closed, item, role: 'user', action: 'regenerate' })
+      } else {
+        validatePair({ prompt, closing: primaryClosing, closed, item, role: 'assistant', action: 'regenerate' })
+      }
+      const target = item.role === 'assistant' ? item : answer
+      if (target === undefined || target.virtual === true) {
+        throw new HttpError(409, 'not-available', 'This unfinished reply has no message content to continue.')
+      }
+      if (prompt === undefined) throw new HttpError(409, 'not-available', 'This reply has no prompt to continue from.')
+      const { key: previousKey, previous } = await exchangeForPair({ table, sessionId, prompt, closing: target })
+      if (previous !== undefined && isActivePairHidden(previous)) {
+        throw new HttpError(409, 'not-available', 'Show this version before continuing it.')
+      }
+      const branch1 = previous === undefined ? undefined : activeBranch1Of(previous)
+      const branch2 = branch1 === undefined ? undefined : activeBranch2Of(branch1)
+      const sourceContent = branch2?.content ?? contentForRole(target).content
+      if (!Array.isArray(sourceContent) || sourceContent.length === 0) {
+        throw new HttpError(409, 'not-available', 'This reply has no content that can be continued.')
+      }
+      const selection = sourceSelection(ctx, agent, events)
+      if (selection === undefined) {
+        throw new HttpError(409, 'model-unavailable', 'The session has no model selection for a new reply.')
+      }
+      const constructed = continuationMessagesFor(agent, target.messageId, sourceContent)
+      const request = {
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+        ...(Number.isFinite(agent?.options?.maxTokens) ? { maxTokens: agent.options.maxTokens } : {}),
+        messages: constructed.messages,
+        sessionId,
+      }
+      const controller = new AbortController()
+      const entry = {
+        pending: true,
+        continuation: true,
+        // The Web acknowledgement looks this up in the current message map;
+        // for an unfinished reasoning-only turn the actionable id is the
+        // user prompt's, not the durable assistant anchor's.
+        targetMessageId: messageId,
+        startedAt: Date.now(),
+        controller,
+        signal: controller.signal,
+        branch1IdAtStart: previous?.activeBranch1Id,
+      }
+      generations.set(sessionId, entry)
+      const plan = {
+        request,
+        turn: prompt.turn,
+        promptSeq: prompt.seq,
+        promptMessageId: prompt.messageId,
+        assistantSeq: target.seq,
+        assistantMessageId: target.messageId,
+        branch1IdAtStart: previous?.activeBranch1Id,
+        sourceContent: structuredClone(constructed.content),
+        previousKey,
+      }
+      return { entry, plan }
+    })
+    void executeContinuation(sessionId, started.entry, started.plan)
+    const view = await state(sessionId)
+    return {
+      ok: true,
+      pending: view.generation?.pending === true,
+      targetMessageId: messageId,
+      state: view,
+    }
+  }
+
+  async function abortContinuation(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    await ensureReady()
+    const entry = generations.get(sessionId)
+    if (entry?.continuation !== true || entry.pending !== true) {
+      return { ok: true, pending: false }
+    }
+    try {
+      entry.controller?.abort()
+    } catch {
+      // The generation may have just settled; the state poll is authoritative.
+    }
+    return { ok: true, pending: true }
   }
 
   async function setVisibility(body) {
@@ -4496,6 +4935,8 @@ function createService(ctx, runtime = createHostRuntime(ctx)) {
     readPromptAttachment,
     selectBranch,
     regenerate,
+    continueReply,
+    abortContinuation,
     setVisibility,
     deleteTurn,
     exportVersions,
@@ -4648,6 +5089,8 @@ function route(ctx, service, kind) {
       else if (kind === 'branch1') result = await service.selectBranch(body, 'branch1')
       else if (kind === 'branch2') result = await service.selectBranch(body, 'branch2')
       else if (kind === 'regenerate') result = await service.regenerate(body)
+      else if (kind === 'continue') result = await service.continueReply(body)
+      else if (kind === 'continue-abort') result = await service.abortContinuation(body)
       else if (kind === 'visibility') result = await service.setVisibility(body)
       else if (kind === 'delete') result = await service.deleteTurn(body)
       else if (kind === 'export-versions') result = { ok: true, ...(await service.exportVersions()) }
@@ -4708,7 +5151,7 @@ export function apply(ctx, config) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'visibility', 'delete', 'export-versions']) {
+  for (const kind of ['state', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'export-versions']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,
