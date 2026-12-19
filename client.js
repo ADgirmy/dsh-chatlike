@@ -2805,6 +2805,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
     const GENERATION_POLL_MS = 700
     const CONTINUATION_PROGRESS_POLL_MS = 100
+    const VERSION_SWITCH_FADE_CSS = `
+[data-conversation-content] { view-transition-name: dshcl-version-switch; }
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root),
+::view-transition-group(dshcl-version-switch) { animation: none; }
+::view-transition-old(dshcl-version-switch) { animation: dshcl-version-fade-out 180ms ease both; }
+::view-transition-new(dshcl-version-switch) { animation: dshcl-version-fade-in 180ms ease both; }
+@keyframes dshcl-version-fade-out { to { opacity: 0; } }
+@keyframes dshcl-version-fade-in { from { opacity: 0; } }`
 
     function branch2TotalOf(state, messageId) {
       const info = state?.messages?.[messageId]
@@ -2835,6 +2843,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let finalizingScrollMemory = null
       let finalizingScrollTimer = null
       let finalizingScrollTimerIsFrame = false
+      let versionFadeTransition = null
+      let versionFadeStyle = null
       let continuationStream = { text: '', reasoning: false }
       const continuationStreamListeners = new Set()
       let continuationStreamFrame = null
@@ -3049,6 +3059,74 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           return true
         }
         return false
+      }
+
+      function nextAnimationFrame() {
+        return new Promise((resolve) => {
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => resolve())
+          } else setTimeout(resolve, 0)
+        })
+      }
+
+      function versionFadeAvailable() {
+        if (typeof document === 'undefined' || document === null
+          || typeof document.startViewTransition !== 'function'
+          || typeof document.createElement !== 'function'
+          || document.head === null || document.head === undefined
+          || typeof document.head.appendChild !== 'function') return false
+        if (document.visibilityState === 'hidden') return false
+        return !(typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true)
+      }
+
+      async function restoreBranchSwitchScrollForReveal(memory) {
+        clearBranchSwitchScrollReservation()
+        if (memory === null || memory === undefined) return
+        // Let the new path commit before measuring. This mirrors the old
+        // post-mutation scroll restoration while keeping the restored position
+        // inside the new View Transition snapshot.
+        await nextAnimationFrame()
+        await nextAnimationFrame()
+        let attempts = 0
+        while (attempts < 8) {
+          if (disposed) return
+          if (restoreBranchSwitchScroll(memory)) return
+          attempts += 1
+          if (attempts >= 8) return
+          await new Promise(resolve => setTimeout(resolve, 32))
+        }
+      }
+
+      async function applyVersionSwitchState(data, scrollMemory) {
+        const update = async () => {
+          applyServerState(data)
+          await restoreBranchSwitchScrollForReveal(scrollMemory)
+        }
+        if (!versionFadeAvailable()) {
+          await update()
+          return
+        }
+        const style = document.createElement('style')
+        style.setAttribute('data-dshcl-version-fade', '1')
+        style.textContent = VERSION_SWITCH_FADE_CSS
+        document.head.appendChild(style)
+        let transition
+        try {
+          transition = document.startViewTransition(update)
+        } catch {
+          style.remove?.()
+          await update()
+          return
+        }
+        versionFadeTransition = transition
+        versionFadeStyle = style
+        void transition.finished.catch(() => {}).finally(() => {
+          style.remove?.()
+          if (versionFadeStyle === style) versionFadeStyle = null
+          if (versionFadeTransition === transition) versionFadeTransition = null
+        })
+        await transition.updateCallbackDone
       }
 
       function scheduleFinalizingScrollRestore(memory, branchSwitch = false) {
@@ -3350,8 +3428,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             method: 'POST',
             body: JSON.stringify({ sessionId, ...payload }),
           })
-          if (data?.state !== undefined) applyServerState(data.state)
-          else await load(true)
+          if (data?.state !== undefined) {
+            if (options.versionFade === true) {
+              await applyVersionSwitchState(data.state, options.scrollMemory ?? null)
+            } else applyServerState(data.state)
+          } else {
+            await load(true)
+            if (options.versionFade === true) {
+              await restoreBranchSwitchScrollForReveal(options.scrollMemory ?? null)
+            }
+          }
           return data
         } catch (error) {
           if (markedBranchSwitch) {
@@ -3391,28 +3477,30 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       async function selectBranch1(messageId, index) {
         const scrollMemory = captureFinalizingScroll()
-        const result = await applyMutation(
+        return applyMutation(
           '/branch1',
           { messageId, index },
           { kind: 'branch1', messageId },
-          { hideFromTurn: snapshot.messages?.[messageId]?.turn },
+          {
+            hideFromTurn: snapshot.messages?.[messageId]?.turn,
+            versionFade: true,
+            scrollMemory,
+          },
         )
-        clearBranchSwitchScrollReservation()
-        if (scrollMemory !== null) scheduleFinalizingScrollRestore(scrollMemory, true)
-        return result
       }
 
       async function selectBranch2(messageId, index) {
         const scrollMemory = captureFinalizingScroll()
-        const result = await applyMutation(
+        return applyMutation(
           '/branch2',
           { messageId, index },
           { kind: 'branch2', messageId },
-          { hideFromTurn: snapshot.messages?.[messageId]?.turn },
+          {
+            hideFromTurn: snapshot.messages?.[messageId]?.turn,
+            versionFade: true,
+            scrollMemory,
+          },
         )
-        clearBranchSwitchScrollReservation()
-        if (scrollMemory !== null) scheduleFinalizingScrollRestore(scrollMemory, true)
-        return result
       }
 
       function deleteTurn(turn, mode = 'only') {
@@ -3571,6 +3659,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         finalizingScrollTimer = null
         finalizingScrollTimerIsFrame = false
+        if (versionFadeTransition !== null) {
+          try { versionFadeTransition.skipTransition?.() } catch { /* already finished */ }
+          versionFadeTransition = null
+        }
+        if (versionFadeStyle !== null) {
+          versionFadeStyle.remove?.()
+          versionFadeStyle = null
+        }
         const error = { code: 'disposed', message: 'The conversation was closed.' }
         for (const resolve of waiters.splice(0)) resolve({ state: snapshot, error })
         listeners.clear()
