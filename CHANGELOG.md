@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.1 — 2026-12-20
+
+### 中文
+- **性能优化。** 树视图的 Goal 保护改为一次扫描会话日志生成，不再为每个回答版本重新索引并折叠日志；树模型、搜索索引和聊天节点查找按快照缓存；续写流式进度只更新流式订阅者，不再唤醒全部已挂载的旧版本；隐藏轮次与变体补丁的 DOM 观察器只响应结构性变化。版本较多的会话在打开树视图、续写和操作消息时更轻快。
+- **修复回答版本覆盖与续写后的后代归属。** 未开启“编辑模型消息时覆盖原消息”时，编辑回答产生的新版本会紧接在原版本之后并占用原编号+1；开启覆盖时，后续子消息会迁移到替换后的分支。续写时，未开启覆盖且原内容仍有后续消息的情况下，这些消息保留在旧内容分支，完成、中止或失败后会把可见路径同步到当前续写分支；开启覆盖时，后续消息继续归属续写分支。
+- **移除自动状态修复，改为显式修复。** 不再在读取或操作时自动修补旧版遗留的分支归属、版本升级、缺失 content／usage、重复提问 id 或陈旧模板重放；只有插件详情页的“修复损坏的会话”按钮会执行这些修复。
+- **树视图与设置细节整理。** 树顶部搜索、筛选条和结果列表重新排布，版本详情缩短标签并分组次要操作；开启“仅在聊天模式中显示 Chatlike UI”后，非聊天模式会话的树详情不再显示隐藏／恢复与删除，但路径切换仍可用；设置标签与说明同步精简。
+- **插件详情页与文档更新。** 插件标题／描述与设置区域合并显示，长描述滚动区移到下方；进入详情页自动回到顶部；插件短描述与 README 重新组织，README 先介绍核心功能与原生会话流体验，详细规则集中在 `docs/REFERENCE.md`。
+
+### English
+- **Performance improvements.** Goal protection for the tree is now computed in one pass over the session log instead of reindexing and folding the log for every reply version. Tree models, search indexes, and chat node lookups are cached per snapshot; continuation stream progress updates only its stream subscribers instead of waking every mounted old version; DOM observers for hidden turns and reply variants react only to structural changes. Sessions with many versions are lighter when opening the tree, continuing a reply, and using message actions.
+- **Fix descendant ownership after reply overwrites and continuations.** With "Overwrite model messages when editing" off, an edited reply's new version is inserted immediately after the original and keeps the original number + 1; with overwrite on, child messages move to the replacement branch. For continuations with overwrite off and existing descendants, those messages stay on the old-content branch while completion, cancellation, or failure aligns the visible path with the active continuation branch; with overwrite on, descendants stay with the continuation.
+- **Legacy state repair is now explicit.** Loading state and normal operations no longer silently repair legacy branch ownership, old version upgrades, missing content/usage, duplicate prompt ids, or stale template replay. Only the plugin detail page's "Repair damaged sessions" button performs those repairs.
+- **Tree and settings polish.** Tree search, filter chips, and results are rearranged; version details use shorter labels and grouped secondary actions. With "Show Chatlike only in Chat mode" enabled, hide/restore and delete are hidden from tree details in non-Chat-mode conversations while path switching remains available. Setting labels and descriptions were tightened as well.
+- **Plugin detail page and docs.** The title/description area and settings now form the upper block, with the scrollable long description below; entering the page resets it to the top. The short plugin description and README were reorganized so the README leads with core features and the native conversation flow, with detailed rules collected in `docs/REFERENCE.md`.
+
 ## 1.4.0 — 2026-12-20
 
 ### 中文
