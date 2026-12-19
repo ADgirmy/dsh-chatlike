@@ -439,6 +439,8 @@ window.__ModuleLoader__.load({
     const CHAT_MODE_ONLY_FIELD = 'chatModeOnly'
     const CONFIRM_REGENERATE_FIELD = 'confirmRegenerate'
     const CONFIRM_CONTINUE_FIELD = 'confirmContinue'
+    const EDIT_MODEL_OVERWRITE_FIELD = 'editModelOverwrite'
+    const CONTINUE_OVERWRITE_FIELD = 'continueOverwrite'
     const QUICK_BUTTONS_FIELD = 'quickButtons'
     const DEFAULT_ENABLED_QUICK_BUTTONS = [
       'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
@@ -447,6 +449,7 @@ window.__ModuleLoader__.load({
     const ASSISTANT_IMAGE_TEXT_ENABLED_FIELD = 'assistantImageTextEnabled'
     const UI_SETTING_FIELDS = [
       BOLD_UI_FIELD, CHAT_MODE_ONLY_FIELD, CONFIRM_REGENERATE_FIELD, CONFIRM_CONTINUE_FIELD,
+      EDIT_MODEL_OVERWRITE_FIELD, CONTINUE_OVERWRITE_FIELD,
       QUICK_BUTTONS_FIELD,
       ASSISTANT_IMAGE_INSERTION_ENABLED_FIELD,
       ASSISTANT_IMAGE_TEXT_ENABLED_FIELD,
@@ -662,6 +665,14 @@ window.__ModuleLoader__.load({
       'settings.confirmContinue.description': 'Ask for confirmation when Continue is clicked before sending the continuation request. Nothing is sent until you choose Start. Default: on.',
       'settings.confirmContinue.error': 'Could not save this setting. Try again.',
       'settings.confirmContinue.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.editModelOverwrite.title': 'Overwrite model messages when editing',
+      'settings.editModelOverwrite.description': 'When enabled, editing a model reply replaces the text of its current branch instead of creating another reply version. The old text is not kept as a separate branch. Off by default. Editing user messages is unchanged.',
+      'settings.editModelOverwrite.error': 'Could not save this setting. Try again.',
+      'settings.editModelOverwrite.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.continueOverwrite.title': 'Overwrite messages when continuing',
+      'settings.continueOverwrite.description': 'When enabled, Continue extends the current reply branch in place instead of creating another reply version. The original text is not kept as a separate branch. Off by default.',
+      'settings.continueOverwrite.error': 'Could not save this setting. Try again.',
+      'settings.continueOverwrite.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.quickButtons.title': 'Enable quick buttons',
       'settings.quickButtons.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.quickButtons.error': 'Could not save this setting. Try again.',
@@ -1002,6 +1013,14 @@ window.__ModuleLoader__.load({
       'settings.confirmContinue.description': '点击“续写”时先弹出确认窗口，选择“开始”后才发送续写请求。默认开启。',
       'settings.confirmContinue.error': '无法保存这个设置，请重试。',
       'settings.confirmContinue.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.editModelOverwrite.title': '编辑模型消息时覆盖原消息',
+      'settings.editModelOverwrite.description': '开启后，编辑模型消息会直接覆盖当前回答分支的正文，不再新增回答版本，也不保留旧正文作为单独分支。默认关闭。编辑用户消息不受影响。',
+      'settings.editModelOverwrite.error': '无法保存这个设置，请重试。',
+      'settings.editModelOverwrite.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.continueOverwrite.title': '续写消息时覆盖原消息',
+      'settings.continueOverwrite.description': '开启后，续写会直接覆盖当前回答分支的正文，不再新增回答版本，也不保留原文作为单独分支。默认关闭。',
+      'settings.continueOverwrite.error': '无法保存这个设置，请重试。',
+      'settings.continueOverwrite.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.quickButtons.title': '快捷按钮启用',
       'settings.quickButtons.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.quickButtons.error': '无法保存这个设置，请重试。',
@@ -2509,6 +2528,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const emptyInlineEditingStore = createStore({})
     const uiPreferences = createStore({
       chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
+      editModelOverwrite: false, continueOverwrite: false,
       assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
       enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
     })
@@ -8627,6 +8647,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           settingRow(CHAT_MODE_ONLY_FIELD, 'chatModeOnly', values.chatModeOnly === true),
           settingRow(CONFIRM_REGENERATE_FIELD, 'confirmRegenerate', values.confirmRegenerate === true),
           settingRow(CONFIRM_CONTINUE_FIELD, 'confirmContinue', values.confirmContinue !== false),
+          settingRow(EDIT_MODEL_OVERWRITE_FIELD, 'editModelOverwrite', values.editModelOverwrite === true, true),
+          settingRow(CONTINUE_OVERWRITE_FIELD, 'continueOverwrite', values.continueOverwrite === true, true),
           quickButtonsSetting,
         ]),
         settingsSection('experimental', [
@@ -10393,6 +10415,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const chatModeOnly = value?.chatModeOnly === true
             const confirmRegenerate = value?.confirmRegenerate === true
             const confirmContinue = value?.confirmContinue !== false
+            const editModelOverwrite = value?.editModelOverwrite === true
+            const continueOverwrite = value?.continueOverwrite === true
             const assistantImageInsertionEnabled = value?.assistantImageInsertionEnabled === true
             const assistantImageTextEnabled = value?.assistantImageTextEnabled !== false
             const enabledQuickButtons = normalizeQuickButtons(value?.quickButtons)
@@ -10402,11 +10426,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               && previous.enabledQuickButtons.every((id, index) => id === enabledQuickButtons[index])
             if (previous.chatModeOnly !== chatModeOnly || previous.confirmRegenerate !== confirmRegenerate
               || previous.confirmContinue !== confirmContinue
+              || previous.editModelOverwrite !== editModelOverwrite
+              || previous.continueOverwrite !== continueOverwrite
               || previous.assistantImageInsertionEnabled !== assistantImageInsertionEnabled
               || previous.assistantImageTextEnabled !== assistantImageTextEnabled
               || !quickButtonsUnchanged) {
               uiPreferences.set({
                 chatModeOnly, confirmRegenerate, confirmContinue, assistantImageInsertionEnabled,
+                editModelOverwrite, continueOverwrite,
                 assistantImageTextEnabled,
                 enabledQuickButtons,
               })
@@ -10420,6 +10447,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             if (root !== undefined && root !== null) root.removeAttribute('data-dshcl-ui-weight')
             uiPreferences.set({
               chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
+              editModelOverwrite: false, continueOverwrite: false,
               assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
               enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
             })

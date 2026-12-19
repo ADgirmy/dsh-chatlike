@@ -2433,13 +2433,15 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
 
   const row = renderRow()
-  assert.equal(switchesOf(row).length, 5)
+  assert.equal(switchesOf(row).length, 7)
   assert.equal(hasText(row, 'settings.group.general'), true)
   assert.equal(hasText(row, 'settings.group.experimental'), true)
   assert.equal(switchWithLabel(row, 'settings.boldUi.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmContinue.title').props['aria-checked'], 'true')
+  assert.equal(switchWithLabel(row, 'settings.editModelOverwrite.title').props['aria-checked'], 'false')
+  assert.equal(switchWithLabel(row, 'settings.continueOverwrite.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.assistantImageTextEnabled.title'), undefined)
   assert.equal(inputsOf(row).length, 0)
@@ -2451,6 +2453,8 @@ test('bold Chatlike icons default on and follow the live config form setting', a
     ['editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree'],
   )
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, false)
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().editModelOverwrite, false)
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().continueOverwrite, false)
   assert.equal(setting.value.component({ configForm, view: 'summary', t: key => key }), null)
   switchWithLabel(row, 'settings.boldUi.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -2525,9 +2529,10 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   buttonWithText(renderRow(), 'settings.reset.label').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes.slice(-7), [
+  assert.deepEqual(writes.slice(-9), [
     ['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate'],
-    ['unset', 'confirmContinue'], ['unset', 'quickButtons'],
+    ['unset', 'confirmContinue'], ['unset', 'editModelOverwrite'], ['unset', 'continueOverwrite'],
+    ['unset', 'quickButtons'],
     ['unset', 'assistantImageInsertionEnabled'], ['unset', 'assistantImageTextEnabled'],
   ])
   const resetRow = renderRow()
