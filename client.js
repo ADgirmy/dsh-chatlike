@@ -3460,8 +3460,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     function rowsByNodeKeyForSession(sessionId) {
       const map = new Map()
       const roots = sessionRoots(sessionId)
-      const scopes = roots.length > 0 ? roots : [document]
-      for (const scope of scopes) {
+      // Node keys such as assistant-step:turn:step are local to a Session and
+      // are not globally unique. If a retained old Session has no root in the
+      // DOM, falling back to document would let its variant patch match the
+      // currently visible Session's rows. Never search outside the owner root.
+      for (const scope of roots) {
         for (const row of scope.querySelectorAll('[data-chat-node-key]')) {
           const key = row.getAttribute('data-chat-node-key')
           if (typeof key !== 'string' || key === '') continue

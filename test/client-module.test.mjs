@@ -184,6 +184,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.match(source, /width: 18,\s+height: 18,/)
   assert.match(source, /strokeWidth: 1\.4,/)
   assert.ok(source.includes('.dshcl-actions{display:inline-flex;align-items:center;gap:8px}'))
+  assert.equal(source.includes('const scopes = roots.length > 0 ? roots : [document]'), false)
+  assert.ok(source.includes('for (const scope of roots) {'))
   assert.ok(source.includes('.dshcl-icon svg{width:calc(18px + var(--dsh-content-font-delta,0px))'))
   assert.ok(source.includes('[data-clock="start"] .dshcl-icon svg{width:calc(17px + var(--dsh-content-font-delta,0px))'))
   assert.ok(source.includes('html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}'))
