@@ -1828,7 +1828,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         byKey.set(key, { key, record })
         updates.set(key, record)
       } else if (record.parentBranch2Id !== expectedParent) {
-        if (!reparentAllowed) {
+        const previousBranch1 = previousRecord === undefined ? undefined : activeBranch1Of(previousRecord)
+        const previousActive = previousBranch1 === undefined ? undefined : activeBranch2Of(previousBranch1)
+        const staleContinuationParent = previousActive?.kind === 'continue'
+          && previousBranch1.branch2s.some(branch2 => branch2.id === record.parentBranch2Id)
+        if (!reparentAllowed && !staleContinuationParent) {
           throw new HttpError(409, 'tree-inconsistent', 'The visible conversation does not match its saved branch ownership.')
         }
         record = parseExchangeRecord({ ...record, parentBranch2Id: expectedParent })
@@ -4728,14 +4732,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       session: agent.session, table, key, previous, next: record, prompt, closing, promptText, assistantText,
       nodes, index,
     })
-    for (const entry of exchangeEntriesForSession(table, sessionId)) {
-      if (entry.record.parentBranch2Id !== active.id) continue
-      await table.put(entry.key, parseExchangeRecord({
-        ...entry.record,
-        parentBranch2Id: previousBranch2Id,
-        updatedAt: Date.now(),
-      }))
-    }
+    // Descendants remain on the displayed continuation branch. They are still
+    // visible after it, so moving them to the old-content copy would make the
+    // saved branch ownership disagree with the visible conversation.
     const syncedBranch1 = activeBranch1Of(record)
     const syncedBranch2 = activeBranch2Of(syncedBranch1)
     if (syncedBranch1 === undefined || syncedBranch2 === undefined) {
@@ -4983,9 +4982,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         // The normal continuation path first saves the old text as a sibling.
         // Retire that sibling before returning the pending state so the visible
         // answer keeps its old version number for the whole continuation.
-        await reparentBranch2Children(
-          table, sessionId, branchStart.previousBranch2Id, branchStart.branch2Id,
-        )
         branchStart.record = moveNewBranch2IntoOldSlot(
           branchStart.record, branchStart.previousBranch2Id, branchStart.branch2Id,
         )
