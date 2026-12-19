@@ -1464,14 +1464,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-view{isolation:isolate;display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-height:0;padding-bottom:calc(var(--dsh-composer-height,152px) + 8px);overflow:hidden;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
 .dshcl-tree-header{display:flex;flex:none;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 24px 14px}
 .dshcl-tree-heading{position:relative;flex:1 1 462px;min-width:0;max-width:748px}
-.dshcl-tree-search-overlay{position:absolute;z-index:4;top:100%;right:0;left:0}
+.dshcl-tree-title-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;min-width:0}
 .dshcl-tree-title{margin:0;font-size:16px;font-weight:600;line-height:24px}
 .dshcl-tree-toolbar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px;flex:none}
 .dshcl-tree-tool{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}
 .dshcl-tree-tool:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshcl-tree-tool:disabled{opacity:.45;cursor:default}
 .dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px 24px;overscroll-behavior-y:none}
-.dshcl-tree-count{max-width:none;margin:0 0 12px;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dshcl-tree-count{max-width:none;margin:0;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .dshcl-tree-search{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap;margin:8px 0 0}
 .dshcl-tree-search-input{flex:1 1 260px;min-width:160px;height:30px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
 .dshcl-tree-search-input:focus{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
@@ -1500,7 +1500,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-filter-chip-x{font-size:13px;line-height:1}
 .dshcl-tree-search-clear{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
 .dshcl-tree-search-clear:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dshcl-tree-search-results{flex:none;margin:8px 0 0;padding:6px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.dshcl-tree-search-results{position:absolute;z-index:4;top:100%;right:0;left:0;flex:none;margin:8px 0 0;padding:6px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
 .dshcl-tree-search-summary{padding:2px 4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .dshcl-tree-search-empty{margin:2px 4px 4px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .dshcl-tree-search-list{display:flex;flex-direction:column;gap:1px;max-height:170px;overflow-y:auto}
@@ -10198,18 +10198,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             ),
         )
         : null
-      const searchOverlay = filterChipRow === null && searchResults === null
+      const treeCount = model.records.length === 0
         ? null
-        : h('div', { className: 'dshcl-tree-search-overlay' }, filterChipRow, searchResults)
+        : h('div', { className: 'dshcl-tree-count' }, t('tree.count', {
+          turns: model.totals.exchanges ?? 0,
+          prompts: model.totals.branch1s ?? 0,
+          answers: model.totals.branch2s ?? 0,
+        }))
 
       const treeContent = model.records.length === 0
         ? h('div', { className: 'dshcl-tree-status', role: 'status' }, t('tree.empty'))
         : h(React.Fragment, null,
-          h('div', { className: 'dshcl-tree-count' }, t('tree.count', {
-            turns: model.totals.exchanges ?? 0,
-            prompts: model.totals.branch1s ?? 0,
-            answers: model.totals.branch2s ?? 0,
-          })),
           h('div', { className: 'dshcl-tree-layout' },
             h('div', { className: 'dshcl-tree-tree-pane', ref: treePaneRef },
               h('div', { className: 'dshcl-tree-forest' },
@@ -10230,9 +10229,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return h('div', { className: 'dshcl-tree-view', 'data-dshcl-branch-tree': '1', 'data-conversation-composer-overlay': '' },
         h('div', { className: 'dshcl-tree-header' },
           h('div', { className: 'dshcl-tree-heading' },
-            h('h2', { className: 'dshcl-tree-title' }, t('tree.title')),
+            h('div', { className: 'dshcl-tree-title-row' },
+              h('h2', { className: 'dshcl-tree-title' }, t('tree.title')),
+              treeCount,
+            ),
             searchRow,
-            searchOverlay,
+            filterChipRow,
+            searchResults,
           ),
           h('div', { className: 'dshcl-tree-toolbar' },
             h('button', {

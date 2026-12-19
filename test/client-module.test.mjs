@@ -656,7 +656,10 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.ok(source.includes('.dshcl-tree-layout{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) 288px;align-items:stretch;gap:20px;width:100%;max-width:none;min-height:0;margin:0}'))
   assert.ok(source.includes('.dshcl-tree-tree-pane{width:100%;max-width:100%;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}'))
   assert.ok(source.includes('.dshcl-tree-heading{position:relative;'))
-  assert.ok(source.includes('.dshcl-tree-search-overlay{position:absolute;z-index:4;top:100%;right:0;left:0}'))
+  assert.ok(source.includes('.dshcl-tree-title-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;min-width:0}'))
+  assert.ok(source.includes('.dshcl-tree-count{max-width:none;margin:0;padding:0 2px;'))
+  assert.ok(source.includes('.dshcl-tree-search-results{position:absolute;z-index:4;top:100%;right:0;left:0;'))
+  assert.equal(source.includes('dshcl-tree-search-overlay'), false)
   assert.ok(source.includes('dshcl-tree-search-input'))
   assert.equal(source.includes('dshcl-tree-subtitle'), false)
   assert.equal(source.includes("'tree.subtitle'"), false)
@@ -678,6 +681,13 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   const answerButtons = nodes.filter(node =>
     node.props?.role === 'button' && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-answer'))
   assert.equal(answerButtons.length, 2)
+  const titleRow = nodes.find(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-title-row'))
+  assert.ok(titleRow)
+  assert.equal(titleRow.children.some(child =>
+    String(child?.props?.className ?? '').split(' ').includes('dshcl-tree-title')), true)
+  assert.equal(titleRow.children.some(child =>
+    String(child?.props?.className ?? '').split(' ').includes('dshcl-tree-count')), true)
   assert.equal(answerButtons.filter(node => node.props['aria-pressed'] === 'true').length, 1)
   assert.equal(answerButtons.filter(node => node.props['data-dshcl-tree-current'] === '1').length, 1)
   assert.equal(answerButtons.filter(node => node.props['aria-current'] === 'true').length, 1)
@@ -765,8 +775,22 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     String(node.props?.className ?? '').split(' ').includes('dshcl-tree-search-hit'))
   assert.equal(searchHits.length, 1)
   assert.equal(JSON.stringify(searchHits[0]).includes('edited answer'), true)
-  assert.equal(nodes.filter(node =>
-    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-search-overlay')).length, 1)
+
+  hookIndex = 0
+  hookValues[11] = { ...hookValues[11], query: '', current: true }
+  const filterView = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  nodes.length = 0
+  visit(filterView)
+  const heading = nodes.find(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-heading'))
+  assert.equal(heading.children.some(child =>
+    String(child?.props?.className ?? '').split(' ').includes('dshcl-tree-filter-chips')), true)
+  assert.equal(heading.children.some(child =>
+    String(child?.props?.className ?? '').split(' ').includes('dshcl-tree-search-results')), true)
 })
 
 test('hiding a version no longer disables edit, regenerate, or unfinished retry actions', () => {
