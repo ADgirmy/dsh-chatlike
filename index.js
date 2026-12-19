@@ -4771,18 +4771,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           content: nextContent,
         },
       ]))
-      if (plan.overwrite === true && typeof plan.overwriteOldBranch2Id === 'string') {
-        for (const item of exchangeEntriesForSession(table, sessionId)) {
-          if (item.record.parentBranch2Id !== plan.overwriteOldBranch2Id) continue
-          await table.put(item.key, parseExchangeRecord({
-            ...item.record,
-            parentBranch2Id: plan.branch2Id,
-            updatedAt: Date.now(),
-          }))
-        }
-        parsed = moveNewBranch2IntoOldSlot(parsed, plan.overwriteOldBranch2Id, plan.branch2Id)
-        await table.put(plan.exchangeKey, parsed)
-      }
       let warnings = []
       if (typeof runtime.flush === 'function') {
         const flushed = await runtime.flush(agent.session)
@@ -4972,6 +4960,24 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         sessionId, agent, table, previous, key: previousKey, prompt, closing: target,
         sourceContent: continuationSource, nodes, index,
       })
+      if (branchStart !== undefined && overwriteContinuation) {
+        // The normal continuation path first saves the old text as a sibling.
+        // Retire that sibling before returning the pending state so the visible
+        // answer keeps its old version number for the whole continuation.
+        for (const item of exchangeEntriesForSession(table, sessionId)) {
+          if (item.record.parentBranch2Id !== branchStart.previousBranch2Id) continue
+          await table.put(item.key, parseExchangeRecord({
+            ...item.record,
+            parentBranch2Id: branchStart.branch2Id,
+            updatedAt: Date.now(),
+          }))
+        }
+        branchStart.record = moveNewBranch2IntoOldSlot(
+          branchStart.record, branchStart.previousBranch2Id, branchStart.branch2Id,
+        )
+        await table.put(branchStart.record.id, branchStart.record)
+        if (typeof runtime.flush === 'function') await runtime.flush(agent.session)
+      }
       const continuationTarget = branchStart?.record
       const entry = {
         pending: true,
@@ -4999,11 +5005,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         ...(legacyContinuationReplay
           ? { branch1IdAtStart: previous?.activeBranch1Id, replayAtFinish: true }
           : {
-              branch1Id: branchStart.branch1Id,
-              branch2Id: branchStart.branch2Id,
-              exchangeKey: continuationTarget.id,
-              overwriteOldBranch2Id: branchStart.previousBranch2Id,
-            }),
+            branch1Id: branchStart.branch1Id,
+            branch2Id: branchStart.branch2Id,
+            exchangeKey: continuationTarget.id,
+          }),
         sourceContent: continuationSource,
         ...(prefixCompletion === undefined ? {} : { prefixCompletion }),
         previousKey,
