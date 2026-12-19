@@ -1832,7 +1832,10 @@ test('client edits can request automatic regeneration and expose start failures'
   assert.deepEqual(requests.at(-1).body.attachments, editedAttachments)
   assert.equal(requests.at(-1).body.regenerate, true)
 
-  await controller.applyEdit('u1', 'other prompt')
+  const plainEdit = controller.applyEdit('u1', 'other prompt')
+  assert.equal(controller.get().branchSwitchPending, true)
+  await plainEdit
+  assert.equal(controller.get().branchSwitchPending, false)
   assert.equal(Object.prototype.hasOwnProperty.call(requests.at(-1).body, 'regenerate'), false)
 
   const deleted = await controller.deleteTurn(1, 'subtree')

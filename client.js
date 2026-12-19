@@ -3342,9 +3342,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           '/edit',
           body,
           { kind: 'edit', messageId },
-          options?.regenerate === true
-            ? { hideFromTurn: snapshot.messages?.[messageId]?.turn }
-            : {},
+          { hideFromTurn: snapshot.messages?.[messageId]?.turn },
         )
       }
 
