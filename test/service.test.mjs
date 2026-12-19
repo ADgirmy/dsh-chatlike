@@ -1501,13 +1501,13 @@ test('editing an assistant reply creates branch2 under the active branch1', asyn
   assert.equal(record.branch1s[0].branch2s[1].kind, 'edit')
 })
 
-test('editing an assistant reply overwrites the active branch2 when editModelOverwrite is enabled', async () => {
+test('editModelOverwrite keeps the normal edit path, removes the old branch, and inherits its version number', async () => {
   const harness = createHarness({ config: { editModelOverwrite: true } })
   const before = await getState(harness, 's1')
-  const originalRecord = structuredClone(harness.records.get('s1:3'))
-  const originalBranch1 = originalRecord.branch1s[0]
-  const originalBranch2 = originalBranch1.branch2s[0]
-  assert.deepEqual(before.json.messages.a1.branch2, { index: 1, total: 1 })
+  const originalBranch2 = before.json.messages.a1
+  assert.deepEqual(originalBranch2.branch2, { index: 1, total: 1 })
+  const recordBefore = harness.records.get('s1:3')
+  const oldBranch = structuredClone(recordBefore.branch1s[0].branch2s[0])
 
   const result = await post(harness, 'edit', {
     sessionId: 's1',
@@ -1526,15 +1526,39 @@ test('editing an assistant reply overwrites the active branch2 when editModelOve
   const record = harness.records.get('s1:3')
   assert.equal(record.branch1s.length, 1)
   assert.equal(record.branch1s[0].branch2s.length, 1)
-  assert.equal(record.branch1s[0].branch2s[0].id, originalBranch2.id)
-  assert.equal(record.branch1s[0].activeBranch2Id, originalBranch2.id)
-  assert.equal(record.branch1s[0].branch2s[0].text, 'rewritten first answer')
-  assert.equal(record.branch1s[0].branch2s[0].kind, 'original')
+  const newBranch = record.branch1s[0].branch2s[0]
+  assert.notEqual(newBranch.id, oldBranch.id)
+  assert.equal(newBranch.kind, 'edit')
+  assert.equal(newBranch.text, 'rewritten first answer')
+  assert.equal(record.branch1s[0].activeBranch2Id, newBranch.id)
   const derived = harness.sourceSession.deriveMessages()
-  assert.deepEqual(
-    derived.filter(message => message.role === 'assistant').map(message => message.content.at(-1).text),
-    ['rewritten first answer', 'second answer'],
+  assert.equal(
+    derived.filter(message => message.role === 'assistant').map(message => message.content.at(-1).text)[0],
+    'rewritten first answer',
   )
+})
+
+test('editModelOverwrite moves the new branch into a non-final original slot', async () => {
+  let enabled = false
+  const harness = createHarness({ config: { editModelOverwrite: { get: () => enabled } } })
+  const first = await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'first rewrite' })
+  assert.equal(first.status, 200)
+  assert.equal(first.json.index, 2)
+  assert.equal(first.json.total, 2)
+  const editedMessageId = Object.keys(first.json.state.messages)
+    .find(id => first.json.state.messages[id]?.role === 'assistant' && first.json.state.messages[id]?.text === 'first rewrite')
+  assert.ok(editedMessageId)
+  enabled = true
+  const second = await post(harness, 'edit', { sessionId: 's1', messageId: editedMessageId, text: 'second rewrite' })
+  assert.equal(second.status, 200, JSON.stringify(second.json))
+  assert.equal(second.json.index, 2)
+  assert.equal(second.json.total, 2)
+  const record = harness.records.get('s1:3')
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(record.branch1s[0].branch2s[0].text, 'first answer')
+  assert.equal(record.branch1s[0].branch2s[1].text, 'second rewrite')
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'edit')
+  assert.notEqual(record.branch1s[0].branch2s[1].id, record.branch1s[0].branch2s[0].id)
 })
 
 test('assistant content snapshots preserve full blocks and Markdown verbatim across edits and switches', async () => {
@@ -2471,7 +2495,7 @@ test('continue sends the selected assistant content as a prefix and saves a new 
   assert.equal(call.messages.filter(message => message.role === 'user').length, 2)
 })
 
-test('continue overwrites the active branch2 when continueOverwrite is enabled', async () => {
+test('continueOverwrite keeps the normal continuation path, removes the old branch, and inherits its version number', async () => {
   const harness = createHarness({
     config: { continueOverwrite: true },
     llm: () => (async function* chunks() {
@@ -2485,7 +2509,7 @@ test('continue overwrites the active branch2 when continueOverwrite is enabled',
   const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
   assert.equal(started.status, 200, JSON.stringify(started.json))
   assert.equal(started.json.pending, true)
-  assert.deepEqual(started.json.state.messages.a2.branch2, { index: 1, total: 1 })
+  assert.deepEqual(started.json.state.messages.a2.branch2, { index: 2, total: 2 })
   const finished = await waitForGeneration(harness, 's1')
   assert.equal(finished.json.generation.error, undefined)
   assert.equal(finished.json.messages.a2.text, 'second answer continued')
@@ -2500,6 +2524,26 @@ test('continue overwrites the active branch2 when continueOverwrite is enabled',
   assert.deepEqual(record.branch1s[0].branch2s[0].content, [
     { type: 'text', text: 'second answer continued' },
   ])
+})
+
+test('continueOverwrite keeps descendants attached to the replacement branch', async () => {
+  const harness = createHarness({
+    config: { continueOverwrite: true },
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.a1.branch2.total, 1)
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(started.status, 200, JSON.stringify(started.json))
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  const record = harness.records.get('s1:3')
+  assert.equal(record.branch1s[0].branch2s.length, 1)
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'continue')
+  assert.equal(harness.records.get('s1:9').parentBranch2Id, record.branch1s[0].branch2s[0].id)
 })
 
 test('DeepSeek continuation uses the Chat Completions beta prefix endpoint', async () => {
@@ -2784,6 +2828,36 @@ test('aborting a continuation keeps its partial reply as a new unfinished branch
   assert.equal(record.branch1s[0].branch2s[1].text, 'second answer partial')
 })
 
+test('continueOverwrite removes the old branch after an aborted continuation still saves a partial reply', async () => {
+  let markYielded
+  const yielded = new Promise((resolve) => { markYielded = resolve })
+  const harness = createHarness({
+    config: { continueOverwrite: true },
+    llm: request => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' partial' }
+      markYielded()
+      await new Promise((resolve) => {
+        if (request.signal?.aborted === true) resolve()
+        else request.signal?.addEventListener('abort', resolve, { once: true })
+      })
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+    })(),
+  })
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  await yielded
+  await post(harness, 'continue-abort', { sessionId: 's1' })
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error.code, 'continuation-aborted')
+  assert.equal(finished.json.messages.a2.text, 'second answer partial')
+  assert.equal(finished.json.messages.a2.unfinished, true)
+  assert.deepEqual(finished.json.messages.a2.branch2, { index: 1, total: 1 })
+  const record = harness.records.get('s1:9')
+  assert.equal(record.branch1s[0].branch2s.length, 1)
+  assert.equal(record.branch1s[0].branch2s[0].kind, 'unfinished')
+  assert.equal(record.branch1s[0].branch2s[0].text, 'second answer partial')
+})
+
 test('aborting before any new continuation text still creates an unfinished version', async () => {
   let markWaiting
   const waiting = new Promise((resolve) => { markWaiting = resolve })
@@ -2864,7 +2938,7 @@ test('continue accepts a reasoning-only interrupted reply as its prefix', async 
   assert.ok(Object.values(finished.json.messages).some(message => message.role === 'assistant' && message.text === 'new answer'))
 })
 
-test('continue overwrites an unfinished reply when continueOverwrite is enabled', async () => {
+test('continueOverwrite overwrites an unfinished reply through the normal completion path', async () => {
   const harness = createHarness({
     events: fixtureEventsWithStoppedReply(),
     config: { continueOverwrite: true },
@@ -2876,16 +2950,15 @@ test('continue overwrites an unfinished reply when continueOverwrite is enabled'
   })
   const before = await getState(harness, 's1')
   assert.equal(before.json.messages.u3.unfinished, true)
-  const originalBranch2 = structuredClone(harness.records.get('s1:15').branch1s[0].branch2s[0])
   const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'u3' })
   assert.equal(started.status, 200, JSON.stringify(started.json))
   const finished = await waitForGeneration(harness, 's1')
   assert.equal(finished.json.generation.error, undefined)
   const record = harness.records.get('s1:15')
   assert.equal(record.branch1s[0].branch2s.length, 1)
-  assert.equal(record.branch1s[0].branch2s[0].id, originalBranch2.id)
-  assert.equal(record.branch1s[0].branch2s[0].kind, 'continue')
-  assert.deepEqual(record.branch1s[0].branch2s[0].content, [
+  const branch2 = record.branch1s[0].branch2s[0]
+  assert.equal(branch2.kind, 'continue')
+  assert.deepEqual(branch2.content, [
     { type: 'reasoning', text: 'partial reasoning more thinking' },
     { type: 'text', text: 'new answer' },
   ])

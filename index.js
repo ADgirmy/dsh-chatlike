@@ -1677,6 +1677,28 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return branch1 === undefined ? undefined : activeBranch2Of(branch1)?.id
   }
 
+  function moveNewBranch2IntoOldSlot(record, oldBranch2Id, newBranch2Id, now = Date.now()) {
+    const next = structuredClone(record)
+    const branch1 = next.branch1s.find(entry => entry.branch2s.some(branch2 => branch2.id === oldBranch2Id))
+    if (branch1 === undefined) {
+      throw new HttpError(409, 'target-gone', 'The original reply version disappeared while it was being overwritten.')
+    }
+    const oldIndex = branch1.branch2s.findIndex(branch2 => branch2.id === oldBranch2Id)
+    const newBranch = branch1.branch2s.find(branch2 => branch2.id === newBranch2Id)
+    if (newBranch === undefined) {
+      throw new HttpError(409, 'target-gone', 'The replacement reply version disappeared while it was being saved.')
+    }
+    const remaining = branch1.branch2s.filter(branch2 => (
+      branch2.id !== oldBranch2Id && branch2.id !== newBranch2Id
+    ))
+    remaining.splice(Math.min(oldIndex, remaining.length), 0, newBranch)
+    branch1.branch2s = remaining
+    branch1.activeBranch2Id = newBranch2Id
+    next.hiddenPairs = hiddenPairsOf(next).filter(pair => pair.branch2Id !== oldBranch2Id)
+    next.updatedAt = now
+    return parseExchangeRecord(next)
+  }
+
   function childExchangeOf(entries, branch2Id) {
     let found
     for (const entry of entries) {
@@ -3439,6 +3461,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       let kind
       let indexInLevel
       let total
+      let overwriteEditedBranch2Id
+      let overwriteEditedNewBranch2Id
       if (item.role === 'user') {
         next = addBranch1(base, {
           id: randomUUID(),
@@ -3456,36 +3480,21 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           editedAssistantImageTexts = carriedImageTexts(previous, nextContent)
         }
         if (readPluginSetting('editModelOverwrite') === true) {
-          const overwritten = structuredClone(base)
-          const branch1 = activeBranch1Of(overwritten)
-          const branch2 = activeBranch2Of(branch1)
-          if (branch1 === undefined || branch2 === undefined) {
-            throw new HttpError(409, 'not-available', 'The displayed reply has no branch record to overwrite.')
-          }
-          branch2.text = body.text
-          branch2.content = structuredClone(nextContent)
-          branch2.messageId = randomUUID()
-          if (editedAssistantImageTexts === undefined) delete branch2.imageTexts
-          else branch2.imageTexts = [...editedAssistantImageTexts]
-          overwritten.updatedAt = now
-          next = parseExchangeRecord(overwritten)
-          kind = 'branch2'
-          indexInLevel = branch2IndexOf(branch1) + 1
-          total = branch1.branch2s.length
-        } else {
-          next = addBranch2(base, {
-            id: randomUUID(),
-            text: body.text,
-            kind: 'edit',
-            now,
-            content: nextContent,
-            ...(editedAssistantImageTexts === undefined ? {} : { imageTexts: editedAssistantImageTexts }),
-          })
-          kind = 'branch2'
-          const branch1 = activeBranch1Of(next)
-          indexInLevel = branch2IndexOf(branch1) + 1
-          total = branch1.branch2s.length
+          overwriteEditedBranch2Id = activeBranch2IdOf(base)
         }
+        next = addBranch2(base, {
+          id: randomUUID(),
+          text: body.text,
+          kind: 'edit',
+          now,
+          content: nextContent,
+          ...(editedAssistantImageTexts === undefined ? {} : { imageTexts: editedAssistantImageTexts }),
+        })
+        overwriteEditedNewBranch2Id = activeBranch2IdOf(next)
+        kind = 'branch2'
+        const branch1 = activeBranch1Of(next)
+        indexInLevel = branch2IndexOf(branch1) + 1
+        total = branch1.branch2s.length
       }
       if (editedAssistantImageTexts !== undefined) next = parseExchangeRecord(next)
       let warnings = await commitExchange({
@@ -3508,7 +3517,14 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         target: next,
       })
       if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
-      const synced = branchSync.target ?? next
+      let synced = branchSync.target ?? next
+      if (overwriteEditedBranch2Id !== undefined && overwriteEditedNewBranch2Id !== undefined) {
+        synced = moveNewBranch2IntoOldSlot(synced, overwriteEditedBranch2Id, overwriteEditedNewBranch2Id, now)
+        await table.put(synced.id, synced)
+        const branch1 = activeBranch1Of(synced)
+        indexInLevel = branch2IndexOf(branch1) + 1
+        total = branch1.branch2s.length
+      }
       return {
         response: { ok: true, kind, index: indexInLevel, total, warnings },
         autoTarget: shouldRegenerate && item.role === 'user' && kind === 'branch1'
@@ -4597,32 +4613,16 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         throw new HttpError(409, 'not-available', 'The continuation produced no content.')
       }
       const carriedTexts = carriedImageTexts(base, nextContent)
-      let next
-      if (plan.overwrite === true) {
-        const overwritten = structuredClone(base)
-        const branch1 = activeBranch1Of(overwritten)
-        const active = activeBranch2Of(branch1)
-        if (branch1 === undefined || active === undefined) {
-          throw new HttpError(409, 'not-available', 'The displayed reply has no branch record to overwrite.')
-        }
-        active.text = extractText(nextContent)
-        active.kind = kind
-        active.content = structuredClone(nextContent)
-        active.messageId = randomUUID()
-        if (carriedTexts === undefined) delete active.imageTexts
-        else active.imageTexts = [...carriedTexts]
-        overwritten.updatedAt = Date.now()
-        next = parseExchangeRecord(overwritten)
-      } else {
-        next = addBranch2(base, {
-          id: randomUUID(),
-          text: extractText(nextContent),
-          kind,
-          content: nextContent,
-          now: Date.now(),
-          ...(carriedTexts === undefined ? {} : { imageTexts: carriedTexts }),
-        })
-      }
+      const overwriteOldBranch2Id = plan.overwrite === true ? activeBranch2IdOf(base) : undefined
+      const next = addBranch2(base, {
+        id: randomUUID(),
+        text: extractText(nextContent),
+        kind,
+        content: nextContent,
+        now: Date.now(),
+        ...(carriedTexts === undefined ? {} : { imageTexts: carriedTexts }),
+      })
+      const overwriteNewBranch2Id = plan.overwrite === true ? activeBranch2IdOf(next) : undefined
       let warnings = await commitExchange({
         session: agent.session,
         table,
@@ -4643,8 +4643,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         target: next,
       })
       if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
-      const synced = branchSync.target ?? next
-      const branch1 = activeBranch1Of(next)
+      let synced = branchSync.target ?? next
+      if (overwriteOldBranch2Id !== undefined && overwriteNewBranch2Id !== undefined) {
+        synced = moveNewBranch2IntoOldSlot(synced, overwriteOldBranch2Id, overwriteNewBranch2Id)
+        await table.put(synced.id, synced)
+      }
+      const branch1 = activeBranch1Of(synced)
       entry.result = {
         messageId: synced.assistantMessageId,
         branch1: {
@@ -4667,7 +4671,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * when generation starts or ends.
    */
   async function beginContinuationBranch({
-    sessionId, agent, table, previous, key, prompt, closing, sourceContent, nodes, index, overwrite = false,
+    sessionId, agent, table, previous, key, prompt, closing, sourceContent, nodes, index,
   }) {
     const promptText = contentForRole(prompt).text
     const closingContent = contentForRole(closing).content
@@ -4681,23 +4685,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const active = activeBranch2Of(branch1)
     if (branch1 === undefined || active === undefined) {
       throw new HttpError(409, 'not-available', 'The displayed reply has no branch record to continue.')
-    }
-    if (overwrite === true) {
-      branch1.activeBranch2Id = active.id
-      active.kind = 'continue'
-      active.createdAt = Date.now()
-      delete active.usage
-      active.text = extractText(sourceContent)
-      active.content = structuredClone(sourceContent)
-      if (priorImageTexts === undefined) delete active.imageTexts
-      else active.imageTexts = [...priorImageTexts]
-      next.updatedAt = Date.now()
-      const record = parseExchangeRecord(next)
-      const warnings = await commitExchange({
-        session: agent.session, table, key, previous, next: record, prompt, closing, promptText, assistantText,
-        nodes, index,
-      })
-      return { branch1Id: branch1.id, branch2Id: active.id, branch1, warnings, record }
     }
     const previousBranch2Id = randomUUID()
     const previousBranch = structuredClone(active)
@@ -4773,7 +4760,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       if (carried === undefined) delete updatedActive.imageTexts
       else updatedActive.imageTexts = [...carried]
       updated.updatedAt = Date.now()
-      const parsed = parseExchangeRecord(updated)
+      let parsed = parseExchangeRecord(updated)
       await table.put(plan.exchangeKey, parsed)
       await runtime.appendVariant(agent.session, buildVariantRecordData([
         { seq: plan.promptSeq, messageId: plan.promptMessageId, text: updatedBranch1.text },
@@ -4784,15 +4771,28 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           content: nextContent,
         },
       ]))
+      if (plan.overwrite === true && typeof plan.overwriteOldBranch2Id === 'string') {
+        for (const item of exchangeEntriesForSession(table, sessionId)) {
+          if (item.record.parentBranch2Id !== plan.overwriteOldBranch2Id) continue
+          await table.put(item.key, parseExchangeRecord({
+            ...item.record,
+            parentBranch2Id: plan.branch2Id,
+            updatedAt: Date.now(),
+          }))
+        }
+        parsed = moveNewBranch2IntoOldSlot(parsed, plan.overwriteOldBranch2Id, plan.branch2Id)
+        await table.put(plan.exchangeKey, parsed)
+      }
       let warnings = []
       if (typeof runtime.flush === 'function') {
         const flushed = await runtime.flush(agent.session)
         if (!flushed.flushed) warnings = ['branch-flush-failed']
       }
+      const finalBranch1 = activeBranch1Of(parsed)
       entry.result = {
         messageId: parsed.assistantMessageId,
         branch1: { index: branch1IndexOf(parsed) + 1, total: parsed.branch1s.length },
-        branch2: { index: branch2IndexOf(updatedBranch1) + 1, total: updatedBranch1.branch2s.length },
+        branch2: { index: branch2IndexOf(finalBranch1) + 1, total: finalBranch1.branch2s.length },
       }
       return { warnings }
     })
@@ -4967,10 +4967,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       }
       const continuationSource = structuredClone(constructed.content)
       const legacyContinuationReplay = primaryClosing === undefined
-      const overwrite = readPluginSetting('continueOverwrite') === true
+      const overwriteContinuation = readPluginSetting('continueOverwrite') === true
       const branchStart = legacyContinuationReplay ? undefined : await beginContinuationBranch({
         sessionId, agent, table, previous, key: previousKey, prompt, closing: target,
-        sourceContent: continuationSource, nodes, index, overwrite,
+        sourceContent: continuationSource, nodes, index,
       })
       const continuationTarget = branchStart?.record
       const entry = {
@@ -4995,17 +4995,18 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         promptMessageId: continuationTarget?.userMessageId ?? prompt.messageId,
         assistantSeq: continuationTarget?.assistantSeq ?? target.seq,
         assistantMessageId: continuationTarget?.assistantMessageId ?? target.messageId,
+        overwrite: overwriteContinuation,
         ...(legacyContinuationReplay
           ? { branch1IdAtStart: previous?.activeBranch1Id, replayAtFinish: true }
           : {
               branch1Id: branchStart.branch1Id,
               branch2Id: branchStart.branch2Id,
               exchangeKey: continuationTarget.id,
+              overwriteOldBranch2Id: branchStart.previousBranch2Id,
             }),
         sourceContent: continuationSource,
         ...(prefixCompletion === undefined ? {} : { prefixCompletion }),
         previousKey,
-        overwrite,
       }
       return { entry, plan }
     })
