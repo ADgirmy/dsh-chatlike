@@ -2897,6 +2897,14 @@ test('DeepSeek continuation uses the Chat Completions beta prefix endpoint', asy
     }, { surfaceOp: 'append' })
     surfaceNodes.splice(surfaceNodes.indexOf(hiddenPlaceholderEvent.seq), 1)
     surfaceNodes.splice(surfaceNodes.indexOf(10), 0, hiddenPlaceholderEvent.seq)
+    const runtimeContextEvent = harness.sourceSession.append('user/message', {
+      id: 'runtime-context-for-test',
+      role: 'user',
+      content: [{ type: 'text', text: '<system-reminder>runtime context' }],
+      source: { kind: 'runtime-context' },
+    }, { surfaceOp: 'append' })
+    surfaceNodes.splice(surfaceNodes.indexOf(runtimeContextEvent.seq), 1)
+    surfaceNodes.splice(surfaceNodes.indexOf(10), 0, runtimeContextEvent.seq)
     harness.sourceSelection.provider = 'deepseek-account'
     harness.sourceSelection.model = 'deepseek-flash'
     harness.sourceSelection.reasoningEffort = 'high'
@@ -2923,6 +2931,7 @@ test('DeepSeek continuation uses the Chat Completions beta prefix endpoint', asy
     assert.deepEqual(requests[0].body.messages.map(message => message.role),
       ['user', 'assistant', 'user', 'assistant'])
     assert.equal(requests[0].body.messages.some(message => message.content.includes('\u200b')), false)
+    assert.equal(requests[0].body.messages[2].content, 'second prompt\n\n<system-reminder>runtime context')
     assert.equal(requests[0].body.messages[1].reasoning_content, 'think')
     assert.equal(requests[0].body.messages[1].prefix, undefined)
     const prefixMessage = requests[0].body.messages.at(-1)

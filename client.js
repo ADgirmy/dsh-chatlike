@@ -2612,6 +2612,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return t('error.generic')
     }
 
+    function localizedContinuationError(error, t) {
+      const base = localizedError(error, t)
+      if (error?.code !== 'continuation-failed' || typeof error.message !== 'string') return base
+      const detail = error.message.trim().replace(/\s+/g, ' ')
+      if (detail === '' || base.includes(detail)) return base
+      return `${base} ${detail.length > 240 ? `${detail.slice(0, 240)}…` : detail}`
+    }
+
     function localizedGenerationError(error, t, generation) {
       const warnings = []
       if (generation?.preserveWarning === 'unfinished-not-preserved') {
@@ -6533,10 +6541,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             .then((result) => {
               if (result?.error?.code === 'continuation-aborted') return
               if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
-                showNotice(notice, localizedError(result?.error ?? { code: 'continuation-failed' }, t), { tone: 'error' })
+                showNotice(notice, localizedContinuationError(result?.error ?? { code: 'continuation-failed' }, t), { tone: 'error' })
               }
             })
-            .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
+            .catch((error) => { showNotice(notice, localizedContinuationError(error, t), { tone: 'error' }) })
             .finally(() => { setContinuing(false) })
         }
         if (uiPreferences.get().confirmContinue === true) {
@@ -6768,10 +6776,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             .then((result) => {
               if (result?.error?.code === 'continuation-aborted') return
               if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
-                showNotice(notice, localizedError(result?.error ?? { code: 'continuation-failed' }, t), { tone: 'error' })
+                showNotice(notice, localizedContinuationError(result?.error ?? { code: 'continuation-failed' }, t), { tone: 'error' })
               }
             })
-            .catch((error) => { showNotice(notice, localizedError(error, t), { tone: 'error' }) })
+            .catch((error) => { showNotice(notice, localizedContinuationError(error, t), { tone: 'error' }) })
             .finally(() => { setContinuing(false) })
         }
         if (uiPreferences.get().confirmContinue === true) {

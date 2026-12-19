@@ -591,6 +591,7 @@ export const ASSISTANT_IMAGE_MODEL_PLACEHOLDER = '[image]'
 export function chatPrefixCompletionMessages(messages) {
   if (!Array.isArray(messages) || messages.length === 0) return undefined
   const out = []
+  const systemTexts = []
   const textOf = content => {
     if (!Array.isArray(content)) return undefined
     const texts = []
@@ -599,6 +600,25 @@ export function chatPrefixCompletionMessages(messages) {
       if (block.text !== '') texts.push(block.text)
     }
     return texts.join('\n\n')
+  }
+  const push = (wire) => {
+    const previous = out.at(-1)
+    if (previous !== undefined && previous.role === 'user' && wire.role === 'user') {
+      previous.content = `${previous.content}\n\n${wire.content}`
+      return
+    }
+    if (previous !== undefined && previous.role === 'assistant' && wire.role === 'assistant') {
+      previous.content += wire.content
+      if (wire.reasoning_content !== undefined) {
+        previous.reasoning_content = `${previous.reasoning_content ?? ''}${wire.reasoning_content}`
+      }
+      if (wire.tool_calls !== undefined) {
+        previous.tool_calls = [...(previous.tool_calls ?? []), ...wire.tool_calls]
+      }
+      if (wire.prefix === true) previous.prefix = true
+      return
+    }
+    out.push(wire)
   }
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index]
@@ -615,13 +635,13 @@ export function chatPrefixCompletionMessages(messages) {
           return undefined
         }
       }
-      if (texts.length > 0) out.push({ role: 'system', content: texts.join('\n\n') })
+      if (texts.length > 0) systemTexts.push(texts.join('\n\n'))
       continue
     }
     if (message.role === 'user') {
       const text = textOf(message.content)
       if (text === undefined) return undefined
-      out.push({ role: 'user', content: text })
+      push({ role: 'user', content: text })
       continue
     }
     if (message.role === 'tool') {
@@ -666,9 +686,11 @@ export function chatPrefixCompletionMessages(messages) {
     if (reasoning.length > 0) chat.reasoning_content = reasoning.join('')
     if (toolCalls.length > 0) chat.tool_calls = toolCalls
     if (last) chat.prefix = true
-    out.push(chat)
+    push(chat)
   }
+  if (systemTexts.length > 0) out.unshift({ role: 'system', content: systemTexts.join('\n\n') })
   if (out.length === 0 || out.at(-1).role !== 'assistant' || out.at(-1).prefix !== true) return undefined
+  if (out.at(-1).tool_calls !== undefined) return undefined
   return out
 }
 

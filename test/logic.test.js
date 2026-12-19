@@ -500,6 +500,37 @@ test('chat prefix completion conversion marks the last assistant message as a fo
   ]), undefined)
 })
 
+test('chat prefix completion conversion coalesces adjacent same-role messages for DeepSeek', () => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'system prompt' }] },
+    { role: 'user', content: [{ type: 'text', text: 'prompt' }] },
+    { role: 'user', content: [{ type: 'text', text: '<system-reminder>runtime context' }] },
+    {
+      role: 'assistant',
+      content: [{ type: 'reasoning', text: 'first thought' }, { type: 'text', text: 'first answer' }],
+    },
+    {
+      role: 'assistant',
+      content: [{ type: 'reasoning', text: 'second thought' }, { type: 'text', text: ' second answer' }],
+    },
+    { role: 'system', content: [{ type: 'text', text: 'late system update' }] },
+    { role: 'user', content: [{ type: 'text', text: 'next prompt' }] },
+    {
+      role: 'assistant',
+      content: [{ type: 'reasoning', text: 'thinking' }, { type: 'text', text: 'partial' }],
+    },
+  ]
+  const converted = chatPrefixCompletionMessages(messages)
+  assert.deepEqual(converted.map(message => message.role), ['system', 'user', 'assistant', 'user', 'assistant'])
+  assert.equal(converted[0].content, 'system prompt\n\nlate system update')
+  assert.equal(converted[1].content, 'prompt\n\n<system-reminder>runtime context')
+  assert.equal(converted[2].content, 'first answer second answer')
+  assert.equal(converted[2].reasoning_content, 'first thoughtsecond thought')
+  assert.equal(converted[3].content, 'next prompt')
+  assert.equal(converted[4].prefix, true)
+  assert.equal(converted[4].content, 'partial')
+})
+
 test('variant records replace text on the active user and assistant messages', () => {
   const events = fixture()
   const original = JSON.stringify(events)
