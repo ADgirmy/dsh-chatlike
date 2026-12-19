@@ -11,7 +11,7 @@
     "type": "git",
     "url": "git+https://github.com/ADgirmy/dsh-chatlike.git"
   },
-  "description": "A DeepSeek Chat-like conversation experience for DeepSeek Harness: edit or regenerate messages, switch versions, and hide or delete versions inside one conversation.",
+  "description": "A near chat-client conversation experience in DeepSeek Harness (DSH): edit messages, regenerate replies, use the branch tree, hide or delete versions, and more.",
   "keywords": [
     "deepseek-harness",
     "dsh",
