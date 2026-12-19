@@ -103,13 +103,15 @@ DSH 的 **插件 → 已安装插件 → Chatlike** 详情页把设置分为 **�
 - **“仅在聊天模式中显示 Chatlike UI”**，默认关闭。开启后，只有聊天模式（Chat mode）的对话显示 Chatlike 的消息按钮、版本切换器和隐藏标记；标准模式、创造模式等其他模式使用 DSH 原生界面。切换会话模式后立即生效。
 - **“重新生成前确认”**，默认关闭。开启后，点击消息操作栏的“重新生成”或未完成回答的“重试”会先出现确认窗口；确认后才发送模型请求。编辑提问后用输入框的圆形铅笔按钮直接保存并重新生成，不会再经过这个确认窗口。
 - **“续写前确认”**，默认开启。开启后，点击“续写”会先出现“确认开始续写？”窗口，只有选择“确认”才发送续写请求；弹窗内的小字提示：“续写模型无法读取或编辑工作区内容，只建议聊天使用。”
+- **“编辑模型消息时覆盖原消息”**，默认关闭。开启后，保存模型回复编辑仍先创建新的回答版本，成功后静默删除被覆盖的旧版本，并让新版本占用旧版本的编号位置，不新增回答版本。编辑用户消息不受影响。
+- **“续写消息时覆盖原消息”**，默认关闭。开启后，续写仍走原流程，但会删除被覆盖的旧版本并让续写分支继承其编号，后续分支仍接续在覆盖后的分支下；生成过程中也不会暂时显示 +1 的版本编号。
 - **“快捷按钮启用”**，默认全部勾选。列表中有编辑用户消息、编辑模型消息、重新生成／重试、续写、隐藏／显示、分享、删除、在树中查看八个复选框；取消任一勾选后，对应 Chatlike 按钮不会再渲染到任何对话消息的操作行里。
 
 **实验性功能**先显示 **“允许模型消息中插入图片”**，默认关闭。设置说明带警告：模型消息内插入图片并不完全被 DSH 支持，开启后可能损坏消息。关闭时，模型回复编辑器不会渲染“添加图片”按钮；开启后才会显示该按钮并允许插入图片。
 
 该实验性开关开启后，下方还会显示 **“启用文本映射”**（默认开启）。开启文本映射后，模型回复编辑器里每张图片旁都有一个独立的 **“映射文本”** 输入框；留空表示使用 `[image]`。映射文本随回答版本保存；请求侧只对名称含 `deepseek` 的 provider 生效，把 assistant 消息里的每个图片块原位替换成该图片自己的映射文本，从而避免后续轮次报 `UNSUPPORTED_CONTENT`。聊天记录、编辑器和其他 provider 不受影响；模型只看到映射文本，看不到图片内容。关闭该开关后，包含 assistant 图片历史的 DeepSeek 请求会再次报错。
 
-详情页底部的 **“恢复默认设置”** 会一次清除上述设置的自定义值，恢复为：加粗图标开启、仅聊天模式关闭、重新生成前确认关闭、续写前确认开启、快捷按钮全部启用、允许模型消息中插入图片关闭、文本映射开启。它不会改动对话内容或分支历史。
+详情页底部的 **“恢复默认设置”** 会一次清除上述设置的自定义值，恢复为：加粗图标开启、仅聊天模式关闭、重新生成前确认关闭、续写前确认开启、编辑模型消息时覆盖原消息关闭、续写消息时覆盖原消息关闭、快捷按钮全部启用、允许模型消息中插入图片关闭、文本映射开启。它不会改动对话内容或分支历史。
 
 模型回复使用上面的会话内编辑器，保存快捷键是 Ctrl/Cmd+Enter，Esc 取消；用户消息的编辑直接沿用 DSH 输入框的原生发送和换行行为。
 
@@ -266,13 +268,15 @@ The **Plugins → Installed plugins → Chatlike** detail page groups its settin
 - **Show Chatlike only in Chat mode**, off by default. When on, only conversations using Chat mode show Chatlike’s message buttons, version switchers, and hidden markers; Standard, Creator, and other modes show no Chatlike UI and keep the native DSH interface. Switching a conversation’s mode applies the choice immediately.
 - **Confirm before regenerating**, off by default. When on, clicking Regenerate on a message action row or Retry on an unfinished reply opens a confirmation dialog first. Saving an edited prompt with the composer’s round pencil button goes straight into the edit flow without this confirmation.
 - **Confirm before continuing**, on by default. When on, clicking Continue opens a **Start continuation?** dialog with Cancel and Confirm; only Confirm sends the continuation request. The dialog also shows the small note “The continuation model cannot read or edit workspace content; use it for chat only.”
+- **Overwrite model messages when editing**, off by default. When on, saving a model-reply edit still creates the new reply version first, then silently removes the overwritten old version and gives the new version its number slot without increasing the answer-version count. Editing user messages is unaffected.
+- **Overwrite messages when continuing**, off by default. When on, Continue still runs its normal path, but removes the overwritten old version and lets the continuation branch inherit its number while keeping descendants attached; the version number never temporarily increases during generation.
 - **Enable quick buttons**, all checked by default. The list has eight checkboxes: edit user message, edit model message, regenerate / retry, continue, hide / show, share, delete, and view in tree. Unchecking one prevents that Chatlike button from rendering in any conversation message action row.
 
 **Experimental features** starts with **Allow inserting images in model messages**, off by default. Its description warns: inserting images into model messages is not fully supported by DSH, and enabling this may corrupt messages. When off, the reply editor does not render the Add images button; when on, the button becomes available.
 
 While this experimental toggle is on, the setting **Enable text mapping** (on by default) also appears below it. With text mapping on, each image in the model reply editor has its own **Mapping text** field; leave it blank to use `[image]`. Mapping text is saved with that reply version. For providers whose name contains `deepseek`, each image block in assistant messages is replaced in place with that image’s own mapping text before sending, avoiding `UNSUPPORTED_CONTENT` on later turns. The transcript, editor and other providers are unchanged, and the model sees only the mapping text rather than the image content. Turning the mapping option off makes DeepSeek requests with assistant-image history fail again.
 
-**Restore default settings** at the bottom of the detail page clears the overrides for these settings: bold icons on, Chat-mode-only off, confirm-before-regenerating off, confirm-before-continuing on, all quick buttons on, allow inserting images in model messages off, and text mapping on. It does not change conversation content or branch history.
+**Restore default settings** at the bottom of the detail page clears the overrides for these settings: bold icons on, Chat-mode-only off, confirm-before-regenerating off, confirm-before-continuing on, overwrite-model-edits off, overwrite-continuations off, all quick buttons on, allow inserting images in model messages off, and text mapping on. It does not change conversation content or branch history.
 
 Model replies use the in-place editor above: Ctrl/Cmd+Enter saves and Esc cancels. Editing a user message instead uses the native composer’s own send and newline behavior.
 
