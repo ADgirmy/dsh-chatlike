@@ -1207,6 +1207,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-export-error{color:var(--dsw-alias-state-error-primary)}
 /* Edit mode reuses the native composer; only its submit glyph becomes Chatlike's pencil. */
 [data-conversation-session]:has(.dshcl-edit-submit, .dshcl-continue-stop) [data-composer-card] button[class$="_primary"]{visibility:hidden!important;pointer-events:none!important}
+[data-conversation-session][data-dshcl-composer-busy="1"] [data-composer-card] button[class$="_primary"]{opacity:.4!important;filter:grayscale(1);cursor:default!important;pointer-events:none!important}
 /* The edit strip is a normal conversation.input.dock card, matching GoalBar's row. */
 .dshcl-edit-dock{box-sizing:border-box;flex:none;width:calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));max-width:calc(var(--dsh-composer-card-max-width) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));margin:0 auto}
 .dshcl-edit-dock-bar{position:relative;isolation:isolate;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;max-width:calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset));height:36px;margin:0 auto;padding:4px 5px 4px 12px;border:0;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-panel)}
@@ -6586,14 +6587,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const generationPending = state.generation?.pending === true
       const continuationPending = generationPending && state.generation?.continuation === true
       // Native regeneration and continuation leave the input, permission
-      // picker and attachment button editable. Only a branch mutation
-      // (edit/switch/delete/visibility) or a direct-model regeneration needs
-      // the whole-composer temporary block.
-      const composerBusyReason = nativePending
-        ? undefined
-        : (generationPending && !continuationPending) || state.pending !== null
-          ? t('composer.branchBusy')
-          : undefined
+      // picker and attachment button editable. Branch mutations and direct
+      // regeneration keep the editor editable too; only Send is disabled.
+      const composerBusy = !nativePending
+        && ((generationPending && !continuationPending) || state.pending !== null)
 
       useEffect(() => {
         if (!continuationPending || typeof document === 'undefined') return undefined
@@ -6647,21 +6644,47 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }, [sessionId, visibleTurnKey, historyOpenState, historyHasMore, historyLoadStatus, getSessionBinding])
 
       useEffect(() => {
-        const composerBlocks = typeof getComposerBlocks === 'function' ? getComposerBlocks() : undefined
-        if (composerBusyReason === undefined || composerBlocks === undefined) return undefined
-        if (typeof composerBlocks.storeFor !== 'function' || typeof composerBlocks.set !== 'function') return undefined
-        const store = composerBlocks.storeFor(sessionId)
-        const current = typeof store?.getSnapshot === 'function' ? store.getSnapshot() : undefined
-        // Respect a block another plugin already raised; this registry stores
-        // one block per session. The Stop control remains available through the
-        // composer while the host agent turn is running.
-        if (current !== undefined && current.reason !== composerBusyReason) return undefined
-        composerBlocks.set(sessionId, { reason: composerBusyReason })
-        return () => {
-          const now = typeof store?.getSnapshot === 'function' ? store.getSnapshot() : undefined
-          if (now?.reason === composerBusyReason) composerBlocks.set(sessionId, undefined)
+        if (typeof document === 'undefined') return undefined
+        for (const root of sessionRoots(sessionId)) {
+          if (composerBusy) root.setAttribute?.('data-dshcl-composer-busy', '1')
+          else root.removeAttribute?.('data-dshcl-composer-busy')
         }
-      }, [sessionId, getComposerBlocks, composerBusyReason])
+        return () => {
+          for (const root of sessionRoots(sessionId)) root.removeAttribute?.('data-dshcl-composer-busy')
+        }
+      }, [sessionId, composerBusy])
+
+      useEffect(() => {
+        if (!composerBusy || typeof document === 'undefined') return undefined
+        const owns = target => sessionRoots(sessionId).some(root => root.contains(target))
+        const onKeyDown = (event) => {
+          if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+          if (event.key !== 'Enter' || event.shiftKey) return
+          const target = event.target
+          if (target === null || target === undefined || typeof target.closest !== 'function') return
+          const editable = target.closest('[contenteditable], textarea, input')
+          if (editable === null || editable.closest('[data-composer-seat]') === null) return
+          if (!owns(editable)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+        }
+        const onClick = (event) => {
+          const target = event.target
+          if (target === null || target === undefined || typeof target.closest !== 'function') return
+          const button = target.closest('[data-composer-card] button[class$="_primary"]')
+          if (button === null || !owns(button)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        document.addEventListener('click', onClick, true)
+        return () => {
+          document.removeEventListener('keydown', onKeyDown, true)
+          document.removeEventListener('click', onClick, true)
+        }
+      }, [composerBusy, sessionId])
 
       useEffect(() => {
         if (state.error === null || state.error === undefined) {

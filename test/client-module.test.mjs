@@ -988,7 +988,7 @@ test('routine successful actions do not raise a notice', async () => {
   assert.equal(source.includes('result?.merged === true'), false)
 })
 
-test('native regeneration does not block the DSH composer while direct or branch work still does', () => {
+test('branch and regeneration work keeps the composer editable instead of raising a full composer block', () => {
   const react = {
     Fragment: Symbol('Fragment'),
     createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
@@ -1067,8 +1067,8 @@ test('native regeneration does not block the DSH composer while direct or branch
     hiddenTurns: [],
     messages: {},
   })
-  assert.equal(blockCalls.filter(value => value !== undefined).length, 1)
-  assert.equal(block.reason, 'composer.branchBusy')
+  assert.equal(blockCalls.length, 0)
+  assert.equal(block, undefined)
 
   render({
     busy: true,
@@ -1077,8 +1077,8 @@ test('native regeneration does not block the DSH composer while direct or branch
     hiddenTurns: [],
     messages: {},
   })
-  assert.equal(blockCalls.filter(value => value !== undefined).length, 2)
-  assert.equal(block.reason, 'composer.branchBusy')
+  assert.equal(blockCalls.length, 0)
+  assert.equal(block, undefined)
 
   render({
     busy: true,
@@ -1087,8 +1087,9 @@ test('native regeneration does not block the DSH composer while direct or branch
     hiddenTurns: [],
     messages: {},
   })
-  assert.equal(blockCalls.filter(value => value !== undefined).length, 2)
+  assert.equal(blockCalls.length, 0)
   assert.equal(block, undefined)
+  assert.ok(source.includes('[data-conversation-session][data-dshcl-composer-busy="1"] [data-composer-card] button[class$="_primary"]'))
   assert.equal(source.includes("? t('composer.continueBusy')"), false)
   assert.equal(source.includes("if (event.key !== 'Enter' || event.shiftKey) return"), true)
   assert.equal(source.includes("document.addEventListener('keydown', onKeyDown, true)"), true)
