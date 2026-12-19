@@ -2639,6 +2639,7 @@ test('ordinary continuation leaves its descendants on the old-content copy when 
   assert.equal(started.status, 200, JSON.stringify(started.json))
   const finished = await waitForGeneration(harness, 's1')
   assert.equal(finished.json.generation.error, undefined)
+  assert.deepEqual(harness.warnings.filter(line => line.includes('could not refresh branch anchors')), [])
   const record = harness.records.get('s1:3')
   assert.equal(record.branch1s[0].branch2s.length, 2)
   assert.equal(record.branch1s[0].activeBranch2Id, originalActiveId)
@@ -2646,25 +2647,46 @@ test('ordinary continuation leaves its descendants on the old-content copy when 
   assert.ok(oldContentCopy)
   assert.equal(harness.records.get('s1:9').parentBranch2Id, oldContentCopy.id)
   assert.equal(Object.values(finished.json.messages)
-    .some(message => message.role === 'assistant' && message.text === 'second answer'), true)
+    .some(message => message.role === 'assistant' && message.text === 'first answer continued'), true)
+  assert.equal(Object.values(finished.json.messages)
+    .some(message => message.role === 'assistant' && message.text === 'second answer'), false)
 })
 
-test('repair-sessions repairs an existing continuation whose children point to the old-content copy', async () => {
+test('a failed no-text ordinary continuation also hides its old-branch descendants', async () => {
   const harness = createHarness({
     llm: () => (async function* chunks() {
-      yield { type: 'text-delta', index: 0, text: ' continued' }
-      yield { type: 'finish', reason: { kind: 'stop' } }
+      throw new Error('stream broke before any text')
     })(),
   })
   await getState(harness, 's1')
   const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a1' })
   assert.equal(started.status, 200, JSON.stringify(started.json))
-  await waitForGeneration(harness, 's1')
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'continuation-failed')
+  assert.deepEqual(harness.warnings.filter(line => line.includes('could not refresh branch anchors')), [])
   const record = harness.records.get('s1:3')
+  const oldContentCopy = record.branch1s[0].branch2s.find(branch2 => branch2.id !== record.branch1s[0].activeBranch2Id)
+  assert.ok(oldContentCopy)
+  assert.equal(harness.records.get('s1:9').parentBranch2Id, oldContentCopy.id)
+  assert.equal(Object.values(finished.json.messages)
+    .some(message => message.role === 'assistant' && message.text === 'second answer'), false)
+})
+
+test('repair-sessions repairs an existing continuation whose children point to the old-content copy', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const record = structuredClone(harness.records.get('s1:3'))
   const branch1 = record.branch1s[0]
   const activeId = branch1.activeBranch2Id
-  const previousCopy = branch1.branch2s.find(branch2 => branch2.id !== activeId)
-  assert.ok(previousCopy)
+  const activeIndex = branch1.branch2s.findIndex(branch2 => branch2.id === activeId)
+  const previousCopy = structuredClone(branch1.branch2s[activeIndex])
+  previousCopy.id = 'older-content-copy'
+  previousCopy.messageId = previousCopy.id
+  branch1.branch2s.splice(activeIndex, 0, previousCopy)
+  branch1.branch2s[activeIndex + 1].kind = 'continue'
+  record.updatedAt = Date.now()
+  harness.records.set(record.id, record)
 
   const brokenChild = structuredClone(harness.records.get('s1:9'))
   brokenChild.parentBranch2Id = previousCopy.id

@@ -4670,9 +4670,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       session: agent.session, table, key, previous, next: record, prompt, closing, promptText, assistantText,
       nodes, index,
     })
+    let detachedDescendants = false
     if (overwrite !== true) {
       for (const entry of exchangeEntriesForSession(table, sessionId)) {
         if (entry.record.parentBranch2Id !== active.id) continue
+        detachedDescendants = true
         await table.put(entry.key, parseExchangeRecord({
           ...entry.record,
           parentBranch2Id: previousBranch2Id,
@@ -4690,6 +4692,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       branch2Id: syncedBranch2.id,
       branch1: syncedBranch1,
       previousBranch2Id,
+      detachedDescendants,
       warnings,
       record,
     }
@@ -4739,6 +4742,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         const flushed = await runtime.flush(agent.session)
         if (!flushed.flushed) warnings = ['branch-flush-failed']
       }
+      if (plan.replayDetachedDescendants === true) {
+        const branchSync = await syncDescendantsLocked({ sessionId, agent, table, target: parsed })
+        if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
+        parsed = branchSync.target ?? parsed
+      }
       const finalBranch1 = activeBranch1Of(parsed)
       entry.result = {
         messageId: parsed.assistantMessageId,
@@ -4746,6 +4754,19 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         branch2: { index: branch2IndexOf(finalBranch1) + 1, total: finalBranch1.branch2s.length },
       }
       return { warnings }
+    })
+  }
+
+  async function alignDetachedContinuation(sessionId, plan) {
+    if (plan.replayDetachedDescendants !== true) return
+    await withSessionLock(sessionId, async () => {
+      const agent = await liveAgentFor(ctx, sessionId)
+      const table = await getExchangeTable()
+      const record = await table.get(plan.exchangeKey)
+      if (record === undefined || record.activeBranch1Id !== plan.branch1Id) return
+      const branch1 = activeBranch1Of(record)
+      if (branch1?.activeBranch2Id !== plan.branch2Id) return
+      await syncDescendantsLocked({ sessionId, agent, table, target: record })
     })
   }
 
@@ -4799,6 +4820,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         } catch (preserveError) {
           logWarn(ctx, `[${PLUGIN_ID}] could not preserve the unfinished continuation: ${errorText(preserveError)}`)
         }
+      }
+      try {
+        await alignDetachedContinuation(sessionId, plan)
+      } catch (alignError) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not align continuation descendants: ${errorText(alignError)}`)
       }
       entry.finalizing = false
       if (aborted) {
@@ -4963,6 +4989,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
             branch1Id: branchStart.branch1Id,
             branch2Id: branchStart.branch2Id,
             exchangeKey: continuationTarget.id,
+            replayDetachedDescendants: branchStart.detachedDescendants === true,
           }),
         sourceContent: continuationSource,
         ...(prefixCompletion === undefined ? {} : { prefixCompletion }),
