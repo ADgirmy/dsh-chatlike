@@ -10188,7 +10188,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         liveSignature.current = signature
         void loadTree()
       }, [live])
-      useEffect(() => {
+      // Restore the remembered landing before paint; otherwise the tree first
+      // appears at the top and visibly jumps to the selected node.
+      useLayoutEffect(() => {
         // Only choose the landing position when the view is entered. A live
         // refresh while reading must not pull the reader back to a selection.
         if (tree === null || model === null || scrolledTree.current !== null) return
@@ -10202,7 +10204,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           current.scrollIntoView({ block: 'center' })
         }
       }, [tree])
-      useEffect(() => {
+      // Measure the clamped text before the first paint. If the Expand controls
+      // are added in a passive effect, the rows visibly jump after the tree is
+      // shown; a layout effect settles their final height before paint.
+      useLayoutEffect(() => {
         if (tree === null) return undefined
         const measure = () => {
           setOverflowingTexts(current => {

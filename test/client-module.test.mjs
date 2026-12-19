@@ -674,11 +674,13 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     { chatModeOnly: false },
   ]
   let hookIndex = 0
+  const layoutEffects = []
   const react = {
     Fragment: Symbol('Fragment'),
     createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
     useState() { return [hookValues[hookIndex++], () => {}] },
     useEffect() {},
+    useLayoutEffect(callback) { layoutEffects.push(callback) },
     useRef(value) { return { current: value } },
   }
   const plugin = loaded.factory(() => react)
@@ -699,6 +701,7 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     t: key => key,
   })
   assert.equal(hookIndex, hookValues.length)
+  assert.equal(layoutEffects.length, 2)
   assert.equal(rendered.props['data-dshcl-branch-tree'], '1')
   assert.equal(rendered.props['data-conversation-composer-overlay'], '')
   assert.ok(source.includes('.dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px 24px;overscroll-behavior-y:none}'))
