@@ -2920,6 +2920,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           return {
             nearBottom: scroller.scrollTop >= floor - 25,
             scrollTop: scroller.scrollTop,
+            floor,
             anchor: anchor === null ? null : {
               key: anchor.getAttribute('data-chat-anchor-key'),
               turn: holder?.getAttribute('data-chat-turn') ?? null,
@@ -2976,7 +2977,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const scroller = conversationScroller(root)
           if (scroller === null || scroller === undefined) continue
           const floor = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-          const target = Math.max(0, Math.min(floor, memory.scrollTop))
+          // The old answer anchor is gone. Raw scrollTop is wrong when the new
+          // version is much shorter: it would clamp to the new bottom and look
+          // like an unwanted auto-scroll. Preserve the fraction of the old
+          // scrollable range instead.
+          const fraction = Number.isFinite(memory.floor) && memory.floor > 0
+            ? Math.max(0, Math.min(1, memory.scrollTop / memory.floor))
+            : null
+          const target = fraction === null
+            ? Math.max(0, Math.min(floor, memory.scrollTop))
+            : fraction * floor
           if (Math.abs(scroller.scrollTop - target) > 0.5) scroller.scrollTop = target
           return true
         }

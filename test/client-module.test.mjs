@@ -2207,7 +2207,7 @@ test('a version switch to a shorter reply restores the bottom to the new scroll 
   controller.dispose()
 })
 
-test('a version switch restores the old scroll offset if the old reply anchor disappears', async () => {
+test('a version switch preserves relative scroll position when the old reply anchor disappears and the reply shrinks', async () => {
   let loaded
   const scroller = {
     clientHeight: 400, scrollHeight: 1000, scrollTop: 300,
@@ -2260,7 +2260,8 @@ test('a version switch restores the old scroll offset if the old reply anchor di
     if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
     if (url === '/dsh-chatlike/branch2') {
       anchors = []
-      scroller.scrollTop = 580
+      scroller.scrollHeight = 500
+      scroller.scrollTop = 100
       return json({ ok: true, state: initial })
     }
     throw new Error(`unexpected fetch: ${url}`)
@@ -2278,7 +2279,7 @@ test('a version switch restores the old scroll offset if the old reply anchor di
   assert.equal(scroller.scrollTop, 300)
   await controller.selectBranch2('a-reply-2', 2)
   await new Promise(resolve => setTimeout(resolve, 20))
-  assert.equal(scroller.scrollTop, 300)
+  assert.equal(scroller.scrollTop, 50)
   controller.dispose()
 })
 
