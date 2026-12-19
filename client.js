@@ -2766,6 +2766,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         hiddenTurns: readHiddenCache(sessionId),
         branchSwitchPending: false,
         branchSwitchKeepTurns: null,
+        regenerationNewMessages: null,
         messages: {},
         generation: null,
       }
@@ -3064,7 +3065,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function applyServerState(data) {
         if (disposed) return
-        const messages = data?.messages !== null && typeof data?.messages === 'object' ? data.messages : {}
+        let messages = data?.messages !== null && typeof data?.messages === 'object' ? data.messages : {}
         try {
           alignContinuationChatNodes(messages)
         } catch {
@@ -3101,6 +3102,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           && generation?.pending === true
         const branchSwitchKeepTurns = holdRegenerationReplay
           && Array.isArray(snapshot.branchSwitchKeepTurns) ? snapshot.branchSwitchKeepTurns : null
+        if (holdRegenerationReplay) {
+          const mergedMessages = { ...messages }
+          for (const [id, message] of Object.entries(snapshot.messages ?? {})) {
+            if (!(id in mergedMessages)) mergedMessages[id] = message
+          }
+          messages = mergedMessages
+        }
         snapshot = {
           ...snapshot,
           loaded: true,
@@ -3111,6 +3119,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           hiddenTurns,
           branchSwitchPending: holdRegenerationReplay,
           branchSwitchKeepTurns,
+          regenerationNewMessages: holdRegenerationReplay ? data?.messages ?? {} : null,
           messages,
           generation,
         }
@@ -3243,7 +3252,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           `[data-chat-turn="${turn}"]:not([data-chat-group-key])`,
         ) !== null))
         if (!rendered) return false
-        update({ branchSwitchPending: false, branchSwitchKeepTurns: null })
+        update({
+          branchSwitchPending: false,
+          branchSwitchKeepTurns: null,
+          messages: snapshot.regenerationNewMessages ?? snapshot.messages,
+          regenerationNewMessages: null,
+        })
         return true
       }
 
