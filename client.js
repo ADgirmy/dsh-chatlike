@@ -5569,9 +5569,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               || typeof scroller.getBoundingClientRect !== 'function') return
             const conversation = shell.closest?.('[data-conversation-session]')
             const composer = conversation?.querySelector?.('[data-composer-seat]')
-            const rootRect = root.getBoundingClientRect()
-            const shellRect = shell.getBoundingClientRect()
-            const editorBottom = Math.max(rootRect.bottom, shellRect.bottom)
+            const bottomOf = element => {
+              if (element === null || element === undefined
+                || typeof element.getBoundingClientRect !== 'function') return -Infinity
+              const rect = element.getBoundingClientRect()
+              return rect !== null && rect !== undefined && Number.isFinite(rect.bottom)
+                ? rect.bottom : -Infinity
+            }
+            const actionRow = shell.closest?.('[data-clock]')
+            const turnTail = shell.closest?.('[data-turn-tail]')
+            const messageNode = root.closest?.('[data-chat-node-key]')
+            const editorBottom = Math.max(
+              bottomOf(root), bottomOf(shell), bottomOf(actionRow), bottomOf(turnTail), bottomOf(messageNode),
+            )
+            if (!Number.isFinite(editorBottom)) return
             const scrollerRect = scroller.getBoundingClientRect()
             const composerTop = composer?.getBoundingClientRect?.().top
             const visibleBottom = Math.min(scrollerRect.bottom,
