@@ -4447,12 +4447,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (context.kind === 'link') {
         return {
           kind: 'link', value: context.href, text: context.text, title: context.title, hadLink: true,
+          live: true,
           contextKey: context.key, editFrom: context.from, editTo: context.to,
           originalHref: context.href, originalText: context.text, originalTitle: context.title,
         }
       }
       return {
         kind: context.kind, value: context.latex,
+        live: true,
         contextKey: context.key, editPos: context.pos,
       }
     }
@@ -4974,7 +4976,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setError(null)
         setInputRequest({
           kind: 'link', value: hadLink ? (linkAttributes.href ?? '') : 'https://',
-          text, title: hadLink ? (linkAttributes.title ?? '') : '', hadLink,
+          text: hadLink ? text : '', title: hadLink ? (linkAttributes.title ?? '') : '', hadLink,
         })
       }
 
@@ -5147,42 +5149,49 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
-      const removeEmptyContextRequest = () => {
-        if (inputRequest === null || inputRequest.contextKey === undefined) return false
-        if (inputRequest.kind !== 'link'
-          && inputRequest.kind !== 'mathInline' && inputRequest.kind !== 'mathBlock') return false
-        if (inputRequest.value.trim() !== '') return false
+      const detachContextObject = (request) => {
+        if (request === null || request === undefined) return false
+        if (request.kind !== 'link'
+          && request.kind !== 'mathInline' && request.kind !== 'mathBlock') return false
         const editor = currentRichEditor()
         if (editor === null) return false
         let changed = false
         try {
-          if (inputRequest.kind === 'link') {
+          if (request.kind === 'link' && Number.isInteger(request.editFrom) && Number.isInteger(request.editTo)) {
             changed = editor.chain()
-              .setTextSelection({ from: inputRequest.editFrom, to: inputRequest.editTo })
+              .setTextSelection({ from: request.editFrom, to: request.editTo })
               .unsetLink().run()
-          } else if (Number.isInteger(inputRequest.editPos)) {
-            const node = editor.state.doc.nodeAt(inputRequest.editPos)
+          } else if (Number.isInteger(request.editPos)) {
+            const node = editor.state.doc.nodeAt(request.editPos)
             if (node !== null && (node.type.name === 'inlineMath' || node.type.name === 'blockMath')) {
               changed = editor.chain()
-                .deleteRange({ from: inputRequest.editPos, to: inputRequest.editPos + node.nodeSize })
+                .deleteRange({ from: request.editPos, to: request.editPos + node.nodeSize })
                 .run()
             }
           }
         } catch {
           changed = false
         }
-        if (changed) {
-          autoOpenedContextRef.current = null
-          setInputRequest(null)
-          setError(null)
-          refreshFormatStateRef.current?.()
-        }
         return changed
+      }
+
+      const removeEmptyContextRequest = () => {
+        if (inputRequest === null || inputRequest.contextKey === undefined) return false
+        if (inputRequest.kind !== 'link'
+          && inputRequest.kind !== 'mathInline' && inputRequest.kind !== 'mathBlock') return false
+        if (inputRequest.value.trim() !== '') return false
+        const changed = detachContextObject(inputRequest)
+        if (!changed) return false
+        autoOpenedContextRef.current = null
+        setInputRequest(null)
+        setError(null)
+        refreshFormatStateRef.current?.()
+        return true
       }
 
       const submitInputRequest = () => {
         if (inputRequest === null || busyRef.current) return
-        const live = inputRequest.contextKey !== undefined
+        const live = inputRequest.live === true || inputRequest.contextKey !== undefined
         if (inputRequest.kind === 'link') applyLinkRequest(inputRequest, { live })
         else if (inputRequest.kind === 'table') applyTableRequest(inputRequest.value)
         else if (inputRequest.kind === 'codeLanguage') applyCodeLanguageRequest(inputRequest.value)
@@ -5192,8 +5201,26 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const updateInputRequest = (field, value) => {
         if (inputRequest === null) return
         const next = { ...inputRequest, [field]: value }
+        const liveKind = next.kind === 'link' || next.kind === 'mathInline' || next.kind === 'mathBlock'
+        if (inputRequest.contextKey !== undefined && liveKind && next.value.trim() === '') {
+          if (detachContextObject(inputRequest)) {
+            autoOpenedContextRef.current = null
+            setInputRequest({
+              ...next,
+              live: true,
+              contextKey: undefined,
+              editPos: undefined,
+              editFrom: undefined,
+              editTo: undefined,
+              hadLink: false,
+            })
+            setError(null)
+            refreshFormatStateRef.current?.()
+            return
+          }
+        }
         setInputRequest(next)
-        if (inputRequest.contextKey === undefined) return
+        if (inputRequest.live !== true && inputRequest.contextKey === undefined) return
         if (next.kind === 'link') applyLinkRequest(next, { live: true })
         else if (next.kind === 'mathInline' || next.kind === 'mathBlock') applyMathRequest(next, { live: true })
       }
@@ -5924,7 +5951,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           },
         ]
         : []
-      const liveInputRequest = inputRequest !== null && inputRequest.contextKey !== undefined
+      const liveInputRequest = inputRequest !== null
+        && (inputRequest.live === true || inputRequest.contextKey !== undefined)
       return h('div', { className: 'dshcl-inline-shell', ref: shellRef },
         unsupported && mode === 'source'
           ? h('div', { className: 'dshcl-inline-note', role: 'status' }, t('editor.unsupported'))
@@ -6042,8 +6070,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               if (next !== null && next !== undefined
                 && typeof event.currentTarget.contains === 'function'
                 && event.currentTarget.contains(next)) return
-              if (inputRequest.contextKey !== undefined && inputRequest.value.trim() === '') {
-                removeEmptyContextRequest()
+              if (inputRequest.value.trim() === '') {
+                if (inputRequest.contextKey !== undefined) removeEmptyContextRequest()
+                else if (inputRequest.live === true) {
+                  autoOpenedContextRef.current = null
+                  setInputRequest(null)
+                  setError(null)
+                  refreshFormatStateRef.current?.()
+                }
               }
             },
           },
