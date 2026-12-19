@@ -4447,7 +4447,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     function editorInputRequestFromContext(context) {
       if (context.kind === 'link') {
         return {
-          kind: 'link', value: context.href, text: context.text, title: context.title, hadLink: true,
+          kind: 'link', value: context.href,
+          text: context.text === context.href ? '' : context.text,
+          title: context.title, hadLink: true,
           live: true,
           contextKey: context.key, editFrom: context.from, editTo: context.to,
           originalHref: context.href, originalText: context.text, originalTitle: context.title,
@@ -5070,14 +5072,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           autoOpenedContextRef.current = null
           setInputRequest(null)
         }
-      }
-
-      const removeLinkRequest = () => {
-        const editor = currentRichEditor()
-        if (editor === null) return
-        editor.chain().focus().extendMarkRange('link').unsetLink().run()
-        setInputRequest(null)
-        setError(null)
       }
 
       const applyTableRequest = (value) => {
@@ -6139,17 +6133,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                     spellCheck: false,
                     onChange: (event) => updateInputRequest('text', event.target.value),
                     onKeyDown: onRequestKeyDown,
-                  })),
-                h('label', { className: 'dshcl-inline-request-label' },
-                  t('editor.linkTitle'),
-                  h('input', {
-                    className: 'dshcl-inline-request-input',
-                    type: 'text',
-                    value: inputRequest.title ?? '',
-                    placeholder: t('editor.linkTitle'),
-                    spellCheck: false,
-                    onChange: (event) => updateInputRequest('title', event.target.value),
-                    onKeyDown: onRequestKeyDown,
                   })))
               : h('label', { className: 'dshcl-inline-request-label' },
                 inputRequest.kind === 'table'
@@ -6173,11 +6156,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   onChange: (event) => updateInputRequest('value', event.target.value),
                   onKeyDown: onRequestKeyDown,
                 })),
-            inputRequest.kind === 'link' && inputRequest.hadLink === true
-              ? h('button', {
-                type: 'button', className: 'dshcl-inline-tool', onClick: removeLinkRequest,
-              }, t('editor.removeLink'))
-              : null,
             liveInputRequest
               ? null
               : h(React.Fragment, null,
