@@ -6684,7 +6684,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
 
         patch()
-        const observer = new MutationObserver(schedule)
+        const observer = new MutationObserver(() => {
+          // While a branch switch is pending, a newly arriving replay row must
+          // be hidden in this microtask, before the browser paints it without
+          // its Chatlike action slots. Deferring to requestAnimationFrame can
+          // leave one painted frame of the native-only row.
+          if (branchSwitchKeepTurns !== null) patch()
+          else schedule()
+        })
         observer.observe(document.body, {
           childList: true,
           subtree: true,
