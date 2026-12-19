@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.2 — 2026-12-20
+
+### 中文
+- **修复上文包含工具调用历史的回答续写失败。** 当待续写回答之前的会话包含 `tool_calls` 或 `tool` 消息时，DeepSeek Chat Completions 前缀续写接口会以 `function call should not be used with prefix` 拒绝请求。现在续写请求会把历史工具调用和结果改写为可读文本，合并连续的 user／assistant 消息，并把 system／developer 文本集中到开头；请求中不再出现 `tool_calls` 或 `tool` 角色消息。改写只作用于请求副本，会话日志和界面内容保持不变。
+- **普通消息在上文含 Goal 历史时仍可续写，Goal 轮本身仍不可续写。** 普通回答的续写请求只把历史 Goal 来源用户消息转换为普通文本；Goal 轮的编辑、重新生成、隐藏、恢复、删除、切换版本和续写仍被只读策略拒绝。
+- **续写失败只显示一个提示。** 修复按钮回调和 generation 状态监听分别显示错误、互相抢占位置的问题；生成失败现在统一由状态提示显示，并附带底层 API 错误信息。
+- **消息操作栏与版本切换按钮的悬浮提示更新。** 消息操作按钮改用与 DSH 原生按钮一致的 tooltip 样式；版本切换箭头提示缩短为“上一个”和“下一个”（英文为 Previous／Next）。
+
+### English
+- **Fix continuation failures when the history above the reply contains tool calls.** When prior history includes `tool_calls` or `tool` messages, the DeepSeek Chat Completions prefix endpoint rejects the request with `function call should not be used with prefix`. Continuation requests now flatten historical tool calls and results into readable text, merge consecutive user/assistant messages, and gather system/developer text at the start; no `tool_calls` or `tool`-role messages are sent. The rewrite applies only to the request copy, leaving the session log and UI content unchanged.
+- **Ordinary messages can still continue when Goal history appears above them; Goal turns themselves remain non-continuable.** Continuation requests for ordinary replies convert historical Goal-sourced user messages to plain text only; Goal-turn editing, regeneration, hide/restore, deletion, version switching, and continuation are still rejected by the read-only policy.
+- **Only one continuation failure notice is shown.** Fix duplicate notices from the button callback and the generation-state listener competing for the same position; generation failures now use the state notice and include the underlying API error.
+- **Updated hover labels for message actions and version switching.** Message action buttons now use tooltip styling that matches DSH's native buttons; the version-switcher arrows are shortened to **Previous** and **Next** (Chinese: 上一个／下一个).
+
 ## 1.4.1 — 2026-12-20
 
 ### 中文
