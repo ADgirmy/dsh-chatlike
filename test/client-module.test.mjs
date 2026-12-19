@@ -655,6 +655,8 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.ok(source.includes('.dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px 24px;overscroll-behavior-y:none}'))
   assert.ok(source.includes('.dshcl-tree-layout{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) 288px;align-items:stretch;gap:20px;width:100%;max-width:none;min-height:0;margin:0}'))
   assert.ok(source.includes('.dshcl-tree-tree-pane{width:100%;max-width:100%;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}'))
+  assert.ok(source.includes('.dshcl-tree-heading{position:relative;'))
+  assert.ok(source.includes('.dshcl-tree-search-overlay{position:absolute;z-index:4;top:100%;right:0;left:0}'))
   assert.ok(source.includes('dshcl-tree-search-input'))
   assert.equal(source.includes('dshcl-tree-subtitle'), false)
   assert.equal(source.includes("'tree.subtitle'"), false)
@@ -763,6 +765,8 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     String(node.props?.className ?? '').split(' ').includes('dshcl-tree-search-hit'))
   assert.equal(searchHits.length, 1)
   assert.equal(JSON.stringify(searchHits[0]).includes('edited answer'), true)
+  assert.equal(nodes.filter(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-search-overlay')).length, 1)
 })
 
 test('hiding a version no longer disables edit, regenerate, or unfinished retry actions', () => {

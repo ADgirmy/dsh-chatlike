@@ -1463,7 +1463,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 /* Branch tree: a resident conversation view that owns its scrollport like DSH's Stats view. */
 .dshcl-tree-view{isolation:isolate;display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-height:0;padding-bottom:calc(var(--dsh-composer-height,152px) + 8px);overflow:hidden;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
 .dshcl-tree-header{display:flex;flex:none;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 24px 14px}
-.dshcl-tree-heading{flex:1 1 462px;min-width:0;max-width:748px}
+.dshcl-tree-heading{position:relative;flex:1 1 462px;min-width:0;max-width:748px}
+.dshcl-tree-search-overlay{position:absolute;z-index:4;top:100%;right:0;left:0}
 .dshcl-tree-title{margin:0;font-size:16px;font-weight:600;line-height:24px}
 .dshcl-tree-toolbar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px;flex:none}
 .dshcl-tree-tool{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}
@@ -10197,6 +10198,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             ),
         )
         : null
+      const searchOverlay = filterChipRow === null && searchResults === null
+        ? null
+        : h('div', { className: 'dshcl-tree-search-overlay' }, filterChipRow, searchResults)
 
       const treeContent = model.records.length === 0
         ? h('div', { className: 'dshcl-tree-status', role: 'status' }, t('tree.empty'))
@@ -10228,8 +10232,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           h('div', { className: 'dshcl-tree-heading' },
             h('h2', { className: 'dshcl-tree-title' }, t('tree.title')),
             searchRow,
-            filterChipRow,
-            searchResults,
+            searchOverlay,
           ),
           h('div', { className: 'dshcl-tree-toolbar' },
             h('button', {
