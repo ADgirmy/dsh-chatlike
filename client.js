@@ -3164,6 +3164,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let finalizingScrollTimerIsFrame = false
       const activeSwitchFade = new Set()
       let switchFadeActive = false
+      let earlySwitchFade = null
       let continuationStream = { text: '', reasoning: false }
       const continuationStreamListeners = new Set()
       let continuationStreamFrame = null
@@ -3442,20 +3443,60 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return uiPreferences.get().switchAnimation !== false
       }
 
+      function beginEarlySwitchFade() {
+        if (switchFadeActive || earlySwitchFade !== null) return false
+        if (!switchAnimationEnabled()) return false
+        const targets = switchFadeTargets()
+        if (targets.length === 0 || !switchFadeAvailable()) return false
+        const handle = {
+          outDone: new Promise(resolve => setTimeout(resolve, SWITCH_FADE_OUT_MS)),
+        }
+        switchFadeActive = true
+        earlySwitchFade = handle
+        markSwitchFade(targets, 'out')
+        return true
+      }
+
+      async function cancelEarlySwitchFade() {
+        const early = earlySwitchFade
+        if (early === null) return
+        earlySwitchFade = null
+        try {
+          await early.outDone
+          if (disposed) return
+          const targets = switchFadeTargets()
+          if (targets.length > 0) {
+            markSwitchFade(targets, 'in')
+            await new Promise(resolve => setTimeout(resolve, SWITCH_FADE_IN_MS))
+          }
+        } finally {
+          switchFadeActive = false
+          clearSwitchFade()
+        }
+      }
+
       // A View Transition here snapshots the page and can stall for seconds in
       // this environment even for short conversations. Fade only the live
       // message column with opacity and swap state while it is hidden.
       async function applySwitchFadeUpdate(update, scrollMemory = null) {
-        const targets = switchFadeTargets()
-        if (!switchAnimationEnabled() || targets.length === 0 || !switchFadeAvailable()) {
-          update()
-          await restoreBranchSwitchScrollForReveal(scrollMemory)
-          return
-        }
-        switchFadeActive = true
-        try {
+        const early = earlySwitchFade
+        let outDone
+        if (early !== null) {
+          earlySwitchFade = null
+          outDone = early.outDone
+        } else {
+          const targets = switchFadeTargets()
+          if (!switchAnimationEnabled() || targets.length === 0 || !switchFadeAvailable()) {
+            update()
+            await restoreBranchSwitchScrollForReveal(scrollMemory)
+            return
+          }
+          switchFadeActive = true
           markSwitchFade(targets, 'out')
-          await new Promise(resolve => setTimeout(resolve, SWITCH_FADE_OUT_MS))
+          outDone = new Promise(resolve => setTimeout(resolve, SWITCH_FADE_OUT_MS))
+        }
+        try {
+          await outDone
           if (disposed) return
           update()
           await restoreBranchSwitchScrollForReveal(scrollMemory)
@@ -3627,7 +3668,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               && snapshot.branchSwitchPending === true
               && data?.generation?.pending !== true
               && data?.generation?.continuation !== true
-            if (finishedRegeneration && !switchFadeActive) {
+            if (finishedRegeneration && (!switchFadeActive || earlySwitchFade !== null)) {
               await applySwitchState(data, captureFinalizingScroll())
             } else applyServerState(data)
           })
@@ -3732,7 +3773,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       function finishBranchReveal() {
-        if (switchFadeActive || snapshot.branchSwitchPending !== true
+        if ((switchFadeActive && earlySwitchFade === null)
+          || snapshot.branchSwitchPending !== true
           || snapshot.generation?.pending !== true) return false
         const hidden = new Set(snapshot.hiddenTurns)
         const visibleTurns = [...new Set(Object.values(snapshot.messages ?? {})
@@ -3782,6 +3824,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
         }
         setPending(pending)
+        const startedFade = options.switchFade === true && beginEarlySwitchFade()
         try {
           const data = await requestJson(path, {
             method: 'POST',
@@ -3796,7 +3839,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           } else {
             await load(true)
             if (options.switchFade === true) {
-              await restoreBranchSwitchScrollForReveal(options.scrollMemory ?? null)
+              if (startedFade && earlySwitchFade !== null && snapshot.generation?.pending !== true) {
+                await applySwitchFadeUpdate(() => {}, options.scrollMemory ?? null)
+              } else if (earlySwitchFade === null && !switchFadeActive) {
+                await restoreBranchSwitchScrollForReveal(options.scrollMemory ?? null)
+              }
             }
           }
           return data
@@ -3807,6 +3854,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               branchSwitchKeepTurns: previousBranchSwitchKeepTurns,
             })
           }
+          if (startedFade) await cancelEarlySwitchFade()
           throw error
         } finally {
           setPending(null)
@@ -3901,6 +3949,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               .map(message => message?.turn).filter(Number.isInteger))],
           })
         }
+        const startedFade = beginEarlySwitchFade()
         try {
           const beforeTotal = branch2TotalOf(snapshot, messageId)
           const data = await requestJson('/regenerate', {
@@ -3911,10 +3960,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const finishedImmediately = snapshot.branchSwitchPending === true
               && data.state.generation?.pending !== true
               && data.state.generation?.continuation !== true
-            if (finishedImmediately && !switchFadeActive) {
+            if (finishedImmediately && (!switchFadeActive || earlySwitchFade !== null)) {
               await applySwitchState(data.state, captureFinalizingScroll())
             } else applyServerState(data.state)
-          } else await load(true)
+          } else {
+            await load(true)
+            if (startedFade && earlySwitchFade !== null && snapshot.generation?.pending !== true) {
+              await applySwitchFadeUpdate(() => {}, captureFinalizingScroll())
+            }
+          }
           const result = snapshot.generation?.pending === true
             ? await waitForGeneration()
             : { state: snapshot, error: snapshot.generation?.error ?? null }
@@ -3951,9 +4005,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             messageId,
             branch2: (result.state ?? snapshot).messages?.[messageId]?.branch2,
           }
+        } catch (error) {
+          if (startedFade) await cancelEarlySwitchFade()
+          throw error
         } finally {
           if (guardIncomingReplay && snapshot.branchSwitchPending === true) {
             update({ branchSwitchPending: false, branchSwitchKeepTurns: null })
+          }
+          if (startedFade && earlySwitchFade !== null && snapshot.generation?.pending !== true) {
+            await cancelEarlySwitchFade()
           }
           setPending(null)
         }
@@ -4032,6 +4092,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         finalizingScrollTimer = null
         finalizingScrollTimerIsFrame = false
+        earlySwitchFade = null
+        switchFadeActive = false
         clearSwitchFade()
         const error = { code: 'disposed', message: 'The conversation was closed.' }
         for (const resolve of waiters.splice(0)) resolve({ state: snapshot, error })

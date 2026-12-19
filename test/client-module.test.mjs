@@ -1632,6 +1632,13 @@ test('client controller starts a regenerate, polls until it finishes, and serial
     { url: '/dsh-chatlike/regenerate', method: 'POST' },
     { url: '/dsh-chatlike/state?sessionId=session-x', method: 'GET' },
   ])
+  sandbox.fetch = async () => { throw new Error('offline') }
+  const failed = controller.regenerate('a2')
+  assert.deepEqual(fadeStates, ['out', 'in', null, 'out'])
+  await assert.rejects(failed, error => error.code === 'network')
+  assert.deepEqual(fadeStates, ['out', 'in', null, 'out', 'in', null])
+  assert.equal(controller.get().pending, null)
+  assert.equal(controller.get().branchSwitchPending, false)
 })
 
 test('a native regeneration reveal fades the message list when the new turn renders', async () => {
@@ -1701,6 +1708,7 @@ test('a native regeneration reveal fades the message list when the new turn rend
   const controller = registrations[0].value.options.inject('session-x').controller
   await controller.load()
   const regeneration = controller.regenerate('a2')
+  assert.deepEqual(fadeStates, ['out'])
   for (let attempt = 0; attempt < 100 && controller.get().generation?.pending !== true; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 2))
   }
@@ -1714,6 +1722,98 @@ test('a native regeneration reveal fades the message list when the new turn rend
   assert.equal(controller.get().messages.a3.text, 'new partial answer')
   controller.dispose()
   await regeneration
+})
+
+test('an edit-triggered regeneration keeps the early fade until the new path reveals', async () => {
+  let loaded
+  const fadeStates = []
+  const fadeTarget = {
+    setAttribute(name, value) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(value)
+    },
+    removeAttribute(name) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(null)
+    },
+  }
+  const root = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelector(selector) {
+      if (selector === '[data-chat-flow]') return fadeTarget
+      if (selector === '[data-chat-turn="3"]:not([data-chat-group-key])') return {}
+      return null
+    },
+    querySelectorAll() { return [] },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      body: { nodeType: 1 },
+      visibilityState: 'visible',
+      querySelectorAll(selector) { return selector === '[data-conversation-session]' ? [root] : [] },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [], generation: null,
+    messages: {
+      u1: { role: 'user', turn: 1, text: 'old prompt' },
+      a1: { role: 'assistant', turn: 1, text: 'old answer' },
+    },
+  }
+  const pending = {
+    ok: true, writable: true, busy: true, hiddenTurns: [], supersededTurns: [],
+    generation: { pending: true, mode: 'native', targetMessageId: 'a1' },
+    messages: {
+      u3: { role: 'user', turn: 3, text: 'edited prompt' },
+      a3: { role: 'assistant', turn: 3, text: 'new partial answer' },
+    },
+  }
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  let releaseEdit
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/edit' && init?.method === 'POST') {
+      return await new Promise(resolve => {
+        releaseEdit = () => resolve(json({
+          ok: true, kind: 'branch1', index: 2, total: 2,
+          autoRegenerate: { requested: true, started: true, pending: true, native: true },
+          state: pending,
+        }))
+      })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const editing = controller.applyEdit('u1', 'edited prompt', { regenerate: true })
+  assert.deepEqual(fadeStates, ['out'])
+  releaseEdit()
+  await editing
+  assert.deepEqual(fadeStates, ['out'])
+  assert.equal(controller.get().pending, null)
+  assert.equal(controller.get().branchSwitchPending, true)
+  assert.equal(controller.get().generation.pending, true)
+  assert.equal(controller.finishBranchReveal(), true)
+  for (let attempt = 0; attempt < 100 && fadeStates.length < 3; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.deepEqual(fadeStates, ['out', 'in', null])
+  assert.equal(controller.get().branchSwitchPending, false)
+  assert.equal(controller.get().messages.u3.text, 'edited prompt')
+  controller.dispose()
 })
 
 test('client controller sends a continuation abort request only while continuation is pending', async () => {
@@ -2473,14 +2573,16 @@ test('a version switch fades out and in while restoring the bottom to the new sc
     },
   }
   const json = value => ({ ok: true, status: 200, async json() { return value } })
+  let releaseSwitch
   sandbox.fetch = async (url) => {
     if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
     if (url === '/dsh-chatlike/branch2') {
       scroller.scrollHeight = 300
-      return json({
+      const response = json({
         ok: true,
         state: { ...initial, messages: { ...initial.messages, 'a-reply-2': { ...initial.messages['a-reply-2'], text: 'short' } } },
       })
+      return await new Promise(resolve => { releaseSwitch = () => resolve(response) })
     }
     throw new Error(`unexpected fetch: ${url}`)
   }
@@ -2495,7 +2597,10 @@ test('a version switch fades out and in while restoring the bottom to the new sc
   const controller = registrations[0].value.options.inject('session-x').controller
   await controller.load()
   assert.equal(scroller.scrollTop, 600)
-  await controller.selectBranch2('a-reply-2', 2)
+  const switching = controller.selectBranch2('a-reply-2', 2)
+  assert.deepEqual(fadeStates, ['out'])
+  releaseSwitch()
+  await switching
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(scroller.scrollTop, 0)
   assert.equal(turnSpacer.style.height, '')
@@ -2618,17 +2723,21 @@ test('edit saves and deletes use the message-switch fade and respect the setting
     },
   }
   const json = value => ({ ok: true, status: 200, async json() { return value } })
+  let releaseEdit
+  let releaseDelete
   sandbox.fetch = async (url, init) => {
     if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
     if (url === '/dsh-chatlike/edit' && init?.method === 'POST') {
       const payload = JSON.parse(init.body)
-      return json({
+      const response = json({
         ok: true,
         state: { ...initial, messages: { u1: { ...initial.messages.u1, text: payload.text } } },
       })
+      return await new Promise(resolve => { releaseEdit = () => resolve(response) })
     }
     if (url === '/dsh-chatlike/delete' && init?.method === 'POST') {
-      return json({ ok: true, mode: 'only', state: initial })
+      const response = json({ ok: true, mode: 'only', state: initial })
+      return await new Promise(resolve => { releaseDelete = () => resolve(response) })
     }
     throw new Error(`unexpected fetch: ${url}`)
   }
@@ -2642,14 +2751,34 @@ test('edit saves and deletes use the message-switch fade and respect the setting
   })
   const controller = registrations[0].value.options.inject('session-x').controller
   await controller.load()
-  await controller.applyEdit('u1', 'edited')
+  const editing = controller.applyEdit('u1', 'edited')
+  assert.deepEqual(fadeStates, ['out'])
+  releaseEdit()
+  await editing
   assert.deepEqual(fadeStates, ['out', 'in', null])
-  await controller.deleteTurn(1, 'only')
+  const deleting = controller.deleteTurn(1, 'only')
+  assert.deepEqual(fadeStates, ['out', 'in', null, 'out'])
+  releaseDelete()
+  await deleting
   assert.deepEqual(fadeStates, ['out', 'in', null, 'out', 'in', null])
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/delete' && init?.method === 'POST') {
+      return json({ ok: true, mode: 'only', state: initial })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
   const preferences = plugin.__chatlikeEditor.uiPreferences
   preferences.set({ ...preferences.get(), switchAnimation: false })
   await controller.deleteTurn(1, 'only')
   assert.deepEqual(fadeStates, ['out', 'in', null, 'out', 'in', null])
+  preferences.set({ ...preferences.get(), switchAnimation: true })
+  sandbox.fetch = async () => { throw new Error('offline') }
+  const failedEdit = controller.applyEdit('u1', 'failed')
+  assert.deepEqual(fadeStates, ['out', 'in', null, 'out', 'in', null, 'out'])
+  await assert.rejects(failedEdit, error => error.code === 'network')
+  assert.deepEqual(fadeStates, ['out', 'in', null, 'out', 'in', null, 'out', 'in', null])
+  assert.equal(controller.get().branchSwitchPending, false)
   controller.dispose()
 })
 
