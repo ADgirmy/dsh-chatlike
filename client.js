@@ -2765,6 +2765,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         writable: false,
         hiddenTurns: readHiddenCache(sessionId),
         branchSwitchPending: false,
+        branchSwitchKeepTurns: null,
         messages: {},
         generation: null,
       }
@@ -3096,6 +3097,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
           finalizingScrollMemory = null
         }
+        const holdRegenerationReplay = snapshot.branchSwitchPending === true
+          && generation?.pending === true
+        const branchSwitchKeepTurns = holdRegenerationReplay
+          && Array.isArray(snapshot.branchSwitchKeepTurns) ? snapshot.branchSwitchKeepTurns : null
         snapshot = {
           ...snapshot,
           loaded: true,
@@ -3104,7 +3109,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           busy: data?.busy === true,
           writable: data?.writable === true,
           hiddenTurns,
-          branchSwitchPending: false,
+          branchSwitchPending: holdRegenerationReplay,
+          branchSwitchKeepTurns,
           messages,
           generation,
         }
@@ -3222,6 +3228,25 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         })
       }
 
+      function finishBranchReveal() {
+        if (snapshot.branchSwitchPending !== true || snapshot.generation?.pending !== true) return false
+        const hidden = new Set(snapshot.hiddenTurns)
+        const visibleTurns = [...new Set(Object.values(snapshot.messages ?? {})
+          .map(message => message?.turn)
+          .filter(turn => Number.isInteger(turn) && !hidden.has(turn)))]
+        if (visibleTurns.length === 0) return false
+        const keep = new Set(Array.isArray(snapshot.branchSwitchKeepTurns) ? snapshot.branchSwitchKeepTurns : [])
+        if (!visibleTurns.some(turn => !keep.has(turn))) return false
+        const roots = sessionRoots(sessionId)
+        if (roots.length === 0) return false
+        const rendered = visibleTurns.some(turn => roots.some(root => root.querySelector(
+          `[data-chat-turn="${turn}"]:not([data-chat-group-key])`,
+        ) !== null))
+        if (!rendered) return false
+        update({ branchSwitchPending: false, branchSwitchKeepTurns: null })
+        return true
+      }
+
       function assertCanMutate() {
         if (snapshot.pending !== null) throw pendingError()
         if (snapshot.generation?.pending === true) throw pendingError()
@@ -3230,6 +3255,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       async function applyMutation(path, payload, pending, options = {}) {
         assertCanMutate()
         const previousBranchSwitchPending = snapshot.branchSwitchPending
+        const previousBranchSwitchKeepTurns = snapshot.branchSwitchKeepTurns
         let markedBranchSwitch = false
         if (Number.isInteger(options.hideFromTurn)) {
           // Keep the old suffix visible until the new path is ready. During
@@ -3237,7 +3263,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           // already visible, so a live replay cannot show duplicates or a
           // blank gap below the old rows.
           if (snapshot.branchSwitchPending !== true) {
-            update({ branchSwitchPending: true })
+            update({
+              branchSwitchPending: true,
+              branchSwitchKeepTurns: [...new Set(Object.values(snapshot.messages ?? {})
+                .map(message => message?.turn).filter(Number.isInteger))],
+            })
             markedBranchSwitch = true
           }
         }
@@ -3251,7 +3281,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           else await load(true)
           return data
         } catch (error) {
-          if (markedBranchSwitch) update({ branchSwitchPending: previousBranchSwitchPending })
+          if (markedBranchSwitch) {
+            update({
+              branchSwitchPending: previousBranchSwitchPending,
+              branchSwitchKeepTurns: previousBranchSwitchKeepTurns,
+            })
+          }
           throw error
         } finally {
           setPending(null)
@@ -3265,7 +3300,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (Array.isArray(options?.images)) body.images = options.images
         if (Array.isArray(options?.blocks)) body.blocks = options.blocks
         if (Array.isArray(options?.imageTexts)) body.imageTexts = options.imageTexts
-        return applyMutation('/edit', body, { kind: 'edit', messageId })
+        return applyMutation(
+          '/edit',
+          body,
+          { kind: 'edit', messageId },
+          options?.regenerate === true
+            ? { hideFromTurn: snapshot.messages?.[messageId]?.turn }
+            : {},
+        )
       }
 
       function clearBranchSwitchScrollReservation() {
@@ -3317,6 +3359,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       async function regenerate(messageId) {
         assertCanMutate()
         setPending({ kind: 'regenerate', messageId })
+        const guardIncomingReplay = snapshot.branchSwitchPending !== true
+        if (guardIncomingReplay) {
+          update({
+            branchSwitchPending: true,
+            branchSwitchKeepTurns: [...new Set(Object.values(snapshot.messages ?? {})
+              .map(message => message?.turn).filter(Number.isInteger))],
+          })
+        }
         try {
           const beforeTotal = branch2TotalOf(snapshot, messageId)
           const data = await requestJson('/regenerate', {
@@ -3362,6 +3412,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             branch2: (result.state ?? snapshot).messages?.[messageId]?.branch2,
           }
         } finally {
+          if (guardIncomingReplay && snapshot.branchSwitchPending === true) {
+            update({ branchSwitchPending: false, branchSwitchKeepTurns: null })
+          }
           setPending(null)
         }
       }
@@ -3458,6 +3511,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         },
         load,
         ensureLoaded,
+        finishBranchReveal,
         applyEdit,
         selectBranch1,
         selectBranch2,
@@ -6631,16 +6685,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }, [generationError, generationStartedAt, generationPreserveWarning, state.error, notice, t])
 
       const branchSwitchKeepTurns = state.branchSwitchPending === true
-        ? new Set(Object.values(state.messages ?? {})
-          .map(message => message?.turn).filter(Number.isInteger))
+        ? new Set(Array.isArray(state.branchSwitchKeepTurns)
+          ? state.branchSwitchKeepTurns
+          : Object.values(state.messages ?? {})
+            .map(message => message?.turn).filter(Number.isInteger))
         : null
       const hiddenKey = `${state.hiddenTurns.join(',')}:${branchSwitchKeepTurns === null ? '' : [...branchSwitchKeepTurns].sort((a, b) => a - b).join(',')}`
       useLayoutEffect(() => {
         if (typeof document === 'undefined') return undefined
         if (state.hiddenTurns.length === 0 && branchSwitchKeepTurns === null) return undefined
         const hidden = new Set(state.hiddenTurns)
-        const isHiddenTurn = turn => hidden.has(turn)
-          || (branchSwitchKeepTurns !== null && !branchSwitchKeepTurns.has(turn))
+        const isHiddenTurn = branchSwitchKeepTurns !== null
+          ? turn => !branchSwitchKeepTurns.has(turn)
+          : turn => hidden.has(turn)
         let frame = 0
 
         const markElement = (element, shouldHide) => {
@@ -6705,6 +6762,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 break
               }
             }
+          }
+          if (branchSwitchKeepTurns !== null && state.generation?.pending === true) {
+            controller?.finishBranchReveal?.()
           }
         }
 
