@@ -5143,19 +5143,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const submitInputRequest = () => {
         if (inputRequest === null || busyRef.current) return
-        if (inputRequest.kind === 'link') applyLinkRequest(inputRequest, { live: true })
+        const live = inputRequest.contextKey !== undefined
+        if (inputRequest.kind === 'link') applyLinkRequest(inputRequest, { live })
         else if (inputRequest.kind === 'table') applyTableRequest(inputRequest.value)
         else if (inputRequest.kind === 'codeLanguage') applyCodeLanguageRequest(inputRequest.value)
-        else applyMathRequest(inputRequest, { live: true })
+        else applyMathRequest(inputRequest, { live })
       }
 
       const updateInputRequest = (field, value) => {
         if (inputRequest === null) return
         const next = { ...inputRequest, [field]: value }
         setInputRequest(next)
+        if (inputRequest.contextKey === undefined) return
         if (next.kind === 'link') applyLinkRequest(next, { live: true })
         else if (next.kind === 'mathInline' || next.kind === 'mathBlock') applyMathRequest(next, { live: true })
-        else if (next.kind === 'table' && field === 'value') applyTableRequest(value)
       }
 
       const onRequestKeyDown = (event) => {
@@ -5834,9 +5835,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           },
         ]
         : []
-      const liveInputRequest = inputRequest !== null
-        && (inputRequest.kind === 'link' || inputRequest.kind === 'table'
-          || inputRequest.kind === 'mathInline' || inputRequest.kind === 'mathBlock')
+      const liveInputRequest = inputRequest !== null && inputRequest.contextKey !== undefined
       return h('div', { className: 'dshcl-inline-shell', ref: shellRef },
         unsupported && mode === 'source'
           ? h('div', { className: 'dshcl-inline-note', role: 'status' }, t('editor.unsupported'))
