@@ -6708,12 +6708,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
         patch()
         const observer = new MutationObserver(() => {
-          // Hide rows in this microtask, before paint. This applies both to
-          // replay rows arriving during a version switch and to old versions
-          // added incrementally when a session with many branches is reopened.
-          // Deferring to requestAnimationFrame can paint one frame of stale
-          // versions or of a native-only replay row.
-          patch()
+          // A pending version switch must hide incoming replay rows before
+          // paint. Outside that short window, coalesce hiddenTurns patches to
+          // one animation frame so a Session with 60+ mounted old versions does
+          // not rescan its whole DOM on every mutation.
+          if (branchSwitchKeepTurns !== null) patch()
+          else schedule()
         })
         observer.observe(document.body, {
           childList: true,
