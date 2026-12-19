@@ -606,7 +606,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   let exportInFlight = null
   let repairInFlight = null
   const ALL_GOAL_CAPABILITIES = Object.freeze({
-    edit: true, regenerate: true, continue: true, hide: true, delete: true, branch: true,
+    edit: true, regenerate: true, hide: true, delete: true, branch: true,
   })
   const currentGoalMessagePolicy = () => {
     try {
@@ -1436,7 +1436,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const continuationContent = primary !== undefined
         ? (branch2?.content ?? assistantContent)
         : (branch2?.content ?? (anchor !== undefined && anchor.virtual !== true ? messageContentOf(anchor) : undefined))
-      const canContinue = writable && closed && goalCaps.continue && !hidden
+      const canContinue = writable && closed && goalCaps.regenerate && !hidden
         && anchor?.virtual !== true
         && Array.isArray(continuationContent) && continuationContent.length > 0
       const answerVersionCount = exchange !== undefined && branch1 !== undefined
@@ -4888,9 +4888,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         if (primaryClosing !== undefined) {
           throw new HttpError(409, 'not-available', 'Choose the reply message to continue an existing answer.')
         }
-        validatePair({ prompt, closing: answer, closed, item, role: 'user', action: 'continue' })
+        validatePair({ prompt, closing: answer, closed, item, role: 'user', action: 'regenerate' })
       } else {
-        validatePair({ prompt, closing: primaryClosing, closed, item, role: 'assistant', action: 'continue' })
+        validatePair({ prompt, closing: primaryClosing, closed, item, role: 'assistant', action: 'regenerate' })
       }
       const target = item.role === 'assistant' ? item : answer
       if (target === undefined || target.virtual === true) {
