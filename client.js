@@ -740,7 +740,7 @@ window.__ModuleLoader__.load({
       'tree.retry': 'Retry',
       'tree.loadError': 'Could not load the branch tree.',
       'tree.empty': 'This conversation has no versions to show yet.',
-      'tree.count': '{turns} turns · {prompts} prompt versions · {answers} reply versions',
+      'tree.count': '{turns} turns · {prompts} prompts · {answers} replies',
       'tree.expandAll': 'Expand all',
       'tree.collapseAll': 'Collapse all',
       'tree.expand': 'Expand replies below this answer',
@@ -758,7 +758,7 @@ window.__ModuleLoader__.load({
       'tree.unfinished': 'Unfinished',
       'tree.attachments': '{count} attachments',
       'tree.tokens': '{count} tokens',
-      'tree.detailTitle': 'Version details',
+      'tree.detailTitle': 'Details',
       'tree.detailEmpty': 'Select a prompt or reply version to see its preview here.',
       'tree.selectedPrompt': 'Prompt version',
       'tree.selectedReply': 'Reply version',
@@ -767,9 +767,9 @@ window.__ModuleLoader__.load({
       'tree.activeVersion': 'This version is already active.',
       'tree.switched': 'Version switched. Open Chat to read it.',
       'tree.switchError': 'Could not switch to this version.',
-      'tree.hideVersion': 'Hide this version',
+      'tree.hideVersion': 'Hide',
       'tree.showVersion': 'Restore this version',
-      'tree.deleteVersion': 'Delete this version…',
+      'tree.deleteVersion': 'Delete',
       'tree.visibilityBusy': 'Saving…',
       'tree.hiddenDone': 'This version is hidden from the model.',
       'tree.shownDone': 'This version is visible again.',
@@ -1088,7 +1088,7 @@ window.__ModuleLoader__.load({
       'tree.retry': '重试',
       'tree.loadError': '无法加载分支树。',
       'tree.empty': '这段会话还没有可显示的版本。',
-      'tree.count': '{turns} 轮 · {prompts} 个提问版本 · {answers} 个回答版本',
+      'tree.count': '{turns} 轮 · {prompts} 个提问 · {answers} 个回答',
       'tree.expandAll': '展开全部',
       'tree.collapseAll': '收起全部',
       'tree.expand': '展开此回答下的后续回复',
@@ -1106,7 +1106,7 @@ window.__ModuleLoader__.load({
       'tree.unfinished': '未完成',
       'tree.attachments': '附件 {count}',
       'tree.tokens': '{count} tokens',
-      'tree.detailTitle': '版本详情',
+      'tree.detailTitle': '详情',
       'tree.detailEmpty': '在左侧点选提问或回答版本，这里会显示预览与操作。',
       'tree.selectedPrompt': '提问版本',
       'tree.selectedReply': '回答版本',
@@ -1115,9 +1115,9 @@ window.__ModuleLoader__.load({
       'tree.activeVersion': '当前正在查看此版本。',
       'tree.switched': '已切换到该版本，点“对话”即可查看。',
       'tree.switchError': '无法切换到该版本。',
-      'tree.hideVersion': '隐藏此版本',
+      'tree.hideVersion': '隐藏',
       'tree.showVersion': '恢复此版本',
-      'tree.deleteVersion': '删除此版本…',
+      'tree.deleteVersion': '删除',
       'tree.visibilityBusy': '正在保存…',
       'tree.hiddenDone': '已对模型隐藏此版本。',
       'tree.shownDone': '已恢复此版本的可见性。',
@@ -1557,6 +1557,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-detail-copy{display:block;min-width:0}
 .dshcl-tree-detail-empty{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
 .dshcl-tree-detail-action{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:14px}
+.dshcl-tree-detail-secondary{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;flex-basis:100%}
 .dshcl-tree-detail-note{margin:10px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
 .dshcl-tree-name{display:inline-block;box-sizing:border-box;max-width:220px;height:18px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);font-size:11px;font-weight:600;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .dshcl-tree-detail-label .dshcl-tree-name{margin-left:6px}
@@ -9977,23 +9978,25 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                         'aria-busy': switching === `${selected.branch2.id}:switch` ? 'true' : undefined,
                         onClick: () => { void switchSelected() },
                       }, switching === `${selected.branch2.id}:switch` ? t('tree.switching') : t('tree.switch')),
-                    h('button', {
-                      key: 'visibility',
-                      type: 'button',
-                      className: 'dshcl-btn dshcl-btn-secondary',
-                      disabled: mutationBlocked || switching !== null,
-                      'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
-                      onClick: () => { void toggleSelectedVisibility() },
-                    }, switching === `${selected.branch2.id}:visibility`
-                      ? t('tree.visibilityBusy')
-                      : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion')),
-                    h('button', {
-                      key: 'delete',
-                      type: 'button',
-                      className: 'dshcl-btn dshcl-btn-danger',
-                      disabled: mutationBlocked || switching !== null,
-                      onClick: deleteSelected,
-                    }, t('tree.deleteVersion')),
+                    h('div', { key: 'secondary', className: 'dshcl-tree-detail-secondary' }, [
+                      h('button', {
+                        key: 'visibility',
+                        type: 'button',
+                        className: 'dshcl-btn dshcl-btn-secondary',
+                        disabled: mutationBlocked || switching !== null,
+                        'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
+                        onClick: () => { void toggleSelectedVisibility() },
+                      }, switching === `${selected.branch2.id}:visibility`
+                        ? t('tree.visibilityBusy')
+                        : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion')),
+                      h('button', {
+                        key: 'delete',
+                        type: 'button',
+                        className: 'dshcl-btn dshcl-btn-danger',
+                        disabled: mutationBlocked || switching !== null,
+                        onClick: deleteSelected,
+                      }, t('tree.deleteVersion')),
+                    ]),
                   ],
           ))
 
