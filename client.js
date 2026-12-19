@@ -4857,6 +4857,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const formatStateRef = useRef(null)
       const refreshFormatStateRef = useRef(null)
       const shellRef = useRef(null)
+      const toggleScrollRef = useRef(null)
       const requestInputRef = useRef(null)
       const autoOpenedContextRef = useRef(null)
       const inputRequestRef = useRef(null)
@@ -5142,6 +5143,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const toggleSource = () => {
         if (busyRef.current) return
+        const scrollScroller = shellRef.current?.closest?.('[data-conversation-scroll]')
+        if (scrollScroller !== null && scrollScroller !== undefined) {
+          toggleScrollRef.current = { scroller: scrollScroller, top: scrollScroller.scrollTop }
+        }
         if (mode === 'visual') {
           const editor = currentRichEditor()
           let hasImages = false
@@ -5558,6 +5563,22 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             setError(localizedError(editorError, t))
             setUnsupported(true)
             setMode('source')
+          }
+          const scrollMemory = toggleScrollRef.current
+          if (scrollMemory !== null && scrollMemory !== undefined) {
+            toggleScrollRef.current = null
+            const restoreScroll = () => {
+              if (disposed || scrollMemory.scroller.isConnected === false) return
+              if (Math.abs(scrollMemory.scroller.scrollTop - scrollMemory.top) > 0.5) {
+                scrollMemory.scroller.scrollTop = scrollMemory.top
+              }
+            }
+            restoreScroll()
+            if (typeof requestAnimationFrame === 'function') {
+              requestAnimationFrame(() => requestAnimationFrame(restoreScroll))
+            } else {
+              setTimeout(restoreScroll, 0)
+            }
           }
         }
         attach()
