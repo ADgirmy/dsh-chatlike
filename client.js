@@ -1487,7 +1487,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-search-hit-text{min-width:0;overflow-wrap:anywhere}
 .dshcl-tree-layout{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) 288px;align-items:stretch;gap:20px;width:100%;max-width:none;min-height:0;margin:0}
 .dshcl-tree-tree-pane{width:100%;max-width:100%;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
-.dshcl-tree-forest{width:max-content;min-width:100%}
+.dshcl-tree-forest{width:auto;min-width:0;max-width:100%}
 .dshcl-tree-root + .dshcl-tree-root{margin-top:18px;padding-top:16px;border-top:1px solid var(--dsw-alias-border-l1)}
 .dshcl-tree-exchange{min-width:0}
 .dshcl-tree-turn-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-height:22px;margin-bottom:4px;padding-left:22px}
@@ -9023,6 +9023,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const [search, setSearch] = useState(() => branchTreeEmptySearch())
       const loadSequence = useRef(0)
       const scrolledTree = useRef(null)
+      const treePaneRef = useRef(null)
       const liveSignature = useRef(null)
       const collapsedInitialized = useRef(false)
       const textMeasureRefs = useRef(new Map())
@@ -9156,9 +9157,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           })
         }
         measure()
-        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        let observer = null
+        if (typeof ResizeObserver === 'function' && treePaneRef.current !== null) {
+          observer = new ResizeObserver(measure)
+          observer.observe(treePaneRef.current)
+        }
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+          return () => { if (observer !== null) observer.disconnect() }
+        }
         window.addEventListener('resize', measure)
-        return () => { window.removeEventListener('resize', measure) }
+        return () => {
+          window.removeEventListener('resize', measure)
+          if (observer !== null) observer.disconnect()
+        }
       }, [tree, collapsed, expandedTexts, selectedId])
 
       if (model === null) {
@@ -9906,7 +9917,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             answers: model.totals.branch2s ?? 0,
           })),
           h('div', { className: 'dshcl-tree-layout' },
-            h('div', { className: 'dshcl-tree-tree-pane' },
+            h('div', { className: 'dshcl-tree-tree-pane', ref: treePaneRef },
               h('div', { className: 'dshcl-tree-forest' },
                 primaryRoots.map(root => h('div', { className: 'dshcl-tree-root', key: root.id },
                   renderExchange(root, root.active === true))),
