@@ -4447,7 +4447,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     function editorInputRequestFromContext(context) {
       if (context.kind === 'link') {
         return {
-          kind: 'link', value: context.href, text: '', title: context.title, hadLink: true,
+          kind: 'link', value: context.href,
+          text: context.text === context.href ? '' : context.text,
+          title: context.title, hadLink: true,
           live: true,
           contextKey: context.key, editFrom: context.from, editTo: context.to,
           originalHref: context.href, originalText: context.text, originalTitle: context.title,
@@ -4977,7 +4979,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setError(null)
         setInputRequest({
           kind: 'link', value: hadLink ? (linkAttributes.href ?? '') : 'https://',
-          text: '', title: hadLink ? (linkAttributes.title ?? '') : '', hadLink,
+          text: hadLink && text !== (linkAttributes.href ?? '') ? text : '',
+          title: hadLink ? (linkAttributes.title ?? '') : '', hadLink,
         })
       }
 
