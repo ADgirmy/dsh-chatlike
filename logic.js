@@ -612,9 +612,6 @@ export function chatPrefixCompletionMessages(messages) {
       if (wire.reasoning_content !== undefined) {
         previous.reasoning_content = `${previous.reasoning_content ?? ''}${wire.reasoning_content}`
       }
-      if (wire.tool_calls !== undefined) {
-        previous.tool_calls = [...(previous.tool_calls ?? []), ...wire.tool_calls]
-      }
       if (wire.prefix === true) previous.prefix = true
       return
     }
@@ -647,13 +644,15 @@ export function chatPrefixCompletionMessages(messages) {
     if (message.role === 'tool') {
       const text = textOf(message.content)
       if (text === undefined || typeof message.toolCallId !== 'string') return undefined
-      out.push({ role: 'tool', tool_call_id: message.toolCallId, content: text })
+      // Prefix completion cannot be combined with function-call messages, so
+      // retain the tool output as ordinary user-visible text in the request.
+      push({ role: 'user', content: `[Tool result ${message.toolCallId}]\n${text}` })
       continue
     }
     if (message.role !== 'assistant') return undefined
     const texts = []
     const reasoning = []
-    const toolCalls = []
+    const toolTexts = []
     for (const block of message.content) {
       if (block?.type === 'text' && typeof block.text === 'string') {
         if (block.text !== '') texts.push(block.text)
@@ -662,11 +661,9 @@ export function chatPrefixCompletionMessages(messages) {
       } else if (block?.type === 'tool-call' && !last) {
         if (typeof block.id !== 'string' || typeof block.name !== 'string'
           || typeof block.arguments !== 'string') return undefined
-        toolCalls.push({
-          id: block.id,
-          type: 'function',
-          function: { name: block.name, arguments: block.arguments },
-        })
+        // DeepSeek rejects prefix completion when the history still carries
+        // function calls. Keep the call readable as text instead.
+        toolTexts.push(`[Tool call ${block.id}: ${block.name}(${block.arguments})]`)
       } else if (block?.type === 'image' || block?.type === 'file') {
         return undefined
       } else if (block?.type !== 'text' && block?.type !== 'reasoning' && block?.type !== 'tool-call') {
@@ -675,22 +672,23 @@ export function chatPrefixCompletionMessages(messages) {
         return undefined
       }
     }
-    if (texts.length === 0 && reasoning.length === 0 && toolCalls.length === 0) {
+    if (texts.length === 0 && reasoning.length === 0 && toolTexts.length === 0) {
       if (last) return undefined
       continue
     }
     // Content blocks are adjacent pieces, not paragraphs. In particular an
     // image mapped to a text block must stay directly next to its surrounding
     // text (for example "今天" + "怎" must remain one uninterrupted prefix).
-    const chat = { role: 'assistant', content: texts.join('') }
+    const chat = {
+      role: 'assistant',
+      content: [texts.join(''), ...toolTexts].filter(part => part !== '').join('\n\n'),
+    }
     if (reasoning.length > 0) chat.reasoning_content = reasoning.join('')
-    if (toolCalls.length > 0) chat.tool_calls = toolCalls
     if (last) chat.prefix = true
     push(chat)
   }
   if (systemTexts.length > 0) out.unshift({ role: 'system', content: systemTexts.join('\n\n') })
   if (out.length === 0 || out.at(-1).role !== 'assistant' || out.at(-1).prefix !== true) return undefined
-  if (out.at(-1).tool_calls !== undefined) return undefined
   return out
 }
 

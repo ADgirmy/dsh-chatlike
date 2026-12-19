@@ -452,13 +452,10 @@ test('chat prefix completion conversion marks the last assistant message as a fo
     { role: 'user', content: 'first prompt' },
     {
       role: 'assistant',
-      content: 'earlier answer',
+      content: 'earlier answer\n\n[Tool call call-1: lookup({"q":1})]',
       reasoning_content: 'earlier thought',
-      tool_calls: [{
-        id: 'call-1', type: 'function', function: { name: 'lookup', arguments: '{"q":1}' },
-      }],
     },
-    { role: 'tool', tool_call_id: 'call-1', content: 'tool output' },
+    { role: 'user', content: '[Tool result call-1]\ntool output' },
     { role: 'assistant', content: 'partial', reasoning_content: 'thinking', prefix: true },
   ])
   const adjacentBlocks = chatPrefixCompletionMessages([

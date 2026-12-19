@@ -2633,7 +2633,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (error?.code === 'aborted') return warningText
       const base = generation?.result !== undefined
         ? t('notice.regenerateFailedKept')
-        : localizedError(error, t)
+        : localizedContinuationError(error, t)
       return warningText === '' ? base : `${base} ${warningText}`
     }
 
@@ -6515,12 +6515,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           return controller.regenerate(messageId)
             .then((result) => {
               if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
-                const message = localizedGenerationError(
-                  result?.error ?? { code: 'regenerate-failed' },
-                  t,
-                  result?.state?.generation,
-                )
-                if (message !== '') showNotice(notice, message, { tone: 'error' })
+                const error = result?.error ?? { code: 'regenerate-failed' }
+                if (error.targetMessageId === undefined) {
+                  const message = localizedGenerationError(error, t, result?.state?.generation)
+                  if (message !== '') showNotice(notice, message, { tone: 'error' })
+                }
                 return
               }
             })
@@ -6539,9 +6538,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           setContinuing(true)
           return controller.continueReply(messageId)
             .then((result) => {
-              if (result?.error?.code === 'continuation-aborted') return
-              if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
-                showNotice(notice, localizedContinuationError(result?.error ?? { code: 'continuation-failed' }, t), { tone: 'error' })
+              const error = result?.error ?? { code: 'continuation-failed' }
+              if (error.code === 'continuation-aborted') return
+              if ((result?.ok !== true || result?.error !== null && result?.error !== undefined)
+                && error.targetMessageId === undefined) {
+                showNotice(notice, localizedContinuationError(error, t), { tone: 'error' })
               }
             })
             .catch((error) => { showNotice(notice, localizedContinuationError(error, t), { tone: 'error' }) })
@@ -6750,12 +6751,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           return controller.regenerate(userMessageId)
             .then((result) => {
               if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
-                const message = localizedGenerationError(
-                  result?.error ?? { code: 'regenerate-failed' },
-                  t,
-                  result?.state?.generation,
-                )
-                if (message !== '') showNotice(notice, message, { tone: 'error' })
+                const error = result?.error ?? { code: 'regenerate-failed' }
+                if (error.targetMessageId === undefined) {
+                  const message = localizedGenerationError(error, t, result?.state?.generation)
+                  if (message !== '') showNotice(notice, message, { tone: 'error' })
+                }
                 return
               }
             })
@@ -6774,9 +6774,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           setContinuing(true)
           return controller.continueReply(userMessageId)
             .then((result) => {
-              if (result?.error?.code === 'continuation-aborted') return
-              if (result?.ok !== true || result?.error !== null && result?.error !== undefined) {
-                showNotice(notice, localizedContinuationError(result?.error ?? { code: 'continuation-failed' }, t), { tone: 'error' })
+              const error = result?.error ?? { code: 'continuation-failed' }
+              if (error.code === 'continuation-aborted') return
+              if ((result?.ok !== true || result?.error !== null && result?.error !== undefined)
+                && error.targetMessageId === undefined) {
+                showNotice(notice, localizedContinuationError(error, t), { tone: 'error' })
               }
             })
             .catch((error) => { showNotice(notice, localizedContinuationError(error, t), { tone: 'error' }) })
