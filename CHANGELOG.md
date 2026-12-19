@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.3 — 2026-12-20
+
+### 中文
+- **修复删除消息时重放内容在下方闪出的问题。** 删除当前版本并保留后续消息时，服务端会重放后代路径；客户端现在在删除请求期间沿用版本切换的重放保护，隐藏新到的重放行，等服务端返回权威状态后再统一显示，避免旧消息下方短暂闪现重复内容。
+- **短操作期间消息操作按钮改为静默禁用。** 切换版本、删除、编辑保存和隐藏等短操作期间按钮仍不可点击，但保持正常外观，不再整排变灰；版本切换箭头同样处理，版本边界箭头仍显示禁用态。生成、重新生成、续写和编辑模式等长过程继续显示灰色禁用态。
+- **隐藏消息的显示效果调整。** “已对模型隐藏”标记缩短为“隐藏”（英文为 Hidden）；当前隐藏版本的用户提问和模型回答正文整体增加去色＋半透明效果，保持原文可读并明确区分模型可见状态。该效果只作用于消息正文，不影响操作按钮和隐藏标记。
+
+### English
+- **Fix replayed rows flashing below messages after deletion.** When deleting the current version while preserving later messages, the server replays descendant paths. The client now applies the same switch replay guard during the deletion request, hiding incoming replay rows until the authoritative server state arrives, so duplicates no longer flash below the old messages.
+- **Silently disable message actions during short operations.** During version switches, deletions, inline edit saves, and hide operations, message actions remain non-clickable but keep their normal appearance instead of graying out the whole row. Version-switcher arrows follow the same rule, while arrows disabled at version boundaries still look disabled. Long processes such as generation, regeneration, continuation, and edit mode continue to use the visibly disabled state.
+- **Updated hidden-message presentation.** The “Hidden from model” badge is shortened to **Hidden**; the user prompt and model reply bodies of the currently hidden version are desaturated and semi-transparent, keeping the original text readable while clearly showing model visibility. This effect applies only to message bodies and does not affect action buttons or the hidden badge.
+
 ## 1.4.2 — 2026-12-20
 
 ### 中文
