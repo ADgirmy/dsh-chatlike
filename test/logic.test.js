@@ -21,6 +21,7 @@ import {
   deleteTurnsCarrier,
   extractText,
   foldSurfaceNodes,
+  goalProtectedTurnsAtTurnEnds,
   hiddenPairsOf,
   hiddenTurns,
   humanPromptOfTurn,
@@ -212,6 +213,34 @@ test('path-switch carriers hide the descendant turns they replace', () => {
       sourceEventSeqs: [9, 10, 15, 16],
     }),
   ]), [2, 3])
+})
+
+test('goal-protected turns are resolved once from each turn-end surface snapshot', () => {
+  const events = fixture()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+  }
+  events.push(
+    event(13, 'user/message', deleteTurnsCarrier([2], 'carrier-2'), {
+      surfaceOp: { op: 'replace', startSeq: 9, endSeq: 10 },
+      sourceEventSeqs: [9, 10],
+    }),
+    event(14, 'turn/start', { turn: 3 }),
+    event(15, 'user/message', message('u3', 'user', [{ type: 'text', text: 'third prompt' }]), {
+      surfaceOp: 'append',
+    }),
+    event(16, 'assistant/message', {
+      turn: 3,
+      step: 1,
+      message: message('a3', 'assistant', [{ type: 'text', text: 'third answer' }]),
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(17, 'turn/end', { turn: 3, reason: { kind: 'completed' } }),
+  )
+  const index = indexEvents(events)
+  assert.deepEqual([...goalProtectedTurnsAtTurnEnds(events, index)].sort((a, b) => a - b), [2])
 })
 
 test('local surface fold mirrors append and replace operations', () => {

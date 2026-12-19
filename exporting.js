@@ -13,9 +13,8 @@ import { buildReplayWrites } from './native.js'
  * @param events - append-only log of the source Session.
  * @param messageId - the stable host message id of a Branch 2 version.
  */
-export function findLeafSnapshot(events, messageId) {
+export function findLeafSnapshot(events, messageId, index = indexEvents(events)) {
   if (typeof messageId !== 'string' || messageId === '') return undefined
-  const index = indexEvents(events)
   let occurrence
   for (const event of events) {
     if (event.type === 'assistant/message' && event.data?.message?.id === messageId) {

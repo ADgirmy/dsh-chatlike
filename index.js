@@ -50,7 +50,7 @@ import {
   deleteTurnsCarrier,
   extractText,
   foldSurfaceNodes,
-  goalProtectedTurns,
+  goalProtectedTurnsAtTurnEnds,
   hiddenPairsOf,
   hiddenTurns,
   indexEvents,
@@ -2190,7 +2190,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   function originalBranchTemplate(events, index, branch2) {
     const messageId = branch2MessageId(branch2)
     if (isVirtualAnswerMessageId(messageId)) return undefined
-    const snapshot = findLeafSnapshot(events, messageId)
+    const snapshot = findLeafSnapshot(events, messageId, index)
     if (snapshot === undefined) return undefined
     const messages = surfaceMessages(snapshot.nodes, index)
     const prompt = messages.find(item => item.role === 'user' && item.turn === snapshot.turn)
@@ -5452,6 +5452,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         continue
       }
       const events = log.events
+      const exportIndex = indexEvents(events)
       const sourceTitle = sourceTitleOf(events)
       let workspace = workspaces.find(entry => Array.isArray(entry?.sessionIds)
         && entry.sessionIds.includes(sessionId))
@@ -5462,7 +5463,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       let ordinal = 0
       for (const path of leaves) {
         const leaf = path[path.length - 1]
-        const snapshot = findLeafSnapshot(events, leaf.branch2MessageId)
+        const snapshot = findLeafSnapshot(events, leaf.branch2MessageId, exportIndex)
         if (snapshot === undefined) {
           skipped += 1
           logWarn(ctx, `${PLUGIN_ID}: version export skipped a version of "${sessionId}" because no completed snapshot exists.`)
@@ -6192,8 +6193,28 @@ function branchTreeRecords(records, activeMessageIds, goalLockedBranch2Ids = new
 function branchTreeGoalLockedIds(records, events, index, activeMessages) {
   const locked = new Set()
   const activePromptByMessage = new Map()
+  let hasActiveGoalPrompt = false
   for (const message of activeMessages ?? []) {
-    if (message?.role === 'user') activePromptByMessage.set(message.messageId, message)
+    if (message?.role !== 'user') continue
+    activePromptByMessage.set(message.messageId, message)
+    if (message.goalLocked === true) hasActiveGoalPrompt = true
+  }
+  const goalTurnsAtEnd = goalProtectedTurnsAtTurnEnds(events, index)
+  if (goalTurnsAtEnd.size === 0 && !hasActiveGoalPrompt) return locked
+  const firstOccurrence = new Map()
+  if (goalTurnsAtEnd.size > 0) {
+    const needed = new Set()
+    for (const record of records) {
+      for (const branch1 of record.branch1s) {
+        for (const branch2 of branch1.branch2s) needed.add(branch2MessageId(branch2))
+      }
+    }
+    for (const event of events) {
+      if (event.type !== 'assistant/message') continue
+      const messageId = event.data?.message?.id
+      if (typeof messageId !== 'string' || !needed.has(messageId) || firstOccurrence.has(messageId)) continue
+      firstOccurrence.set(messageId, event)
+    }
   }
   const snapshotGoal = new Map()
   for (const record of records) {
@@ -6209,8 +6230,13 @@ function branchTreeGoalLockedIds(records, events, index, activeMessages) {
         const messageId = branch2MessageId(branch2)
         let goal = snapshotGoal.get(messageId)
         if (goal === undefined) {
-          const snapshot = findLeafSnapshot(events, messageId)
-          goal = snapshot !== undefined && goalProtectedTurns(snapshot.nodes, index).has(snapshot.turn)
+          if (goalTurnsAtEnd.size > 0) {
+            const occurrence = firstOccurrence.get(messageId)
+            const turn = occurrence === undefined ? undefined : index.turnOf.get(occurrence.seq)
+            goal = typeof turn === 'number' && goalTurnsAtEnd.has(turn)
+          } else {
+            goal = false
+          }
           snapshotGoal.set(messageId, goal)
         }
         if (goal) locked.add(branch2.id)

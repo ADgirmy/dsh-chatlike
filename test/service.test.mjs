@@ -2498,6 +2498,26 @@ test('tree actions reject a goal-protected reply anywhere along the selected pat
   assert.equal(harness.sourceSession.events.length, before)
 })
 
+test('tree keeps goal protection for a version whose goal turn is no longer visible', async () => {
+  const events = fixtureEvents()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+  }
+  const harness = createHarness({ events })
+  await getState(harness, 's1')
+  const index = indexEvents(harness.sourceSession.events)
+  const hidden = new Set(harness.sourceSession.surface.nodes
+    .filter(seq => index.turnOf.get(seq) === 2))
+  harness.sourceSession.surface.nodes = harness.sourceSession.surface.nodes
+    .filter(seq => !hidden.has(seq))
+  const tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const replies = tree.records.flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+  assert.equal(replies.find(branch2 => branch2.text === 'second answer')?.goalLocked, true)
+  assert.equal(replies.find(branch2 => branch2.text === 'first answer')?.goalLocked, false)
+})
+
 test('unchanged text still creates new user and assistant versions', async () => {
   const assistantHarness = createHarness()
   const sameAssistant = await post(assistantHarness, 'edit', {

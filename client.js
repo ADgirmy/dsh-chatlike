@@ -3226,8 +3226,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 setContinuationStream(stream)
                 if (generation.stream?.text !== stream.text
                   || generation.stream?.reasoning !== stream.reasoning) {
+                  // Stream consumers subscribe to the batched continuation
+                  // stream hook. Keep the snapshot readable without waking every
+                  // controller subscriber (including all mounted old versions)
+                  // on each 100ms progress tick.
                   snapshot = { ...snapshot, generation: { ...generation, stream } }
-                  emit()
                 }
                 if (progress.finalizing !== true) {
                   pollTimer = setTimeout(() => { void tick() }, CONTINUATION_PROGRESS_POLL_MS)
@@ -3906,7 +3909,26 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     function ensureVariantObserver() {
       if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
       if (variantPatchObserver !== null) return
-      variantPatchObserver = new MutationObserver(scheduleVariantApply)
+      const structuralSelector = '[data-chat-node-key],[data-text-interaction-source],[data-message-bubble],[data-dshcl-variant-content],[data-dshcl-variant-bubble]'
+      const isStructural = (node) => {
+        if (node === null || node === undefined || node.nodeType !== 1) return false
+        if (typeof node.matches === 'function' && node.matches(structuralSelector)) return true
+        return typeof node.querySelector === 'function' && node.querySelector(structuralSelector) !== null
+      }
+      variantPatchObserver = new MutationObserver((records) => {
+        const relevant = records.some((record) => {
+          if (record.type === 'attributes') return true
+          if (record.type !== 'childList') return false
+          for (const node of record.addedNodes) {
+            if (isStructural(node)) return true
+          }
+          for (const node of record.removedNodes) {
+            if (isStructural(node)) return true
+          }
+          return false
+        })
+        if (relevant) scheduleVariantApply()
+      })
       variantPatchObserver.observe(document.body, {
         childList: true,
         subtree: true,
@@ -3962,17 +3984,46 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
     }
 
+    const chatNodeLookupCache = new WeakMap()
+
+    function chatNodeLookup(snapshot) {
+      if (snapshot === null || typeof snapshot !== 'object') return { users: new Map(), assistants: new Map() }
+      const cached = chatNodeLookupCache.get(snapshot)
+      if (cached !== undefined) return cached
+      const users = new Map()
+      const assistants = new Map()
+      const store = snapshot.nodes
+      if (store !== undefined && store !== null && typeof store.values === 'function') {
+        const append = (map, messageId, node) => {
+          const key = String(messageId)
+          let list = map.get(key)
+          if (list === undefined) {
+            list = []
+            map.set(key, list)
+          }
+          list.push(node)
+        }
+        for (const node of store.values()) {
+          if (node?.kind === 'user') {
+            append(users, node.data?.messageId, node)
+          } else if (node?.kind === 'assistant-step') {
+            append(assistants, node.data?.finalNode?.messageId, node)
+          }
+        }
+      }
+      const lookup = { users, assistants }
+      chatNodeLookupCache.set(snapshot, lookup)
+      return lookup
+    }
+
     function findChatNodeKey(snapshot, role, messageId, hiddenTurns) {
-      const store = snapshot?.nodes
-      if (store === undefined || store === null || typeof store.values !== 'function') return undefined
+      const lookup = chatNodeLookup(snapshot)
+      const candidates = (role === 'user' ? lookup.users : lookup.assistants).get(String(messageId))
+      if (candidates === undefined) return undefined
       const hidden = Array.isArray(hiddenTurns) ? new Set(hiddenTurns) : undefined
       let visible
       let fallback
-      for (const node of store.values()) {
-        const matched = role === 'user'
-          ? node.kind === 'user' && String(node.data?.messageId) === String(messageId)
-          : node.kind === 'assistant-step' && String(node.data?.finalNode?.messageId) === String(messageId)
-        if (!matched) continue
+      for (const node of candidates) {
         fallback = node.key
         if (hidden !== undefined && hidden.has(node.location?.turn?.turn)) continue
         if (node.visibility === 'hidden') continue
@@ -3983,13 +4034,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     function findChatUserNode(snapshot, messageId, hiddenTurns) {
-      const store = snapshot?.nodes
-      if (store === undefined || store === null || typeof store.values !== 'function') return undefined
+      const candidates = chatNodeLookup(snapshot).users.get(String(messageId))
+      if (candidates === undefined) return undefined
       const hidden = Array.isArray(hiddenTurns) ? new Set(hiddenTurns) : undefined
       let visible
       let fallback
-      for (const node of store.values()) {
-        if (node.kind !== 'user' || String(node.data?.messageId) !== String(messageId)) continue
+      for (const node of candidates) {
         fallback = node
         if (hidden !== undefined && hidden.has(node.location?.turn?.turn)) continue
         if (node.visibility === 'hidden') continue
@@ -6303,6 +6353,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           && state.messages?.[inlineActive.messageId] === undefined
           && typeof setInlineEditing === 'function') setInlineEditing(sessionId, null)
       }, [state.loaded, state.messages, inlineActive?.messageId, sessionId, setInlineEditing])
+      const continuationActive = state.generation?.pending === true
+        && state.generation?.continuation === true
+        && String(state.generation?.targetMessageId) === String(messageId)
+      const liveContinuationStream = useContinuationStream(controller, continuationActive)
       const info = state.messages?.[messageId]
       if (!chatlikeUiVisible || info === undefined) return null
       if (inlineActive !== undefined && inlineActive.messageId === messageId) {
@@ -6321,14 +6375,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const goalReason = goalLocked ? t('error.goalLocked') : undefined
       const locked = busy || regenerating || continuing || editLocked
       const hidden = info.hidden === true
-      const continuationOwnsMessage = state.generation?.continuation === true
-        && String(state.generation?.targetMessageId) === String(messageId)
-      const continuationActive = state.generation?.pending === true && continuationOwnsMessage
-      const continuationStream = continuationActive && typeof state.generation?.stream?.text === 'string'
-        ? state.generation.stream.text
+      const currentContinuationStream = liveContinuationStream ?? state.generation?.stream
+      const continuationStream = continuationActive && typeof currentContinuationStream?.text === 'string'
+        ? currentContinuationStream.text
         : ''
       const continuationThinking = continuationActive && continuationStream === ''
-        && state.generation?.stream?.reasoning === true
+        && currentContinuationStream?.reasoning === true
       const continuationContent = Array.isArray(info.content) ? info.content : undefined
       const continuationTail = continuationContent === undefined
         ? undefined : continuationContent[continuationContent.length - 1]
@@ -6582,8 +6634,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           ([, item]) => item?.role === 'user' && item.turn === turn,
         )
         : undefined
+      const [userMessageId, info] = entry ?? []
+      const continuationActive = state.generation?.pending === true
+        && state.generation?.continuation === true
+        && String(state.generation?.targetMessageId) === String(userMessageId)
+      const liveContinuationStream = useContinuationStream(controller, continuationActive)
       if (!chatlikeUiVisible || entry === undefined || state.writable !== true || entry[1].hostActions !== false) return null
-      const [userMessageId, info] = entry
 
       const pending = state.pending !== null
       const busy = state.busy === true || pending
@@ -6592,12 +6648,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const lockTitle = editLocked ? t('error.editingLocked') : busyTitle
       const locked = busy || regenerating || continuing || editLocked
       const hidden = info.hidden === true
-      const continuationActive = state.generation?.pending === true
-        && state.generation?.continuation === true
-        && String(state.generation?.targetMessageId) === String(userMessageId)
+      const currentContinuationStream = liveContinuationStream ?? state.generation?.stream
       const continuationThinking = continuationActive
-        && typeof state.generation?.stream?.text === 'string' && state.generation.stream.text === ''
-        && state.generation?.stream?.reasoning === true
+        && typeof currentContinuationStream?.text === 'string' && currentContinuationStream.text === ''
+        && currentContinuationStream?.reasoning === true
       const toggleHidden = () => {
         if (locked || (!hidden && info.canHide !== true)) return
         void changeModelVisibility(controller, notice, turn, !hidden, t)
@@ -7107,11 +7161,30 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
 
         patch()
-        const observer = new MutationObserver(() => {
+        const structuralSelector = '[data-chat-turn],[data-chat-group-key],[data-chat-flow-key],[data-chat-running]'
+        const isStructural = (node) => {
+          if (node === null || node === undefined || node.nodeType !== 1) return false
+          if (typeof node.matches === 'function' && node.matches(structuralSelector)) return true
+          return typeof node.querySelector === 'function' && node.querySelector(structuralSelector) !== null
+        }
+        const observer = new MutationObserver((records) => {
           // A pending version switch must hide incoming replay rows before
           // paint. Outside that short window, coalesce hiddenTurns patches to
-          // one animation frame so a Session with 60+ mounted old versions does
-          // not rescan its whole DOM on every mutation.
+          // one animation frame. Streaming text replaces nodes inside a message;
+          // those mutations cannot change turn visibility, so only structural
+          // row/group mutations trigger a full DOM scan.
+          const relevant = records.some((record) => {
+            if (record.type === 'attributes') return true
+            if (record.type !== 'childList') return false
+            for (const node of record.addedNodes) {
+              if (isStructural(node)) return true
+            }
+            for (const node of record.removedNodes) {
+              if (isStructural(node)) return true
+            }
+            return false
+          })
+          if (!relevant) return
           if (branchSwitchKeepTurns !== null) patch()
           else schedule()
         })
@@ -8789,7 +8862,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
+    const branchTreeModelCache = new WeakMap()
+    const branchTreeSearchEntriesCache = new WeakMap()
+
     function branchTreeModel(tree) {
+      if (tree !== null && typeof tree === 'object') {
+        const cached = branchTreeModelCache.get(tree)
+        if (cached !== undefined) return cached
+      }
       const records = Array.isArray(tree?.records) ? tree.records : []
       const byRecord = new Map(records.map(record => [record.id, record]))
       const childByBranch2 = new Map()
@@ -8910,7 +8990,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return result
       }
       for (const record of records) visitForCollapse(record)
-      return {
+      const model = {
         records, roots, childByBranch2, byBranch2, depthByRecord, displayTurnByRecord, totals, activeBranch2Id,
         lastActiveBranch2Id,
         collapsibleIds: collapseKeys,
@@ -8918,6 +8998,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         defaultCollapsedIds: collapseKeys.filter(key => !activeCollapseKeys.has(key)),
         activeCollapseIds: [...activeCollapseKeys],
       }
+      if (tree !== null && typeof tree === 'object') branchTreeModelCache.set(tree, model)
+      return model
     }
 
     function branchTreeHasParallelPrompts(record) {
@@ -8980,6 +9062,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     function branchTreeSearchEntries(model) {
+      if (model !== null && typeof model === 'object') {
+        const cached = branchTreeSearchEntriesCache.get(model)
+        if (cached !== undefined) return cached
+      }
       const entries = []
       for (const record of model?.records ?? []) {
         for (const branch1 of record.branch1s ?? []) {
@@ -9029,6 +9115,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
         }
       }
+      if (model !== null && typeof model === 'object') branchTreeSearchEntriesCache.set(model, entries)
       return entries
     }
 
@@ -9331,6 +9418,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
     const branchTreeViewMemory = new Map()
     const branchTreePendingFocus = new Map()
+    const branchTreeMessageSignatureCache = new WeakMap()
+
+    function branchTreeMessagesSignature(messages) {
+      if (messages === null || typeof messages !== 'object') return JSON.stringify(messages ?? {})
+      const cached = branchTreeMessageSignatureCache.get(messages)
+      if (cached !== undefined) return cached
+      const signature = JSON.stringify(messages)
+      branchTreeMessageSignatureCache.set(messages, signature)
+      return signature
+    }
 
     function BranchTreeView({ sessionId, controller, t, dialog, useProjection }) {
       const [tree, setTree] = useState(null)
@@ -9362,7 +9459,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       useEffect(() => {
         if (controller === undefined || controller === null || typeof controller.subscribe !== 'function') return undefined
-        const sync = () => setLive(controller.get())
+        let previous = null
+        const sync = () => {
+          const next = controller.get()
+          if (previous !== null
+            && previous.busy === next.busy
+            && previous.generation?.pending === next.generation?.pending
+            && previous.writable === next.writable
+            && previous.hiddenTurns === next.hiddenTurns
+            && previous.messages === next.messages) return
+          previous = next
+          setLive(next)
+        }
         sync()
         return controller.subscribe(sync)
       }, [controller])
@@ -9447,7 +9555,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           live.writable === true ? 'writable' : 'readonly',
           Array.isArray(live.hiddenTurns) ? live.hiddenTurns.join(',') : '',
           Object.keys(live.messages ?? {}).length,
-          JSON.stringify(live.messages ?? {}),
+          branchTreeMessagesSignature(live.messages),
         ].join('|')
         if (liveSignature.current === signature) return
         liveSignature.current = signature

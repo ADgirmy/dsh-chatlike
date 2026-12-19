@@ -191,19 +191,79 @@ export function goalProtectedTurns(surfaceNodes, index) {
   for (const seq of surfaceNodes) {
     const event = index.bySeq.get(seq)
     if (event === undefined) continue
-    if (event.type === 'user/message') {
-      const kind = event.data?.source?.kind
-      if (kind === 'goal' || kind === GOAL_REPLAY_SOURCE_KIND || kind === 'tool-goal') {
-        const turn = index.turnOf.get(seq)
-        if (Number.isInteger(turn)) turns.add(turn)
-      }
-    } else if (event.type === 'tool/call'
-      && (event.data?.name === 'create_goal' || event.data?.name === 'update_goal')) {
-      const turn = typeof event.data?.turn === 'number' ? event.data.turn : index.turnOf.get(seq)
-      if (Number.isInteger(turn)) turns.add(turn)
-    }
+    const turn = goalProtectedTurnOfEvent(event, index)
+    if (turn !== undefined) turns.add(turn)
   }
   return turns
+}
+
+function goalProtectedTurnOfEvent(event, index) {
+  if (event?.type === 'user/message') {
+    const kind = event.data?.source?.kind
+    if (kind === 'goal' || kind === GOAL_REPLAY_SOURCE_KIND || kind === 'tool-goal') {
+      const turn = index.turnOf.get(event.seq)
+      return Number.isInteger(turn) ? turn : undefined
+    }
+    return undefined
+  }
+  if (event?.type === 'tool/call'
+    && (event.data?.name === 'create_goal' || event.data?.name === 'update_goal')) {
+    const turn = typeof event.data?.turn === 'number' ? event.data.turn : index.turnOf.get(event.seq)
+    return Number.isInteger(turn) ? turn : undefined
+  }
+  return undefined
+}
+
+/**
+ * Turns that were goal-protected at their own turn-end snapshot. This avoids
+ * rebuilding and folding the complete prefix once per reply version when a
+ * branch tree has hundreds of versions; one pass over the log is enough.
+ */
+export function goalProtectedTurnsAtTurnEnds(events, index = indexEvents(events)) {
+  const protectedTurns = new Set()
+  let hasGoalMarker = false
+  for (const event of events) {
+    if (goalProtectedTurnOfEvent(event, index) !== undefined) {
+      hasGoalMarker = true
+      break
+    }
+  }
+  if (!hasGoalMarker) return protectedTurns
+  const endingTurnBySeq = new Map()
+  for (const bracket of index.brackets) {
+    if (typeof bracket.endSeq === 'number' && Number.isInteger(bracket.turn)) {
+      endingTurnBySeq.set(bracket.endSeq, bracket.turn)
+    }
+  }
+  const nodes = []
+  const goalCountByTurn = new Map()
+  const adjustGoal = (seq, delta) => {
+    const turn = goalProtectedTurnOfEvent(index.bySeq.get(seq), index)
+    if (turn === undefined) return
+    const next = (goalCountByTurn.get(turn) ?? 0) + delta
+    if (next === 0) goalCountByTurn.delete(turn)
+    else goalCountByTurn.set(turn, next)
+  }
+  for (const event of events) {
+    const op = event.surfaceOp
+    if (op === 'append') {
+      nodes.push(event.seq)
+      adjustGoal(event.seq, 1)
+    } else if (op !== null && typeof op === 'object' && op.op === 'replace') {
+      const startIdx = nodes.indexOf(op.startSeq)
+      const endIdx = nodes.indexOf(op.endSeq)
+      if (startIdx !== -1 && endIdx !== -1 && startIdx <= endIdx) {
+        for (let idx = startIdx; idx <= endIdx; idx += 1) adjustGoal(nodes[idx], -1)
+        nodes.splice(startIdx, endIdx - startIdx + 1, event.seq)
+        adjustGoal(event.seq, 1)
+      }
+    }
+    const endingTurn = endingTurnBySeq.get(event.seq)
+    if (endingTurn !== undefined && (goalCountByTurn.get(endingTurn) ?? 0) > 0) {
+      protectedTurns.add(endingTurn)
+    }
+  }
+  return protectedTurns
 }
 
 /** Map durable message ids to their current surface coordinates. */

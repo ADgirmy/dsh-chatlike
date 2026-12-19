@@ -376,6 +376,7 @@ test('the branch tree model connects reply versions to child turns and marks the
     ],
   }
   const model = branchTreeModel(tree)
+  assert.equal(branchTreeModel(tree), model)
   assert.equal(model.activeBranch2Id, 'a1')
   assert.equal(model.lastActiveBranch2Id, 'a4')
   assert.equal(model.childByBranch2.get('a1').id, 'r2')
@@ -450,7 +451,9 @@ test('the branch tree model connects reply versions to child turns and marks the
   assert.equal(model.byBranch2.get('a2').record.id, 'r1')
   assert.equal(model.byBranch2.get('a2').branch1.id, 'p1')
   assert.equal(model.byBranch2.get('a4').branch2.active, true)
-  assert.equal(branchTreeSearchEntries(model).length, 9)
+  const searchEntries = branchTreeSearchEntries(model)
+  assert.equal(searchEntries.length, 9)
+  assert.equal(branchTreeSearchEntries(model), searchEntries)
   assert.deepEqual(
     Array.from(branchTreeSearchMatches(model, 'PROMPT', 'all'), entry => entry.nodeId),
     ['p1', 'p2', 'c1', 'd1'],
@@ -1680,11 +1683,19 @@ test('client controller renders live continuation progress without waiting for a
   plugin.apply(ctx)
   const controller = registrations[0].value.options.inject('session-x').controller
   await controller.load()
+  let notifications = 0
+  const unsubscribe = controller.subscribe(() => { notifications += 1 })
   const pendingResult = controller.continueReply('a2')
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (controller.get().generation?.pending === true) break
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  const baselineNotifications = notifications
   for (let attempt = 0; attempt < 100; attempt += 1) {
     if (controller.get().generation?.stream?.text === 'new excerpt') break
     await new Promise(resolve => setTimeout(resolve, 5))
   }
+  assert.equal(notifications, baselineNotifications)
   assert.equal(controller.get().generation.stream.text, 'new excerpt')
   assert.equal(controller.get().generation.stream.reasoning, true)
   assert.equal(controller.get().generation.pending, true)
@@ -1697,6 +1708,7 @@ test('client controller renders live continuation progress without waiting for a
   assert.equal(result.state.messages.a2.text, 'old answernew excerpt')
   assert.equal(controller.get().generation.pending, false)
   assert.equal(stateRequests, 2)
+  unsubscribe()
   controller.dispose()
 })
 
@@ -4880,14 +4892,21 @@ test('chat node lookup excludes hidden-turn replay duplicates and prefers the vi
     kind: 'assistant-step', key: 'other', visibility: 'visible', anchorSeq: 100,
     data: { finalNode: { messageId: 'other-message' } },
   }
+  let nodeReads = 0
   const snapshot = {
-    nodes: { values: () => [staleAssistant, staleUser, visibleAssistant, hiddenVisibilityAssistant, visibleUser, other] },
+    nodes: {
+      values: () => {
+        nodeReads += 1
+        return [staleAssistant, staleUser, visibleAssistant, hiddenVisibilityAssistant, visibleUser, other]
+      },
+    },
   }
   assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', 'same-assistant', [55]), 'visible-assistant')
   assert.equal(helpers.findChatNodeKey(snapshot, 'user', 'same-user', [55]), 'visible-user')
   assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', 'same-assistant', [55, 60]), undefined)
   assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', 'missing'), undefined)
   assert.equal(helpers.findChatUserNode(snapshot, 'same-user', [55]).key, 'visible-user')
+  assert.equal(nodeReads, 1)
 })
 
 test('only the visible inline editor shell may attach after replay duplicates', () => {
