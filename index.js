@@ -56,6 +56,7 @@ import {
   indexEvents,
   isBusyEvents,
   isActivePairHidden,
+  isHiddenPlaceholderMessage,
   isPluginCarrier,
   isPluginCarrierMessage,
   isVirtualAnswerMessageId,
@@ -1243,7 +1244,13 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return {
       pending: entry.pending === true,
       mode: entry.native === true ? 'native' : 'direct',
-      ...(entry.continuation === true ? { continuation: true } : {}),
+      ...(entry.continuation === true ? {
+        continuation: true,
+        stream: {
+          text: typeof entry.continuationText === 'string' ? entry.continuationText : '',
+          reasoning: entry.continuationReasoning === true,
+        },
+      } : {}),
       ...(entry.finalizing === true ? { finalizing: true } : {}),
       ...(entry.targetMessageId === undefined ? {} : { targetMessageId: entry.targetMessageId }),
       ...(entry.startedAt === undefined ? {} : { startedAt: entry.startedAt }),
@@ -1257,6 +1264,22 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           targetMessageId: entry.targetMessageId,
         },
       }),
+    }
+  }
+
+  function continuationProgress(sessionId) {
+    const entry = generations.get(sessionId)
+    if (entry?.continuation !== true) return { ok: true, pending: false }
+    return {
+      ok: true,
+      pending: entry.pending === true,
+      targetMessageId: entry.targetMessageId,
+      startedAt: entry.startedAt,
+      finalizing: entry.finalizing === true,
+      stream: {
+        text: typeof entry.continuationText === 'string' ? entry.continuationText : '',
+        reasoning: entry.continuationReasoning === true,
+      },
     }
   }
 
@@ -3695,7 +3718,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * result messages immediately afterwards.
    */
   function continuationMessagesFor(agent, targetMessageId, sourceContent) {
-    const derived = agent.session.deriveMessages().filter(message => !isPluginCarrierMessage(message))
+    const derived = agent.session.deriveMessages().filter(message => (
+      !isPluginCarrierMessage(message) && !isHiddenPlaceholderMessage(message)
+    ))
     const targetIndex = derived.findIndex(message => (
       message.role === 'assistant' && String(message.id) === targetMessageId
     ))
@@ -3763,7 +3788,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return body
   }
 
-  async function generateDeepSeekPrefixContinuation(prefix, signal) {
+  async function generateDeepSeekPrefixContinuation(prefix, signal, onProgress) {
     const entries = []
     const toolEntries = new Map()
     let textBlock
@@ -3779,6 +3804,13 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       }
       return { type: entry.type, text: entry.text }
     })
+    const publishProgress = () => {
+      if (typeof onProgress !== 'function') return
+      onProgress({
+        text: typeof textBlock?.text === 'string' ? textBlock.text : '',
+        reasoning: reasoningBlock !== undefined && reasoningBlock.text !== '',
+      })
+    }
     let finishReason = null
     let sawDone = false
     const abort = () => Object.assign(new Error('The continuation was cancelled.'), { code: 'continuation-aborted' })
@@ -3824,12 +3856,14 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         const choice = Array.isArray(chunk?.choices) ? chunk.choices[0] : undefined
         if (choice === undefined) return false
         const delta = choice.delta ?? {}
+        let progressed = false
         if (typeof delta.reasoning_content === 'string' && delta.reasoning_content !== '') {
           if (reasoningBlock === undefined) {
             reasoningBlock = { type: 'reasoning', text: '' }
             entries.push(reasoningBlock)
           }
           reasoningBlock.text += delta.reasoning_content
+          progressed = true
         }
         if (typeof delta.content === 'string' && delta.content !== '') {
           if (textBlock === undefined) {
@@ -3837,6 +3871,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
             entries.push(textBlock)
           }
           textBlock.text += delta.content
+          progressed = true
         }
         if (Array.isArray(delta.tool_calls)) {
           for (let index = 0; index < delta.tool_calls.length; index += 1) {
@@ -3856,6 +3891,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
           finishReason = String(choice.finish_reason)
         }
+        if (progressed) publishProgress()
         return false
       }
       while (!sawDone) {
@@ -3903,7 +3939,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
                 { ...lastMessage, content },
               ],
             },
-          }, signal)
+          }, signal, onProgress)
         }
         throw Object.assign(new Error('The model returned no content for the continuation.'), { code: 'empty-answer' })
       }
@@ -3922,7 +3958,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * text, reasoning, and tool-call blocks but only retains the pieces needed
    * by this one-shot continuation request.
    */
-  async function generateContinuation(ctxValue, request, signal) {
+  async function generateContinuation(ctxValue, request, signal, onProgress) {
     const llm = requireService(ctxValue, 'llm')
     const partials = new Map()
     const order = []
@@ -3954,6 +3990,17 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       }
       return undefined
     }).filter(block => block !== undefined)
+    const publishProgress = () => {
+      if (typeof onProgress !== 'function') return
+      const current = blocks()
+      onProgress({
+        text: current.filter(block => block?.type === 'text' && typeof block.text === 'string')
+          .map(block => block.text).join(''),
+        reasoning: current.some(block => (
+          block?.type === 'reasoning' && typeof block.text === 'string' && block.text !== ''
+        )),
+      })
+    }
     try {
       const stream = llm.stream({ ...request, signal })
       for await (const chunk of stream) {
@@ -3986,6 +4033,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
             failure = finish.failure ?? new Error(`model call finished with ${finish.kind}`)
           }
         }
+        publishProgress()
       }
     } catch (error) {
       if (error !== null && typeof error === 'object' && error.partialBlocks === undefined) {
@@ -4014,7 +4062,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   }
 
   function buildGenerationMessages(agent, userMessageId, replacement) {
-    const derived = agent.session.deriveMessages().filter(message => !isPluginCarrierMessage(message))
+    // Find the prompt before filtering hidden placeholders: regenerating a
+    // hidden version deliberately reuses its prompt to create a new visible
+    // sibling, and the caller supplies that prompt as `replacement`.
+    const derived = agent.session.deriveMessages()
     const promptIndex = derived.findIndex(message => String(message.id) === userMessageId)
     if (promptIndex === -1) {
       throw new HttpError(409, 'not-available', 'The prompt is no longer in the model history.')
@@ -4027,7 +4078,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         break
       }
     }
-    return derived.slice(0, end)
+    return derived.slice(0, end).filter(message => (
+      !isPluginCarrierMessage(message) && !isHiddenPlaceholderMessage(message)
+    ))
   }
 
   function finishGeneration(sessionId, entry, error) {
@@ -4538,25 +4591,152 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     })
   }
 
+  /**
+   * Turn the currently displayed reply version into the continuation and keep
+   * its previous content as a sibling immediately before it. Keeping the
+   * active branch's id and surface anchors means no path replay is needed
+   * when generation starts or ends.
+   */
+  async function beginContinuationBranch({
+    sessionId, agent, table, previous, key, prompt, closing, sourceContent, nodes, index,
+  }) {
+    const promptText = contentForRole(prompt).text
+    const closingContent = contentForRole(closing).content
+    const assistantText = contentForRole(closing).text
+    const base = previous ?? newExchange({
+      key, sessionId, prompt, closing, userText: promptText, assistantText, assistantContent: closingContent,
+    })
+    const priorImageTexts = carriedImageTexts(base, sourceContent)
+    const next = structuredClone(base)
+    const branch1 = activeBranch1Of(next)
+    const active = activeBranch2Of(branch1)
+    if (branch1 === undefined || active === undefined) {
+      throw new HttpError(409, 'not-available', 'The displayed reply has no branch record to continue.')
+    }
+    const previousBranch2Id = randomUUID()
+    const previousBranch = structuredClone(active)
+    previousBranch.id = previousBranch2Id
+    previousBranch.messageId = previousBranch2Id
+    const activeIndex = branch1.branch2s.findIndex(entry => entry.id === active.id)
+    if (activeIndex < 0) {
+      throw new HttpError(409, 'not-available', 'The displayed reply is not in its branch record.')
+    }
+    branch1.branch2s.splice(activeIndex, 0, previousBranch)
+    branch1.activeBranch2Id = active.id
+    active.kind = 'continue'
+    active.createdAt = Date.now()
+    delete active.usage
+    active.text = extractText(sourceContent)
+    active.content = structuredClone(sourceContent)
+    if (priorImageTexts === undefined) delete active.imageTexts
+    else active.imageTexts = [...priorImageTexts]
+    next.updatedAt = Date.now()
+    const record = parseExchangeRecord(next)
+    const warnings = await commitExchange({
+      session: agent.session, table, key, previous, next: record, prompt, closing, promptText, assistantText,
+      nodes, index,
+    })
+    for (const entry of exchangeEntriesForSession(table, sessionId)) {
+      if (entry.record.parentBranch2Id !== active.id) continue
+      await table.put(entry.key, parseExchangeRecord({
+        ...entry.record,
+        parentBranch2Id: previousBranch2Id,
+        updatedAt: Date.now(),
+      }))
+    }
+    const syncedBranch1 = activeBranch1Of(record)
+    const syncedBranch2 = activeBranch2Of(syncedBranch1)
+    if (syncedBranch1 === undefined || syncedBranch2 === undefined) {
+      throw new HttpError(409, 'target-gone', 'The continuation branch could not be materialized.')
+    }
+    return {
+      branch1Id: syncedBranch1.id,
+      branch2Id: syncedBranch2.id,
+      branch1: syncedBranch1,
+      previousBranch2Id,
+      warnings,
+      record,
+    }
+  }
+
+  async function finishContinuationBranch(sessionId, entry, plan, addedBlocks, kind) {
+    return withSessionLock(sessionId, async () => {
+      const agent = await liveAgentFor(ctx, sessionId)
+      const table = await getExchangeTable()
+      const record = await table.get(plan.exchangeKey)
+      if (record === undefined || record.sessionId !== sessionId
+        || record.activeBranch1Id !== plan.branch1Id) {
+        throw new HttpError(409, 'target-gone', 'The continuation branch moved while its text was being generated.')
+      }
+      const branch1 = activeBranch1Of(record)
+      const active = activeBranch2Of(branch1)
+      if (active === undefined || active.id !== plan.branch2Id) {
+        throw new HttpError(409, 'target-gone', 'The continuation branch moved while its text was being generated.')
+      }
+      const nextContent = appendContinuationBlocks(plan.sourceContent, addedBlocks)
+      if (nextContent === undefined || nextContent.length === 0) {
+        throw new HttpError(409, 'not-available', 'The continuation produced no content.')
+      }
+      const carried = carriedImageTexts(record, nextContent)
+      const updated = structuredClone(record)
+      const updatedBranch1 = activeBranch1Of(updated)
+      const updatedActive = activeBranch2Of(updatedBranch1)
+      updatedActive.text = extractText(nextContent)
+      updatedActive.content = structuredClone(nextContent)
+      updatedActive.kind = kind
+      if (carried === undefined) delete updatedActive.imageTexts
+      else updatedActive.imageTexts = [...carried]
+      updated.updatedAt = Date.now()
+      const parsed = parseExchangeRecord(updated)
+      await table.put(plan.exchangeKey, parsed)
+      await runtime.appendVariant(agent.session, buildVariantRecordData([
+        { seq: plan.promptSeq, messageId: plan.promptMessageId, text: updatedBranch1.text },
+        {
+          seq: plan.assistantSeq,
+          messageId: plan.assistantMessageId,
+          text: updatedActive.text,
+          content: nextContent,
+        },
+      ]))
+      let warnings = []
+      if (typeof runtime.flush === 'function') {
+        const flushed = await runtime.flush(agent.session)
+        if (!flushed.flushed) warnings = ['branch-flush-failed']
+      }
+      entry.result = {
+        messageId: parsed.assistantMessageId,
+        branch1: { index: branch1IndexOf(parsed) + 1, total: parsed.branch1s.length },
+        branch2: { index: branch2IndexOf(updatedBranch1) + 1, total: updatedBranch1.branch2s.length },
+      }
+      return { warnings }
+    })
+  }
+
   async function executeContinuation(sessionId, entry, plan) {
-    let finalizeWindowOpened = false
-    const announceFinalize = async () => {
-      if (finalizeWindowOpened) return
-      finalizeWindowOpened = true
-      await waitForContinuationFinalizeWindow(entry)
+    const publishProgress = (progress) => {
+      if (entry.pending !== true) return
+      entry.continuationText = typeof progress?.text === 'string' ? progress.text : ''
+      entry.continuationReasoning = progress?.reasoning === true
+    }
+    const announceLegacyFinalize = async () => {
+      if (plan.replayAtFinish === true) await waitForContinuationFinalizeWindow(entry)
     }
     try {
       const generated = plan.prefixCompletion === undefined
-        ? await generateContinuation(ctx, plan.request, entry.signal)
-        : await generateDeepSeekPrefixContinuation(plan.prefixCompletion, entry.signal)
-      await announceFinalize()
+        ? await generateContinuation(ctx, plan.request, entry.signal, publishProgress)
+        : await generateDeepSeekPrefixContinuation(plan.prefixCompletion, entry.signal, publishProgress)
       if (entry.signal?.aborted === true) {
         const cancelled = new Error('The continuation was cancelled.')
         cancelled.code = 'continuation-aborted'
         cancelled.partialBlocks = generated.blocks
         throw cancelled
       }
-      await completeContinuation(sessionId, entry, plan, generated.blocks, 'continue')
+      if (plan.replayAtFinish === true) {
+        await announceLegacyFinalize()
+        await completeContinuation(sessionId, entry, plan, generated.blocks, 'continue')
+      } else {
+        await finishContinuationBranch(sessionId, entry, plan, generated.blocks, 'continue')
+      }
       entry.finalizing = false
       finishGeneration(sessionId, entry, undefined)
     } catch (error) {
@@ -4569,8 +4749,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         : []
       if (aborted || partialBlocks.length > 0) {
         try {
-          await announceFinalize()
-          await completeContinuation(sessionId, entry, plan, partialBlocks, 'unfinished')
+          if (plan.replayAtFinish === true) {
+            await announceLegacyFinalize()
+            await completeContinuation(sessionId, entry, plan, partialBlocks, 'unfinished')
+          } else {
+            await finishContinuationBranch(sessionId, entry, plan, partialBlocks, 'unfinished')
+          }
         } catch (preserveError) {
           logWarn(ctx, `[${PLUGIN_ID}] could not preserve the unfinished continuation: ${errorText(preserveError)}`)
         }
@@ -4691,13 +4875,22 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           }
         }
       }
+      const continuationSource = structuredClone(constructed.content)
+      const legacyContinuationReplay = primaryClosing === undefined
+      const branchStart = legacyContinuationReplay ? undefined : await beginContinuationBranch({
+        sessionId, agent, table, previous, key: previousKey, prompt, closing: target,
+        sourceContent: continuationSource, nodes, index,
+      })
+      const continuationTarget = branchStart?.record
       const entry = {
         pending: true,
         continuation: true,
+        continuationText: '',
+        continuationReasoning: false,
         // The Web acknowledgement looks this up in the current message map;
         // for an unfinished reasoning-only turn the actionable id is the
         // user prompt's, not the durable assistant anchor's.
-        targetMessageId: messageId,
+        targetMessageId: continuationTarget?.assistantMessageId ?? messageId,
         startedAt: Date.now(),
         controller,
         signal: controller.signal,
@@ -4706,13 +4899,19 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       generations.set(sessionId, entry)
       const plan = {
         request,
-        turn: prompt.turn,
-        promptSeq: prompt.seq,
-        promptMessageId: prompt.messageId,
-        assistantSeq: target.seq,
-        assistantMessageId: target.messageId,
-        branch1IdAtStart: previous?.activeBranch1Id,
-        sourceContent: structuredClone(constructed.content),
+        turn: continuationTarget?.turn ?? prompt.turn,
+        promptSeq: continuationTarget?.userSeq ?? prompt.seq,
+        promptMessageId: continuationTarget?.userMessageId ?? prompt.messageId,
+        assistantSeq: continuationTarget?.assistantSeq ?? target.seq,
+        assistantMessageId: continuationTarget?.assistantMessageId ?? target.messageId,
+        ...(legacyContinuationReplay
+          ? { branch1IdAtStart: previous?.activeBranch1Id, replayAtFinish: true }
+          : {
+              branch1Id: branchStart.branch1Id,
+              branch2Id: branchStart.branch2Id,
+              exchangeKey: continuationTarget.id,
+            }),
+        sourceContent: continuationSource,
         ...(prefixCompletion === undefined ? {} : { prefixCompletion }),
         previousKey,
       }
@@ -5573,6 +5772,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
 
   return {
     state,
+    continuationProgress,
     tree,
     selectTreePath,
     setTreeVisibility,
@@ -5833,6 +6033,16 @@ function route(ctx, service, kind) {
         sendJson(res, 200, await service.state(sessionId))
         return
       }
+      if (kind === 'continue-progress') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const sessionId = requireSessionId(url.searchParams.get('sessionId') ?? '')
+        sendJson(res, 200, service.continuationProgress(sessionId))
+        return
+      }
       if (req.method !== 'POST') {
         sendJson(res, 405, { ok: false, code: 'method', error: 'POST only' })
         return
@@ -5876,8 +6086,8 @@ export function apply(ctx, config) {
   }
   const service = createService(ctx, runtime, config)
   ctx.effect(() => () => service.dispose(), `${PLUGIN_ID}: branch state`)
-  // Chatlike's path-switch carriers are zero-width user messages on DSH's
-  // surface, but they are bookkeeping only and must never reach any model.
+  // Chatlike's path-switch carriers and hidden-turn placeholder messages are
+  // internal projections, not user input, and must never reach any model.
   // DeepSeek's Messages adapter accepts images only in user/tool content.
   // Assistant images are still useful in the transcript, so for DeepSeek
   // requests only we replace them with the fixed text placeholder while
@@ -5898,19 +6108,21 @@ export function apply(ctx, config) {
     }
     ctx.on('llm/stream', (options, next) => {
       const sourceMessages = Array.isArray(options?.messages) ? options.messages : undefined
-      const withoutCarriers = sourceMessages === undefined
+      const withoutInternal = sourceMessages === undefined
         ? undefined
-        : sourceMessages.filter(message => !isPluginCarrierMessage(message))
-      const removedCarriers = withoutCarriers !== undefined
-        && withoutCarriers.length !== sourceMessages.length
+        : sourceMessages.filter(message => (
+          !isPluginCarrierMessage(message) && !isHiddenPlaceholderMessage(message)
+        ))
+      const removedInternal = withoutInternal !== undefined
+        && withoutInternal.length !== sourceMessages.length
       const deepseek = typeof options?.provider === 'string' && /deepseek/iu.test(options.provider)
       const hasAssistantImages = deepseek && readSetting('assistantImageTextEnabled') !== false
-        && withoutCarriers !== undefined && withoutCarriers.some(message => (
+        && withoutInternal !== undefined && withoutInternal.some(message => (
           message?.role === 'assistant' && Array.isArray(message.content)
           && message.content.some(block => block?.type === 'image')
         ))
-      if (!removedCarriers && !hasAssistantImages) return next()
-      const baseMessages = removedCarriers ? withoutCarriers : sourceMessages
+      if (!removedInternal && !hasAssistantImages) return next()
+      const baseMessages = removedInternal ? withoutInternal : sourceMessages
       if (!hasAssistantImages) return llm.stream({ ...options, messages: baseMessages })
       const sessionId = typeof options.sessionId === 'string' ? options.sessionId : undefined
       if (sessionId === undefined) {
@@ -5926,7 +6138,7 @@ export function apply(ctx, config) {
         }
         const messages = projectAssistantImagesForModel(baseMessages, imageTexts)
         if (messages === baseMessages) {
-          if (removedCarriers) yield* llm.stream({ ...options, messages: baseMessages })
+          if (removedInternal) yield* llm.stream({ ...options, messages: baseMessages })
           else yield* next()
           return
         }
@@ -5939,7 +6151,7 @@ export function apply(ctx, config) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'tree-delete', 'export-versions']) {
+  for (const kind of ['state', 'continue-progress', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'tree-delete', 'export-versions']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,

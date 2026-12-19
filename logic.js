@@ -387,6 +387,11 @@ export function isPluginCarrierMessage(message) {
   return message?.role === 'user' && isPluginCarrier({ type: 'user/message', data: message })
 }
 
+/** Whether a projected message is a zero-width placeholder for a hidden turn. */
+export function isHiddenPlaceholderMessage(message) {
+  return message?.chatlikeHiddenPlaceholder === true
+}
+
 /** Turns hidden by this plugin's delete carriers, rebuilt from the raw log. */
 export function hiddenTurns(events) {
   const turns = new Set()
@@ -855,7 +860,14 @@ export function parseVariantRecordData(data) {
     if (typeof target.text !== 'string') {
       throw new LogicError('invalid-variant-record', 'variant target text must be a string')
     }
-    return { ...base, text: target.text }
+    if (target.content !== undefined && !Array.isArray(target.content)) {
+      throw new LogicError('invalid-variant-record', 'variant target content must be an array')
+    }
+    return {
+      ...base,
+      text: target.text,
+      ...(target.content === undefined ? {} : { content: structuredClone(target.content) }),
+    }
   })
   return { version: VARIANT_VERSION, targets }
 }
@@ -921,13 +933,18 @@ function hiddenMessageFor(event, message) {
     const source = message.source
     const provider = typeof source?.provider === 'string' && source.provider !== '' ? source.provider : 'hidden'
     const model = typeof source?.model === 'string' && source.model !== '' ? source.model : 'hidden'
-    return { id: message.id, role: 'assistant', content, source: { kind: 'model', provider, model } }
+    return {
+      id: message.id, role: 'assistant', content,
+      source: { kind: 'model', provider, model },
+      chatlikeHiddenPlaceholder: true,
+    }
   }
   return {
     id: message.id,
     role: 'user',
     content,
     source: { kind: 'user' },
+    chatlikeHiddenPlaceholder: true,
   }
 }
 
@@ -936,13 +953,14 @@ function hiddenMessageFor(event, message) {
  * order, source metadata, or replay metadata. Returns undefined when the target
  * message is not a current user/assistant message with exactly one text block.
  */
-export function applyVariantContent(event, previous, text) {
+export function applyVariantContent(event, previous, text, content) {
   const base = previous ?? messageOfSurfaceEvent(event)
   if (base === undefined || base === null || typeof base !== 'object') return undefined
   if (!Array.isArray(base.content)) return undefined
-  const content = replaceSingleTextBlock(base.content, text)
-  if (content === undefined) return undefined
-  return { ...base, content }
+  if (Array.isArray(content)) return { ...base, content: structuredClone(content) }
+  const replaced = replaceSingleTextBlock(base.content, text)
+  if (replaced === undefined) return undefined
+  return { ...base, content: replaced }
 }
 
 /**
@@ -981,7 +999,7 @@ export function projectVariantData(data, context) {
       continue
     }
     const previous = typeof previousMessages?.get === 'function' ? previousMessages.get(target.seq) : undefined
-    const next = applyVariantContent(event, previous, target.text)
+    const next = applyVariantContent(event, previous, target.text, target.content)
     if (next !== undefined) out.set(target.seq, next)
   }
   return out

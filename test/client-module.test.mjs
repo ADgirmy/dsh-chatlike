@@ -236,7 +236,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('editorInputRequestFromContext(context)'))
   assert.ok(source.includes('updateInlineMath({ latex, pos: request.editPos })'))
   assert.ok(source.includes('updateBlockMath({ latex, pos: request.editPos })'))
-  assert.ok(source.includes('setLink({ href: url })'))
+  assert.ok(source.includes('setLink({ href: url, title }).run()'))
   assert.ok(source.includes('insertContentAt({'))
   assert.ok(source.includes('inputRequestRef.current?.contextKey !== undefined'))
   assert.ok(source.includes("root.getAttribute('data-dshcl-variant-hidden') !== '1') continue"))
@@ -1085,9 +1085,11 @@ test('native regeneration does not block the DSH composer while direct or branch
     hiddenTurns: [],
     messages: {},
   })
-  assert.equal(blockCalls.filter(value => value !== undefined).length, 3)
-  assert.equal(block.reason, 'composer.continueBusy')
-  assert.ok(source.includes("'composer.continueBusy': '正在续写消息，可能需要等待一段时间'"))
+  assert.equal(blockCalls.filter(value => value !== undefined).length, 2)
+  assert.equal(block, undefined)
+  assert.equal(source.includes("? t('composer.continueBusy')"), false)
+  assert.equal(source.includes("if (event.key !== 'Enter' || event.shiftKey) return"), true)
+  assert.equal(source.includes("document.addEventListener('keydown', onKeyDown, true)"), true)
 
   render({ busy: false, pending: null, generation: null, hiddenTurns: [], messages: {} })
   assert.equal(block, undefined)
@@ -1499,6 +1501,105 @@ test('client controller sends a continuation abort request only while continuati
   controller.dispose()
 })
 
+test('client controller renders live continuation progress without waiting for a full state reload', async () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [],
+    generation: null,
+    messages: {
+      a2: { role: 'assistant', turn: 2, nativeText: 'old answer', text: 'old answer' },
+    },
+  }
+  const pending = {
+    ...initial,
+    busy: true,
+    generation: {
+      pending: true, continuation: true, targetMessageId: 'a2', startedAt: 7,
+      stream: { text: '', reasoning: false },
+    },
+  }
+  const finished = {
+    ...initial,
+    generation: {
+      pending: false, targetMessageId: 'a2', startedAt: 7,
+      stream: { text: 'new excerpt', reasoning: true },
+      result: { messageId: 'a2', branch2: { index: 2, total: 2 } },
+    },
+    messages: {
+      a2: { role: 'assistant', turn: 2, nativeText: 'old answer', text: 'old answernew excerpt' },
+    },
+  }
+  let stateRequests = 0
+  let progressRequests = 0
+  let releaseSecondProgress
+  const secondProgressGate = new Promise((resolve) => { releaseSecondProgress = resolve })
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') {
+      stateRequests += 1
+      return json(stateRequests === 1 ? initial : finished)
+    }
+    if (url === '/dsh-chatlike/continue' && init?.method === 'POST') {
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
+    }
+    if (url === '/dsh-chatlike/continue-progress?sessionId=session-x') {
+      progressRequests += 1
+      if (progressRequests === 1) {
+        return json({
+          ok: true, pending: true, targetMessageId: 'a2', startedAt: 7, finalizing: false,
+          stream: { text: 'new excerpt', reasoning: true },
+        })
+      }
+      await secondProgressGate
+      return json({ ok: true, pending: false, targetMessageId: 'a2', startedAt: 7 })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const ctx = {
+    effect(fn) {
+      const cleanup = fn()
+      return () => { if (typeof cleanup === 'function') cleanup() }
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const pendingResult = controller.continueReply('a2')
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (controller.get().generation?.stream?.text === 'new excerpt') break
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(controller.get().generation.stream.text, 'new excerpt')
+  assert.equal(controller.get().generation.stream.reasoning, true)
+  assert.equal(controller.get().generation.pending, true)
+  assert.equal(controller.get().messages.a2.text, 'old answer')
+  assert.equal(stateRequests, 1)
+  assert.equal(progressRequests, 1)
+  releaseSecondProgress()
+  const result = await pendingResult
+  assert.equal(result.ok, true)
+  assert.equal(result.state.messages.a2.text, 'old answernew excerpt')
+  assert.equal(controller.get().generation.pending, false)
+  assert.equal(stateRequests, 2)
+  controller.dispose()
+})
+
 test('client edits can request automatic regeneration and expose start failures', async () => {
   let loaded
   const sandbox = {
@@ -1796,8 +1897,51 @@ test('a branch switch hides its replaced suffix before the response renders dupl
 
 test('a finalizing continuation hides the suffix before its replayed message can duplicate it', async () => {
   let loaded
+  const finalizingScroller = {
+    clientHeight: 400,
+    scrollHeight: 1000,
+    scrollTop: 240,
+    getBoundingClientRect() { return { top: 100, bottom: 500 } },
+  }
+  const finalizingAnchorHolder = {
+    getAttribute(name) {
+      if (name === 'data-chat-turn') return '2'
+      if (name === 'data-chat-flow-kind') return 'assistant-step'
+      return null
+    },
+  }
+  const makeScrollAnchor = (key, top) => ({
+    getAttribute(name) { return name === 'data-chat-anchor-key' ? key : null },
+    getBoundingClientRect() { return { top, bottom: top + 40 } },
+    closest(selector) {
+      if (selector === '[hidden]') return null
+      if (selector === '[data-chat-turn]') return finalizingAnchorHolder
+      return null
+    },
+  })
+  let finalizingAnchor = makeScrollAnchor('old-anchor', 300)
+  const finalizingRoot = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelector(selector) {
+      if (selector === '[data-conversation-scroll]') return finalizingScroller
+      throw new Error(`unexpected selector: ${selector}`)
+    },
+    querySelectorAll(selector) {
+      if (selector === '[data-chat-anchor-key]') return [finalizingAnchor]
+      throw new Error(`unexpected selector: ${selector}`)
+    },
+  }
+  const finalizingDocument = {
+    documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+    body: { nodeType: 1 },
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-conversation-session]')
+      return [finalizingRoot]
+    },
+  }
   const sandbox = {
     window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: finalizingDocument,
     setTimeout,
     clearTimeout,
   }
@@ -1836,8 +1980,23 @@ test('a finalizing continuation hides the suffix before its replayed message can
   plugin.apply(ctx)
   const controller = registrations[0].value.options.inject('session-x').controller
   await controller.load()
-  assert.deepEqual(Array.from(controller.get().hiddenTurns), [2, 3])
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [2, 3], JSON.stringify(controller.get()))
   assert.equal(controller.get().generation.finalizing, true)
+  finalizingAnchor = makeScrollAnchor('new-anchor', 360)
+  sandbox.fetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return {
+        ...finalizing,
+        generation: { ...finalizing.generation, pending: false, finalizing: false },
+        hiddenTurns: [],
+      }
+    },
+  })
+  await controller.load(true)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(finalizingScroller.scrollTop, 300)
   controller.dispose()
 })
 
@@ -3500,8 +3659,68 @@ test('inline editor Markdown subset round-trips headings, emphasis, blocks, tabl
 
   // Syntax outside this deliberately small subset falls back to source mode.
   assert.equal(markdownToEditorHtml('![image](https://example.com/a.png)'), null)
-  assert.equal(markdownToEditorHtml('- parent\n  - child'), null)
-  assert.equal(markdownToEditorHtml('    indented code'), null)
+  const nested = markdownToEditorHtml('- parent\n  - child')
+  assert.equal(nested.html, '<ul><li><p>parent</p>\n<ul><li><p>child</p></li></ul></li></ul>')
+  assert.equal(editorHtmlToMarkdown(nested.html), '- parent\n  \n  - child')
+  const nestedOrdered = markdownToEditorHtml('3. answer\n   - first\n   - second\n4. next')
+  assert.equal(nestedOrdered.html, '<ol start="3"><li><p>answer</p>\n<ul><li><p>first</p></li><li><p>second</p></li></ul></li><li><p>next</p></li></ol>')
+  assert.equal(editorHtmlToMarkdown(nestedOrdered.html), '3. answer\n   \n   - first\n   - second\n4. next')
+  const indented = markdownToEditorHtml('    indented code')
+  assert.equal(indented.html, '<pre data-dshcl-lang=""><code>indented code</code></pre>')
+  assert.equal(editorHtmlToMarkdown(indented.html), '```\nindented code\n```')
+  assert.equal(markdownToEditorHtml('Title\n=====').html, '<h1>Title</h1>')
+  assert.equal(markdownToEditorHtml('Sub\n---').html, '<h2>Sub</h2>')
+  const autolinks = markdownToEditorHtml('See <https://example.com/a> and <me@example.com>.')
+  assert.equal(autolinks.html, '<p>See <a href="https://example.com/a">https://example.com/a</a> and <a href="mailto:me@example.com">me@example.com</a>.</p>')
+  assert.equal(editorHtmlToMarkdown(autolinks.html), 'See [https://example.com/a](https://example.com/a) and [me@example.com](mailto:me@example.com).')
+  assert.equal(markdownToEditorHtml('<div>hi</div>'), null)
+  assert.equal(markdownToEditorHtml('<!-- comment -->'), null)
+  const titledLink = markdownToEditorHtml('[site](https://example.com "Example site")')
+  assert.equal(titledLink.html, '<p><a href="https://example.com" title="Example site">site</a></p>')
+  assert.equal(editorHtmlToMarkdown(titledLink.html), '[site](https://example.com "Example site")')
+  const referenced = markdownToEditorHtml('See [the site][site].\n\n[site]: https://example.com "Example site"')
+  assert.equal(referenced.html, '<p>See <a href="https://example.com" title="Example site">the site</a>.</p>')
+  assert.equal(editorHtmlToMarkdown(referenced.html), 'See [the site](https://example.com "Example site").')
+  assert.equal(markdownToEditorHtml('[missing][nowhere]'), null)
+  const fencedDefinition = markdownToEditorHtml('```\n[x]: https://example.com\n```\n\n[x] plain')
+  assert.equal(fencedDefinition.html.includes('<pre data-dshcl-lang=""><code>[x]: https://example.com</code></pre>'), true)
+  assert.equal(fencedDefinition.html.includes('<p>[x] plain</p>'), true)
+})
+
+test('inline editor supports block content and deep nesting inside list items', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const { markdownToEditorHtml, editorHtmlToMarkdown } = loaded.factory(() => reactStub()).__chatlikeEditor
+  const markdown = [
+    '- item',
+    '',
+    '  second paragraph',
+    '',
+    '  ```js',
+    '  const x = 1',
+    '  ```',
+    '',
+    '  > quote',
+    '',
+    '  - child',
+    '    - grandchild',
+    '- next',
+  ].join('\n')
+  const parsed = markdownToEditorHtml(markdown)
+  assert.equal(parsed?.ok, true)
+  assert.equal(parsed.html.includes('<p>second paragraph</p>'), true)
+  assert.equal(parsed.html.includes('<pre data-dshcl-lang="js"><code>const x = 1</code></pre>'), true)
+  assert.equal(parsed.html.includes('<blockquote><p>quote</p></blockquote>'), true)
+  assert.equal(parsed.html.includes('<ul><li><p>child</p>\n<ul><li><p>grandchild</p></li></ul></li></ul>'), true)
+  assert.equal(parsed.html.includes('<li><p>next</p></li>'), true)
+  const back = editorHtmlToMarkdown(parsed.html)
+  const again = markdownToEditorHtml(back)
+  assert.equal(again?.ok, true)
+  assert.equal(editorHtmlToMarkdown(again.html), back)
 })
 
 test('unclosed fenced code blocks follow DSH rendering instead of falling back to source-only', () => {
@@ -3595,7 +3814,8 @@ test('inline editor serialization reads DSH-rendered code, table alignment, and 
     '<p>Math <span data-type="inline-math" data-latex="x + y"></span> is editable visually.</p>',
   )
   assert.equal(markdownToEditorHtml('a footnote[^1] stays source-only'), null)
-  assert.equal(markdownToEditorHtml('[reference][id]\n\n[id]: https://example.com'), null)
+  assert.equal(markdownToEditorHtml('[reference][id]\n\n[id]: https://example.com').html,
+    '<p><a href="https://example.com">reference</a></p>')
 })
 
 test('task lists and inline/display math round-trip through Tiptap-compatible markup', () => {
@@ -3609,6 +3829,14 @@ test('task lists and inline/display math round-trip through Tiptap-compatible ma
   const tasks = markdownToEditorHtml('- [ ] todo\n- [x] done')
   assert.equal(tasks.html, '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><div><p>todo</p></div></li><li data-type="taskItem" data-checked="true"><div><p>done</p></div></li></ul>')
   assert.equal(editorHtmlToMarkdown(tasks.html), '- [ ] todo\n- [x] done')
+  const nestedTasks = markdownToEditorHtml('- [ ] parent\n  - [x] child\n- [ ] next')
+  assert.equal(nestedTasks?.ok, true)
+  assert.equal(nestedTasks.html.includes('<p>parent</p>\n<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><div><p>child</p></div></li></ul>'), true)
+  assert.equal(editorHtmlToMarkdown(nestedTasks.html), '- [ ] parent\n  \n  - [x] child\n- [ ] next')
+  const mixedTasks = markdownToEditorHtml('- [ ] todo\n- plain\n- [x] again')
+  assert.equal(mixedTasks?.ok, true)
+  assert.equal(mixedTasks.html.includes('</ul>\n<ul><li><p>plain</p></li></ul>\n<ul data-type="taskList">'), true)
+  assert.equal(markdownToEditorHtml(editorHtmlToMarkdown(mixedTasks.html))?.ok, true)
   const tiptapTasks = '<ul data-type="taskList"><li data-checked="false" data-type="taskItem"><label><input type="checkbox"><span></span></label><div><p>todo</p></div></li><li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked="checked"><span></span></label><div><p>done</p></div></li></ul>'
   assert.equal(editorHtmlToMarkdown(tiptapTasks), '- [ ] todo\n- [x] done')
 
@@ -3918,6 +4146,59 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes("className: 'dshcl-continue-stop'"), true)
   assert.equal(source.includes('controller.abortContinuation()'), true)
   assert.equal(source.includes('dshcl-edit-submit, .dshcl-continue-stop'), true)
+  assert.equal(source.includes("className: 'dshcl-continue-thinking'"), true)
+  assert.equal(source.includes('streamText: continuationStreamText'), true)
+  assert.equal(source.includes('streamAppend: continuationStreamAppend'), true)
+  assert.equal(source.includes('function alignContinuationChatNodes'), true)
+  assert.equal(source.includes('source.replace(entries, window.hasMore)'), true)
+  assert.equal(source.includes("entry.event?.type !== 'assistant/message'"), true)
+  assert.equal(source.includes("clone.setAttribute('data-dshcl-continuation-content', '1')"), true)
+  assert.equal(source.includes('function paintContinuationMarkdown'), true)
+  assert.equal(source.includes('const parsed = markdownToEditorHtml(text)'), true)
+  assert.equal(source.includes('state.clone.innerHTML = parsed.html'), true)
+  assert.equal(source.includes('paintContinuationMarkdown(next, streamActive ? streamText : descriptor.activeText)'), true)
+  assert.equal(source.includes('function findContinuationTextTarget'), true)
+  assert.equal(source.includes('if (appendNew) parent.appendChild(created.clone)'), true)
+  assert.equal(source.includes('paintContinuationPlainText'), false)
+  assert.equal(source.includes('.dshcl-continuation-suffix'), false)
+
+  const priorInlineEditing = injected.inlineEditing.get()['session-x']
+  injected.setInlineEditing('session-x', null)
+  snapshot.generation = {
+    pending: true, continuation: true, targetMessageId: 'a1', startedAt: 1,
+    stream: { text: '', reasoning: false },
+  }
+  const beforeReasoningTree = assistantActions({ ...common, messageId: 'a1' })
+  assert.equal(findAll(beforeReasoningTree, node => node.props?.className === 'dshcl-continue-thinking').length, 0)
+  snapshot.generation = { ...snapshot.generation, stream: { text: '', reasoning: true } }
+  const thinkingTree = assistantActions({ ...common, messageId: 'a1' })
+  assert.equal(findAll(thinkingTree, node => node.props?.className === 'dshcl-continue-thinking').length, 1)
+  const thinkingBridge = findAll(thinkingTree, node => typeof node.props?.streamText === 'string')[0]
+  assert.equal(thinkingBridge.props.activeText, 'a **bold** reply')
+  assert.equal(thinkingBridge.props.streamText, '')
+  assert.equal(thinkingBridge.props.streamAppend, false)
+  snapshot.generation = {
+    ...snapshot.generation,
+    stream: { text: ' streamed suffix', reasoning: true },
+  }
+  const streamingTree = assistantActions({ ...common, messageId: 'a1' })
+  assert.equal(findAll(streamingTree, node => node.props?.className === 'dshcl-continue-thinking').length, 0)
+  const streamingBridge = findAll(streamingTree, node => typeof node.props?.streamText === 'string')[0]
+  assert.equal(streamingBridge.props.activeText, 'a **bold** reply')
+  assert.equal(streamingBridge.props.streamText, ' streamed suffix')
+  assert.equal(streamingBridge.props.streamAppend, true)
+  const originalContent = snapshot.messages.a1.content
+  snapshot.messages.a1.content = [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'a **bold** reply' },
+  ]
+  const extendingTree = assistantActions({ ...common, messageId: 'a1' })
+  const extendingBridge = findAll(extendingTree, node => typeof node.props?.streamText === 'string')[0]
+  assert.equal(extendingBridge.props.streamText, 'a **bold** reply streamed suffix')
+  assert.equal(extendingBridge.props.streamAppend, false)
+  snapshot.messages.a1.content = originalContent
+  snapshot.generation = null
+  injected.setInlineEditing('session-x', priorInlineEditing)
 
 
 
@@ -3944,14 +4225,22 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes('useRef(initialParsed !== null)'), false)
   // Opening the editor hides every sibling of the response MarkdownText root
   // (other MarkdownText blocks and native image-gallery slot output), not
-  // just the final text root. The bottom image control row no longer repeats
-  // the picture as a second thumbnail.
+  // just the final text root. In visual mode the Tiptap document shows the
+  // picture itself, while source-mode fallback has no Tiptap image node and
+  // therefore shows its own thumbnail in the image control row.
   assert.equal(source.includes('for (const sibling of target.parentElement?.children ?? [])'), true)
-  assert.equal(source.includes('dshcl-inline-image-thumb'), false)
+  assert.equal(source.includes('dshcl-inline-image-thumb'), true)
+  assert.equal(source.includes("mode === 'source' && sourceImageBlocks.length > 0"), true)
   assert.equal(source.includes('.dshcl-inline-editor .ProseMirror,.dshcl-inline-editor .ProseMirror:focus,.dshcl-inline-editor .ProseMirror:focus-visible{outline:none !important}'), true)
   assert.equal(source.includes('.dshcl-inline-live-editor'), false)
   assert.equal(source.includes("'editor.linkText'"), true)
-  assert.equal(source.includes("marks: [{ type: 'link', attrs: { href: url } }]"), true)
+  assert.equal(source.includes("'editor.linkTitle'"), true)
+  assert.equal(source.includes("updateInputRequest('title', event.target.value)"), true)
+  assert.equal(source.includes('.setLink({ href: url, title }).run()'), true)
+  assert.equal((source.match(/TiptapRuntime\.TaskItem\.configure\(\{ nested: true \}\)/g) ?? []).length, 2)
+  assert.equal(source.includes("key: 'split-paragraph'"), true)
+  assert.equal(source.includes('runRich(chain => chain.splitBlock())'), true)
+  assert.equal(source.includes("marks: [{ type: 'link', attrs: { href: url, title } }]"), true)
   assert.equal(source.includes('removeLinkRequest'), true)
   assert.equal(findAll(editorTree, node => node.props?.['aria-label'] === 'editor.blockGroup'
     && node.props?.role === 'group').length, 1)
@@ -3967,6 +4256,31 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes('let nativeMarkdownClass ='), true)
   assert.equal(source.includes('editor.view.dom.classList.add(name)'), true)
   assert.equal(source.includes("root.className = nativeMarkdownClass === ''"), true)
+
+  // Unsupported Markdown still falls back to the textarea, but images are
+  // not dropped from the editor UI in that mode.
+  const originalA1Content = snapshot.messages.a1.content
+  snapshot.messages.a1.content = [
+    { type: 'text', text: '![image](https://example.com/a.png)' },
+    { type: 'image', attachment: { attachmentId: 'reply-image-1', name: 'diagram.png' } },
+  ]
+  snapshot.messages.a1.imageTexts = ['diagram mapping']
+  const sourceEditingTree = assistantActions({
+    ...common,
+    messageId: 'a1',
+    getUiConversation: () => ({ peekImageUrl: () => 'data:image/png;base64,AA==' }),
+  })
+  const sourceEditorTree = typeof sourceEditingTree?.type === 'function'
+    ? sourceEditingTree.type(sourceEditingTree.props) : sourceEditingTree
+  assert.equal(findAll(sourceEditorTree, node => String(node.props?.className ?? '').split(' ').includes('dshcl-inline-source-images')).length, 1)
+  assert.equal(findAll(sourceEditorTree, node => node.props?.className === 'dshcl-inline-image-thumb').length, 1)
+  assert.equal(findAll(sourceEditorTree, node => String(node.props?.className ?? '').split(' ').includes('dshcl-inline-source-image')).length, 1)
+  const sourceImageMap = findAll(sourceEditorTree, node => node.props?.className === 'dshcl-inline-image-map')[0]
+  assert.equal(sourceImageMap.props.value, 'diagram mapping')
+  assert.equal(sourceImageMap.props.disabled, false)
+  snapshot.messages.a1.content = originalA1Content
+  delete snapshot.messages.a1.imageTexts
+
   const userTree = userActions({ ...common, messageId: 'u1' })
   assert.equal(findAll(userTree, node => node.props?.label === 'action.edit')[0].props.disabled, true)
 })

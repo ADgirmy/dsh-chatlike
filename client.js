@@ -512,6 +512,7 @@ window.__ModuleLoader__.load({
       'editor.h6': 'Heading 6',
       'editor.horizontalRule': 'Horizontal rule',
       'editor.lineBreak': 'Line break',
+      'editor.splitParagraph': 'Split paragraph',
       'editor.inlineMath': 'Inline math',
       'editor.blockMath': 'Display math',
       'editor.clearFormatting': 'Clear formatting',
@@ -558,6 +559,7 @@ window.__ModuleLoader__.load({
       'editor.sourceWithImages': 'Markdown source mode cannot preserve image positions. Remove the images or stay in visual editing.',
       'editor.linkPrompt': 'Link URL',
       'editor.linkText': 'Displayed text',
+      'editor.linkTitle': 'Link title (optional)',
       'editor.removeLink': 'Remove link',
       'editor.linkInvalid': 'Use an http(s), mailto, or local file link.',
       'editor.tablePrompt': 'Table columns x rows (for example 2x2)',
@@ -698,6 +700,7 @@ window.__ModuleLoader__.load({
       'continueConfirm.title': 'Start continuation?',
       'continueConfirm.confirm': 'Confirm',
       'continueConfirm.note': 'The continuation model cannot read or edit workspace content; use it for chat only.',
+      'continue.thinking': 'Thinking…',
       'share.title': 'Share message',
       'share.description': 'Preview the current selected reply as an image. Reasoning and tool calls are not included.',
       'share.previewAlt': 'Share image preview',
@@ -849,6 +852,7 @@ window.__ModuleLoader__.load({
       'editor.h6': '标题 6',
       'editor.horizontalRule': '分隔线',
       'editor.lineBreak': '换行',
+      'editor.splitParagraph': '拆分段落',
       'editor.inlineMath': '行内公式',
       'editor.blockMath': '块级公式',
       'editor.clearFormatting': '清除格式',
@@ -895,6 +899,7 @@ window.__ModuleLoader__.load({
       'editor.sourceWithImages': 'Markdown 源码模式无法保留图片的位置。请移除图片或继续使用可视化编辑。',
       'editor.linkPrompt': '链接地址',
       'editor.linkText': '显示文本',
+      'editor.linkTitle': '链接标题（可选）',
       'editor.removeLink': '移除链接',
       'editor.linkInvalid': '请使用 http(s)、mailto 或本地文件链接。',
       'editor.tablePrompt': '表格列数 x 行数（例如 2x2）',
@@ -1035,6 +1040,7 @@ window.__ModuleLoader__.load({
       'continueConfirm.title': '确认开始续写？',
       'continueConfirm.confirm': '确认',
       'continueConfirm.note': '续写模型无法读取或编辑工作区内容，只建议聊天使用。',
+      'continue.thinking': '正在思考…',
       'share.title': '分享消息',
       'share.description': '把当前选中的回答版本生成为图片并预览；不包含思考过程和工具调用。',
       'share.previewAlt': '分享图片预览',
@@ -1150,6 +1156,7 @@ html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] 
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-unfinished-tag){opacity:1!important}
 [class*="_actions"]:has(.dshcl-editing-badge){opacity:1!important}
+[class*="_actions"]:has(.dshcl-continue-thinking){opacity:1!important}
 [data-dshcl-reveal="1"] [class*="_actions"]{opacity:1!important}
 /* Host message actions are flex: lift the switcher left of copy/feedback, after the user clock. */
 [data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
@@ -1158,6 +1165,10 @@ html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] 
 .dshcl-branch-label{font-size:12px;line-height:1;color:var(--dsw-alias-label-secondary);padding:0 2px;font-variant-numeric:tabular-nums;user-select:none;white-space:nowrap}
 .dshcl-hidden-tag,.dshcl-unfinished-tag{display:inline-flex;align-items:center;height:22px;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;white-space:nowrap;margin-right:2px;user-select:none}
 .dshcl-editing-badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 28%,var(--dsw-alias-border-l1));border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);color:var(--dsw-alias-brand-primary);font-size:11px;line-height:1;white-space:nowrap;margin-right:2px;user-select:none}
+.dshcl-continue-thinking{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:22px;white-space:nowrap;user-select:none}
+.dshcl-continue-thinking::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-brand-primary);animation:dshcl-continue-pulse 1.1s ease-in-out infinite}
+@keyframes dshcl-continue-pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.dshcl-continue-thinking::before{animation:none}}
 .dshcl-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dshcl-icon-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshcl-icon-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
@@ -1415,6 +1426,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-inline-editor .dshcl-inline-image-node + .dshcl-inline-image-node{margin-top:10px}
 .dshcl-inline-images{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start}
 .dshcl-inline-image{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:34px;padding:3px 4px 3px 4px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px}
+.dshcl-inline-image-thumb{display:block;flex:none;width:32px;height:32px;border-radius:5px;object-fit:cover;background:var(--dsw-alias-interactive-bg-hover)}
 .dshcl-inline-image-glyph{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:5px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary);font-size:15px;flex:none}
 .dshcl-inline-image-name{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
 .dshcl-inline-image-map{box-sizing:border-box;width:124px;min-width:0;height:28px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;outline:none}
@@ -1659,7 +1671,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const href = node.attrs?.href ?? ''
         if (href === '') return inner()
         const destination = /[\s()<>]/.test(href) ? `<${href.replace(/>/g, '%3E')}>` : href
-        return `[${inner() || editorInlineTextEscape(href)}](${destination})`
+        const title = node.attrs?.title
+        const suffix = typeof title === 'string' && title !== ''
+          ? ` "${title.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : ''
+        return `[${inner() || editorInlineTextEscape(href)}](${destination}${suffix})`
       }
       if (tag === 'span' && node.attrs?.['data-type'] === 'inline-math') {
         const latex = String(node.attrs?.['data-latex'] ?? '')
@@ -1740,7 +1755,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     /** Convert one inline Markdown fragment to the editor's semantic HTML. Null means unsupported syntax. */
-    function editorInlineHtml(source) {
+    function editorInlineHtml(source, references) {
       let out = ''
       let index = 0
       while (index < source.length) {
@@ -1759,7 +1774,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           index += 1
           continue
         }
-        if (char === '<' && /[a-zA-Z/!?]/.test(source[index + 1] ?? '')) return null
+        if (char === '<') {
+          const autolink = /^<([^<>\s]+)>/.exec(source.slice(index))
+          if (autolink !== null) {
+            const target = autolink[1]
+            const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)
+            const href = email ? `mailto:${target}` : target
+            if ((email || /^(?:https?:|mailto:)/i.test(target)) && editorLinkAllowed(href)) {
+              out += `<a href="${editorEscapeHtml(href)}">${editorEscapeHtml(target)}</a>`
+              index += autolink[0].length
+              continue
+            }
+          }
+          if (/[a-zA-Z/!?]/.test(source[index + 1] ?? '')) return null
+        }
         if (char === '\\' && index + 1 < source.length && /[\\`*_{}[\]()#+\-.!>~|$]/.test(source[index + 1])) {
           out += editorEscapeHtml(source[index + 1])
           index += 2
@@ -1788,7 +1816,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (source.startsWith('***', index)) {
           const end = editorClosingDelimiter(source, '***', index + 3)
           if (end > index + 3) {
-            const inner = editorInlineHtml(source.slice(index + 3, end))
+            const inner = editorInlineHtml(source.slice(index + 3, end), references)
             if (inner === null) return null
             out += `<strong><em>${inner}</em></strong>`
             index = end + 3
@@ -1799,7 +1827,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (strongDelimiter !== '') {
           const end = editorClosingDelimiter(source, strongDelimiter, index + 2)
           if (end > index + 2) {
-            const inner = editorInlineHtml(source.slice(index + 2, end))
+            const inner = editorInlineHtml(source.slice(index + 2, end), references)
             if (inner === null) return null
             out += `<strong>${inner}</strong>`
             index = end + 2
@@ -1809,7 +1837,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (source.startsWith('~~', index)) {
           const end = editorClosingDelimiter(source, '~~', index + 2)
           if (end > index + 2) {
-            const inner = editorInlineHtml(source.slice(index + 2, end))
+            const inner = editorInlineHtml(source.slice(index + 2, end), references)
             if (inner === null) return null
             out += `<del>${inner}</del>`
             index = end + 2
@@ -1821,7 +1849,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (next !== undefined && next !== '*' && next.trim() !== '') {
             const end = editorClosingDelimiter(source, '*', index + 1)
             if (end > index + 1 && source[end - 1] !== ' ' && source[end - 1] !== '\\') {
-              const inner = editorInlineHtml(source.slice(index + 1, end))
+              const inner = editorInlineHtml(source.slice(index + 1, end), references)
               if (inner === null) return null
               out += `<em>${inner}</em>`
               index = end + 1
@@ -1830,18 +1858,32 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
         }
         if (char === '[') {
-          if (source[index + 1] === '^' || /^\[[^\]\n]+\]\[[^\]\n]*\]/.test(source.slice(index))) return null
+          if (source[index + 1] === '^') return null
           const rest = source.slice(index)
           const link = /^\[([^\]\n]+)\]\(<([^<>\n]+)>(?:\s+"([^"\n]*)")?\)/.exec(rest)
             ?? /^\[([^\]\n]+)\]\(([^\s)\n]+)(?:\s+"([^"\n]*)")?\)/.exec(rest)
           if (link !== null) {
-            if (link[3] !== undefined || !editorLinkAllowed(link[2])) return null
-            const inner = editorInlineHtml(link[1])
+            if (!editorLinkAllowed(link[2])) return null
+            const inner = editorInlineHtml(link[1], references)
             if (inner === null) return null
-            out += `<a href="${editorEscapeHtml(link[2])}">${inner}</a>`
+            out += `<a href="${editorEscapeHtml(link[2])}"${link[3] !== undefined ? ` title="${editorEscapeHtml(link[3])}"` : ''}>${inner}</a>`
             index += link[0].length
             continue
           }
+          const reference = /^\[([^\]\n]+)\]\[([^\]\n]*)\]/.exec(rest)
+          const shortcut = reference === null ? /^\[([^\]\n]+)\]/.exec(rest) : null
+          const label = reference === null ? shortcut?.[1] : (reference[2] === '' ? reference[1] : reference[2])
+          const definition = label === undefined
+            ? undefined : references?.get(String(label).trim().toLowerCase())
+          if (definition !== undefined) {
+            if (!editorLinkAllowed(definition.url)) return null
+            const inner = editorInlineHtml(reference === null ? shortcut[1] : reference[1], references)
+            if (inner === null) return null
+            out += `<a href="${editorEscapeHtml(definition.url)}"${definition.title !== undefined ? ` title="${editorEscapeHtml(definition.title)}"` : ''}>${inner}</a>`
+            index += reference === null ? shortcut[0].length : reference[0].length
+            continue
+          }
+          if (reference !== null) return null
         }
         out += editorEscapeHtml(char)
         index += 1
@@ -1897,7 +1939,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     function editorListMatch(line) {
       const match = /^( *)([-+*]|\d{1,9}[.)])[ \t]+(.*)$/.exec(line)
       if (match === null) return undefined
-      return { indent: match[1].length, marker: match[2], ordered: /^\d/.test(match[2]), text: match[3] }
+      return {
+        indent: match[1].length, marker: match[2], ordered: /^\d/.test(match[2]), text: match[3],
+        contentIndent: match[0].length - match[3].length,
+      }
     }
 
     function editorTaskItemMatch(line) {
@@ -1974,19 +2019,61 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return changed
     }
 
+    function editorReferenceDefinition(line) {
+      const match = /^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:<([^<>\n]+)>|(\S+))(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'|\(([^)\n]*)\)))?[ \t]*$/.exec(line)
+      if (match === null) return undefined
+      const label = match[1].trim().toLowerCase()
+      if (label === '') return undefined
+      const title = match[4] ?? match[5] ?? match[6]
+      return { label, url: match[2] ?? match[3], ...(title === undefined ? {} : { title }) }
+    }
+
+    function editorCollectReferenceDefinitions(markdown) {
+      const references = new Map()
+      let fence
+      for (const line of markdown.split(/\r?\n/)) {
+        const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+        if (marker !== null) {
+          if (fence === undefined) {
+            fence = marker[1]
+            continue
+          }
+          if (marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === '') {
+            fence = undefined
+            continue
+          }
+        }
+        if (fence !== undefined || /^ {4}/.test(line)) continue
+        const definition = editorReferenceDefinition(line)
+        if (definition !== undefined && !references.has(definition.label)) {
+          references.set(definition.label, {
+            url: definition.url,
+            ...(definition.title === undefined ? {} : { title: definition.title }),
+          })
+        }
+      }
+      return references
+    }
+
     /**
      * Parse the Markdown subset that can be edited visually. Returns null when
      * the input contains syntax that the editor must not rewrite blindly.
      */
-    function markdownToEditorHtml(markdown) {
+    function markdownToEditorHtml(markdown, inheritedReferences) {
       const source = String(markdown).replace(/\r\n?/g, '\n')
       const lines = source.split('\n')
+      const references = inheritedReferences ?? editorCollectReferenceDefinitions(source)
       const blocks = []
       let index = 0
       const fail = () => null
       while (index < lines.length) {
         const line = lines[index]
         if (line.trim() === '') {
+          index += 1
+          continue
+        }
+        const referenceDefinition = editorReferenceDefinition(line)
+        if (referenceDefinition !== undefined && references.has(referenceDefinition.label)) {
           index += 1
           continue
         }
@@ -2021,7 +2108,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         const heading = /^ {0,3}(#{1,6})[ \t]+(.*)$/.exec(line)
         if (heading !== null) {
-          const inner = editorInlineHtml(heading[2])
+          const inner = editorInlineHtml(heading[2], references)
           if (inner === null) return fail()
           blocks.push(`<h${heading[1].length}>${inner}</h${heading[1].length}>`)
           index += 1
@@ -2040,7 +2127,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             quote.push(match[1])
             index += 1
           }
-          const inner = markdownToEditorHtml(quote.join('\n'))
+          const inner = markdownToEditorHtml(quote.join('\n'), references)
           if (inner === null) return fail()
           blocks.push(`<blockquote>${inner.html}</blockquote>`)
           continue
@@ -2051,7 +2138,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const aligns = separator.map(editorTableAlign)
           let table = '<table><thead><tr>'
           for (let column = 0; column < header.length; column += 1) {
-            const inner = editorInlineHtml(header[column])
+            const inner = editorInlineHtml(header[column], references)
             if (inner === null) return fail()
             const align = aligns[column] ?? ''
             table += `<th${align === '' ? '' : ` data-dshcl-align="${align}" style="text-align:${align}"`}>${inner}</th>`
@@ -2062,7 +2149,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const row = editorSplitTableRow(lines[index])
             table += '<tr>'
             for (let column = 0; column < row.length; column += 1) {
-              const inner = editorInlineHtml(row[column])
+              const inner = editorInlineHtml(row[column], references)
               if (inner === null) return fail()
             const align = aligns[column] ?? ''
             table += `<td${align === '' ? '' : ` data-dshcl-align="${align}" style="text-align:${align}"`}>${inner}</td>`
@@ -2074,42 +2161,107 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           blocks.push(table)
           continue
         }
-        const firstTask = editorTaskItemMatch(line)
-        if (firstTask !== undefined) {
-          const items = []
-          while (index < lines.length) {
-            const task = editorTaskItemMatch(lines[index])
-            if (task === undefined) break
-            const inner = editorInlineHtml(task.text)
-            if (inner === null) return fail()
-            items.push(`<li data-type="taskItem" data-checked="${task.checked}"><div><p>${inner}</p></div></li>`)
-            index += 1
-          }
-          if (index < lines.length && lines[index].trim() !== '') return fail()
-          blocks.push(`<ul data-type="taskList">${items.join('')}</ul>`)
-          continue
-        }
         const firstList = editorListMatch(line)
         if (firstList !== undefined) {
           if (firstList.indent !== 0) return fail()
-          const items = []
-          while (index < lines.length) {
-            const item = editorListMatch(lines[index])
-            if (item === undefined || item.indent !== 0 || item.ordered !== firstList.ordered) break
-            if (/^\[[ xX]\](?:[ \t]|$)/.test(item.text)) return fail()
-            const inner = editorInlineHtml(item.text)
-            if (inner === null) return fail()
-            items.push(`<li>${inner}</li>`)
-            index += 1
+          const parseListBlock = (startIndex, baseIndent) => {
+            const first = editorListMatch(lines[startIndex])
+            if (first === undefined) return undefined
+            const ordered = first.ordered
+            const taskOf = text => (/^\[([ xX])\](?:[ \t]+(.*))?$/.exec(text))
+            const taskList = !ordered && taskOf(first.text) !== null
+            const items = []
+            let cursor = startIndex
+            while (cursor < lines.length) {
+              if (lines[cursor].trim() === '') {
+                let next = cursor
+                while (next < lines.length && lines[next].trim() === '') next += 1
+                const nextItem = editorListMatch(lines[next])
+                if (nextItem !== undefined && nextItem.indent === baseIndent && nextItem.ordered === ordered) {
+                  cursor = next
+                  continue
+                }
+                break
+              }
+              const item = editorListMatch(lines[cursor])
+              if (item === undefined || item.indent !== baseIndent || item.ordered !== ordered) break
+              const itemTask = !ordered ? taskOf(item.text) : null
+              if ((itemTask !== null) !== taskList) break
+              const content = [itemTask === null ? item.text : (itemTask[2] ?? '')]
+              cursor += 1
+              while (cursor < lines.length) {
+                const continued = lines[cursor]
+                if (continued.trim() === '') {
+                  let look = cursor + 1
+                  while (look < lines.length && lines[look].trim() === '') look += 1
+                  if (look >= lines.length) break
+                  const nextIndent = /^ */.exec(lines[look])[0].length
+                  if (nextIndent <= baseIndent) break
+                  content.push('')
+                  cursor += 1
+                  continue
+                }
+                const indent = /^ */.exec(continued)[0].length
+                if (indent <= baseIndent) break
+                content.push(continued.slice(Math.min(indent, item.contentIndent)))
+                cursor += 1
+              }
+              let nestedIndent = Number.POSITIVE_INFINITY
+              for (let lineIndex = 1; lineIndex < content.length; lineIndex += 1) {
+                if (content[lineIndex].trim() === '') continue
+                nestedIndent = Math.min(nestedIndent, /^ */.exec(content[lineIndex])[0].length)
+              }
+              if (Number.isFinite(nestedIndent) && nestedIndent > 0) {
+                for (let lineIndex = 1; lineIndex < content.length; lineIndex += 1) {
+                  content[lineIndex] = content[lineIndex].slice(nestedIndent)
+                }
+              }
+              const parsedItem = markdownToEditorHtml(content.join('\n'), references)
+              if (parsedItem === null) return undefined
+              items.push(taskList
+                ? `<li data-type="taskItem" data-checked="${itemTask[1].toLowerCase() === 'x'}"><div>${parsedItem.html}</div></li>`
+                : `<li>${parsedItem.html}</li>`)
+            }
+            const tag = ordered ? 'ol' : 'ul'
+            const start = ordered ? Number.parseInt(first.marker, 10) : 1
+            return {
+              html: `<${tag}${taskList ? ' data-type="taskList"' : ''}${ordered && start !== 1 ? ` start="${start}"` : ''}>${items.join('')}</${tag}>`,
+              next: cursor,
+            }
           }
+          const listBlock = parseListBlock(index, 0)
+          if (listBlock === undefined) return fail()
+          index = listBlock.next
           if (index < lines.length && lines[index].trim() !== '' && editorListMatch(lines[index]) === undefined) return fail()
-          const tag = firstList.ordered ? 'ol' : 'ul'
-          const start = firstList.ordered ? Number.parseInt(firstList.marker, 10) : 1
-          blocks.push(`<${tag}${firstList.ordered && start !== 1 ? ` start="${start}"` : ''}>${items.join('')}</${tag}>`)
+          blocks.push(listBlock.html)
           continue
         }
-        if (/^ {4}\S/.test(line) || /^\s*<\/?[a-zA-Z][^>]*>/.test(line) || /^\s*\[[^\]\n]+\]:\s*\S+/.test(line)) return fail()
-        if (index + 1 < lines.length && /^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[index + 1])) return fail()
+        if (/^ {4}/.test(line)) {
+          const code = []
+          while (index < lines.length) {
+            if (lines[index].trim() === '') {
+              code.push('')
+              index += 1
+              continue
+            }
+            if (!/^ {4}/.test(lines[index])) break
+            code.push(lines[index].slice(4))
+            index += 1
+          }
+          while (code.length > 0 && code[code.length - 1] === '') code.pop()
+          blocks.push(`<pre data-dshcl-lang=""><code>${editorEscapeHtml(code.join('\n'))}</code></pre>`)
+          continue
+        }
+        if (/^\s*<\/?[a-zA-Z][^>]*>/.test(line) || /^\s*\[[^\]\n]+\]:\s*\S+/.test(line)) return fail()
+        const setext = /^ {0,3}(=+|-+)[ \t]*$/.exec(lines[index + 1] ?? '')
+        if (setext !== null) {
+          const inner = editorInlineHtml(line, references)
+          if (inner === null) return fail()
+          const level = setext[1][0] === '=' ? 1 : 2
+          blocks.push(`<h${level}>${inner}</h${level}>`)
+          index += 2
+          continue
+        }
         const paragraph = []
         while (index < lines.length && lines[index].trim() !== '') {
           if (paragraph.length > 0 && editorStartsBlock(lines, index)) break
@@ -2117,7 +2269,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           paragraph.push(lines[index])
           index += 1
         }
-        const inner = editorInlineHtml(paragraph.join('\n'))
+        const inner = editorInlineHtml(paragraph.join('\n'), references)
         if (inner === null) return fail()
         blocks.push(`<p>${inner}</p>`)
       }
@@ -2144,27 +2296,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let number = Number.parseInt(node.attrs?.start ?? '1', 10)
       if (!Number.isFinite(number)) number = 1
       const lines = []
+      const baseIndent = '  '.repeat(depth)
       for (const child of node.children ?? []) {
         if (child.tag !== 'li') continue
         const taskMarker = taskList
           ? (child.attrs?.['data-checked'] === 'true' ? '- [x]' : '- [ ]')
           : (ordered ? `${number}.` : '-')
-        let inlineNodes = []
-        let inlineText = ''
-        for (const part of child.children ?? []) {
-          if (part.tag === 'ul' || part.tag === 'ol') {
-            inlineText += editorInlineChildren({ children: inlineNodes })
-            lines.push(`${'  '.repeat(depth)}${taskMarker} ${inlineText.trim()}`)
-            inlineText = ''
-            inlineNodes = []
-            lines.push(editorSerializeList(part, depth + 1))
-            continue
-          }
-          inlineNodes.push(part)
-        }
-        inlineText += editorInlineChildren({ children: inlineNodes })
-        const marker = taskMarker
-        lines.push(`${'  '.repeat(depth)}${marker} ${inlineText.trim().replace(/\n+/g, `\n${'  '.repeat(depth + 1)}`)}`)
+        const body = editorSerializeBlocks(child.children ?? []).replace(/\n+$/g, '')
+        const bodyLines = body === '' ? [''] : body.split('\n')
+        lines.push(`${baseIndent}${taskMarker} ${bodyLines[0]}`)
+        const continuationIndent = baseIndent + ' '.repeat((taskList ? 1 : taskMarker.length) + 1)
+        for (const line of bodyLines.slice(1)) lines.push(`${continuationIndent}${line}`)
         number += 1
       }
       return lines.join('\n')
@@ -2605,6 +2747,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     const GENERATION_POLL_MS = 700
+    const CONTINUATION_PROGRESS_POLL_MS = 100
 
     function branch2TotalOf(state, messageId) {
       const info = state?.messages?.[messageId]
@@ -2629,6 +2772,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let loadPromise = null
       let pollActive = false
       let pollTimer = null
+      let finalizingScrollMemory = null
+      let finalizingScrollTimer = null
+      let finalizingScrollTimerIsFrame = false
 
       const emit = () => {
         for (const listener of [...listeners]) listener()
@@ -2643,14 +2789,169 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         emit()
       }
 
+      function conversationScroller(root) {
+        if (typeof root.matches === 'function' && root.matches('[data-conversation-scroll]')) return root
+        return typeof root.querySelector === 'function' ? root.querySelector('[data-conversation-scroll]') : null
+      }
+
+      function captureFinalizingScroll() {
+        if (typeof document === 'undefined') return null
+        for (const root of sessionRoots(sessionId)) {
+          const scroller = conversationScroller(root)
+          if (scroller === null || scroller === undefined
+            || typeof scroller.getBoundingClientRect !== 'function') continue
+          const height = scroller.clientHeight
+          const floor = Math.max(0, scroller.scrollHeight - height)
+          const viewport = scroller.getBoundingClientRect()
+          const anchors = [...root.querySelectorAll('[data-chat-anchor-key]')].filter(row => (
+            row.closest('[hidden]') === null
+            && (typeof row.getClientRects !== 'function' || row.getClientRects().length > 0)
+          ))
+          const anchor = anchors.find(row => {
+            const rect = row.getBoundingClientRect()
+            return rect.bottom > viewport.top + 1 && rect.top < viewport.bottom
+          }) ?? anchors[0] ?? null
+          const holder = anchor?.closest?.('[data-chat-turn]') ?? null
+          const sameAnchorKind = anchor === null ? [] : anchors.filter(row => {
+            const candidate = row.closest('[data-chat-turn]')
+            return candidate !== null
+              && candidate.getAttribute('data-chat-turn') === holder?.getAttribute('data-chat-turn')
+              && candidate.getAttribute('data-chat-flow-kind') === holder?.getAttribute('data-chat-flow-kind')
+              && (candidate.getAttribute('data-chat-group-part') ?? null)
+                === (holder?.getAttribute('data-chat-group-part') ?? null)
+          })
+          return {
+            nearBottom: scroller.scrollTop >= floor - 25,
+            anchor: anchor === null ? null : {
+              key: anchor.getAttribute('data-chat-anchor-key'),
+              turn: holder?.getAttribute('data-chat-turn') ?? null,
+              kind: holder?.getAttribute('data-chat-flow-kind') ?? null,
+              part: holder?.getAttribute('data-chat-group-part') ?? null,
+              occurrence: sameAnchorKind.indexOf(anchor),
+              offset: anchor.getBoundingClientRect().top - viewport.top,
+            },
+          }
+        }
+        return null
+      }
+
+      function restoreFinalizingScroll(memory) {
+        if (memory === null || typeof document === 'undefined') return true
+        for (const root of sessionRoots(sessionId)) {
+          const scroller = conversationScroller(root)
+          if (scroller === null || scroller === undefined) continue
+          if (memory.nearBottom === true) {
+            const floor = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+            if (Math.abs(scroller.scrollTop - floor) > 0.5) scroller.scrollTop = floor
+            return true
+          }
+          if (memory.anchor === null) return false
+          const anchors = [...root.querySelectorAll('[data-chat-anchor-key]')].filter(row => (
+            row.closest('[hidden]') === null
+            && (typeof row.getClientRects !== 'function' || row.getClientRects().length > 0)
+          ))
+          let anchor = anchors.find(row => row.getAttribute('data-chat-anchor-key') === memory.anchor.key)
+          if (anchor === undefined && memory.anchor.turn !== null) {
+            const candidates = anchors.filter(row => {
+              const holder = row.closest('[data-chat-turn]')
+              return holder !== null
+                && holder.getAttribute('data-chat-turn') === memory.anchor.turn
+                && holder.getAttribute('data-chat-flow-kind') === memory.anchor.kind
+                && (holder.getAttribute('data-chat-group-part') ?? null) === memory.anchor.part
+            })
+            anchor = candidates[Math.max(0, Math.min(candidates.length - 1, memory.anchor.occurrence))] ?? candidates[0]
+          }
+          if (anchor === undefined) return false
+          const top = anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+          const floor = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+          const target = Math.max(0, Math.min(floor, scroller.scrollTop + top - memory.anchor.offset))
+          if (Math.abs(target - scroller.scrollTop) > 0.5) scroller.scrollTop = target
+          return true
+        }
+        return true
+      }
+
+      function scheduleFinalizingScrollRestore(memory) {
+        if (memory === null) return
+        let attempts = 0
+        const run = () => {
+          finalizingScrollTimer = null
+          finalizingScrollTimerIsFrame = false
+          if (disposed) return
+          if (restoreFinalizingScroll(memory)) return
+          attempts += 1
+          if (attempts < 8) finalizingScrollTimer = setTimeout(run, 32)
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          finalizingScrollTimerIsFrame = true
+          finalizingScrollTimer = requestAnimationFrame(() => {
+            finalizingScrollTimer = requestAnimationFrame(run)
+          })
+        } else {
+          finalizingScrollTimer = setTimeout(run, 0)
+        }
+      }
+
+      // DSH's chat nodes are built from the raw assistant/message records in
+      // the Session event window; the server-side message projection used for
+      // model history does not rewrite those nodes. When a completed in-place
+      // continuation makes the active text differ from the raw message, put
+      // the final content into that event window and let DSH rebuild its
+      // native chat nodes before our preview clone is retired.
+      function alignContinuationChatNodes(messages) {
+        let source
+        try {
+          const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
+          source = typeof sessions?.binding === 'function' ? sessions.binding(sessionId)?.eventSource : undefined
+        } catch {
+          return
+        }
+        const window = typeof source?.getSnapshot === 'function' ? source.getSnapshot() : undefined
+        if (window === undefined || !Array.isArray(window.entries)
+          || typeof source.replace !== 'function') return
+        const matched = new Set()
+        let changed = false
+        const entries = window.entries.map((entry) => {
+          if (entry?.type !== 'event' || entry.event?.type !== 'assistant/message'
+            || entry.event.surfaceOp !== 'append') return entry
+          const id = entry.event.data?.message?.id
+          if (id === undefined) return entry
+          const info = messages?.[id]
+          if (info?.role !== 'assistant'
+            || typeof info.text !== 'string' || typeof info.nativeText !== 'string'
+            || info.text === info.nativeText || !Array.isArray(info.content)) return entry
+          matched.add(id)
+          if (JSON.stringify(entry.event.data.message.content) === JSON.stringify(info.content)) return entry
+          changed = true
+          return {
+            ...entry,
+            event: {
+              ...entry.event,
+              data: {
+                ...entry.event.data,
+                message: { ...entry.event.data.message, content: info.content },
+              },
+            },
+          }
+        })
+        if (changed) source.replace(entries, window.hasMore)
+        for (const id of matched) messages[id].nativeText = messages[id].text
+      }
+
       function applyServerState(data) {
         if (disposed) return
         const messages = data?.messages !== null && typeof data?.messages === 'object' ? data.messages : {}
+        try {
+          alignContinuationChatNodes(messages)
+        } catch {
+          // Keep the existing Markdown preview if the host event window is unavailable.
+        }
         const generation = data?.generation !== null && typeof data?.generation === 'object' ? data.generation : null
         let hiddenTurns = [...new Set([
           ...(Array.isArray(data?.hiddenTurns) ? data.hiddenTurns : []),
           ...(Array.isArray(data?.supersededTurns) ? data.supersededTurns : []),
         ])].sort((a, b) => a - b)
+        const wasFinalizing = snapshot.generation?.finalizing === true
         if (generation?.finalizing === true) {
           // DSH applies the replay path immediately, while the old rows stay
           // in the DOM until the next state application. Hide the replaced
@@ -2664,7 +2965,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               if (Number.isInteger(message?.turn) && message.turn >= targetTurn) hidden.add(message.turn)
             }
             hiddenTurns = [...hidden].sort((a, b) => a - b)
+            if (wasFinalizing !== true) finalizingScrollMemory = captureFinalizingScroll()
           }
+        } else {
+          if (wasFinalizing && finalizingScrollMemory !== null) {
+            scheduleFinalizingScrollRestore(finalizingScrollMemory)
+          }
+          finalizingScrollMemory = null
         }
         snapshot = {
           ...snapshot,
@@ -2718,6 +3025,38 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             pollActive = false
             return
           }
+          if (snapshot.generation?.continuation === true && snapshot.generation?.finalizing !== true) {
+            try {
+              const progress = await requestJson(
+                `/continue-progress?sessionId=${encodeURIComponent(sessionId)}`,
+              )
+              if (disposed) {
+                pollActive = false
+                return
+              }
+              const generation = snapshot.generation
+              if (progress?.pending === true
+                && progress.startedAt === generation?.startedAt
+                && progress.targetMessageId === generation?.targetMessageId
+                && progress.stream !== null && typeof progress.stream === 'object') {
+                const stream = {
+                  text: typeof progress.stream.text === 'string' ? progress.stream.text : '',
+                  reasoning: progress.stream.reasoning === true,
+                }
+                if (generation.stream?.text !== stream.text
+                  || generation.stream?.reasoning !== stream.reasoning) {
+                  snapshot = { ...snapshot, generation: { ...generation, stream } }
+                  emit()
+                }
+                if (progress.finalizing !== true) {
+                  pollTimer = setTimeout(() => { void tick() }, CONTINUATION_PROGRESS_POLL_MS)
+                  return
+                }
+              }
+            } catch {
+              // The full state read below is the authoritative fallback.
+            }
+          }
           await load(true)
           if (disposed) {
             pollActive = false
@@ -2729,10 +3068,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             drainWaiters()
             return
           }
-          const delay = snapshot.generation?.finalizing === true ? 40 : GENERATION_POLL_MS
+          const delay = snapshot.generation?.finalizing === true ? 40
+            : snapshot.generation?.continuation === true ? CONTINUATION_PROGRESS_POLL_MS
+              : GENERATION_POLL_MS
           pollTimer = setTimeout(() => { void tick() }, delay)
         }
-        pollTimer = setTimeout(() => { void tick() }, GENERATION_POLL_MS)
+        pollTimer = setTimeout(() => { void tick() }, snapshot.generation?.continuation === true
+          ? CONTINUATION_PROGRESS_POLL_MS : GENERATION_POLL_MS)
       }
 
       function drainWaiters() {
@@ -2943,6 +3285,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (pollTimer !== null) clearTimeout(pollTimer)
         pollTimer = null
         pollActive = false
+        if (finalizingScrollTimer !== null) {
+          if (finalizingScrollTimerIsFrame === true && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(finalizingScrollTimer)
+          } else clearTimeout(finalizingScrollTimer)
+        }
+        finalizingScrollTimer = null
+        finalizingScrollTimerIsFrame = false
         const error = { code: 'disposed', message: 'The conversation was closed.' }
         for (const resolve of waiters.splice(0)) resolve({ state: snapshot, error })
         listeners.clear()
@@ -3060,6 +3409,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return undefined
     }
 
+    function findContinuationTextTarget(descriptor, rowsByNodeKey) {
+      if (typeof descriptor.nodeKey !== 'string' || descriptor.nodeKey === '') return undefined
+      const rows = rowsByNodeKey.get(descriptor.nodeKey)
+      if (rows === undefined) return undefined
+      for (const row of rows) {
+        const roots = [...row.querySelectorAll(
+          '[data-text-interaction-source]:not([data-markdown-variant="compact"]):not([data-dshcl-variant-content])',
+        )]
+        if (roots.length > 0) return roots[roots.length - 1]
+      }
+      return undefined
+    }
+
     function findInlineReplyTarget(sessionId, nodeKey) {
       if (typeof nodeKey !== 'string' || nodeKey === '') return undefined
       const rows = rowsByNodeKeyForSession(sessionId).get(nodeKey) ?? []
@@ -3123,63 +3485,135 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return { clone, textRoot: undefined }
     }
 
+    function createContinuationClone(descriptor, original) {
+      const clone = original.cloneNode(true)
+      cloneWithoutIds(clone)
+      clone.removeAttribute('data-text-interaction-source')
+      clone.setAttribute('data-dshcl-variant-content', '1')
+      clone.setAttribute('data-dshcl-continuation-content', '1')
+      return { clone, textRoot: undefined }
+    }
+
+    function paintContinuationMarkdown(state, text) {
+      if (state.markdownText === text) return
+      const parsed = markdownToEditorHtml(text)
+      if (parsed !== null && parsed.ok === true) {
+        state.clone.innerHTML = parsed.html
+        state.clone.style.whiteSpace = ''
+        for (const node of state.clone.querySelectorAll(
+          '[data-type="inline-math"], [data-type="block-math"]',
+        )) {
+          const latex = node.getAttribute('data-latex') ?? ''
+          node.textContent = node.getAttribute('data-type') === 'inline-math'
+            ? `$${latex}$` : `$$${latex}$$`
+        }
+      } else {
+        state.clone.textContent = text
+        state.clone.style.whiteSpace = 'pre-wrap'
+      }
+      state.markdownText = text
+      state.streamText = undefined
+    }
+
     function applyVariantPatch(id, descriptor, rowsByNodeKey) {
+      const variantTextChanged = typeof descriptor.activeText === 'string'
+        && typeof descriptor.nativeText === 'string'
+        && descriptor.activeText !== descriptor.nativeText
+      const streamText = descriptor.role === 'assistant'
+        && typeof descriptor.streamText === 'string'
+        ? descriptor.streamText
+        : ''
+      const streamActive = streamText !== ''
+      const assistantTextVariant = variantTextChanged && descriptor.role === 'assistant'
+      const continuationMode = streamActive || assistantTextVariant
       const wants = typeof descriptor.nodeKey === 'string'
         && descriptor.nodeKey !== ''
         && typeof descriptor.activeText === 'string'
         && typeof descriptor.nativeText === 'string'
-        && descriptor.activeText !== descriptor.nativeText
+        && (variantTextChanged || streamActive)
       if (!wants) {
         restoreVariantDom(id)
         return
       }
       let state = variantPatchDom.get(id)
-      const original = findVariantTarget(descriptor, rowsByNodeKey)
+      const original = continuationMode
+        ? findContinuationTextTarget(descriptor, rowsByNodeKey)
+        : findVariantTarget(descriptor, rowsByNodeKey)
       if (original === undefined) {
         if (state !== undefined) restoreVariantDom(id)
         return
       }
+      const appendNew = streamActive && descriptor.streamAppend === true
+      const mode = continuationMode ? 'stream' : 'variant'
       if (state !== undefined && (state.original !== original
         || state.nodeKey !== descriptor.nodeKey
-        || state.role !== descriptor.role)) {
+        || state.role !== descriptor.role
+        || state.mode !== mode
+        || state.appendNew !== appendNew)) {
         restoreVariantDom(id)
         state = undefined
       }
       if (state === undefined) {
         const parent = original.parentNode
         if (parent === null) return
-        const created = createVariantClone(descriptor, original)
+        const created = mode === 'variant'
+          ? createVariantClone(descriptor, original)
+          : createContinuationClone(descriptor, original)
         const priorHidden = original.hidden === true
-        parent.insertBefore(created.clone, original)
-        original.hidden = true
-        original.setAttribute('data-dshcl-variant-hidden', '1')
-        variantPatchDom.set(id, {
+        if (appendNew) parent.appendChild(created.clone)
+        else parent.insertBefore(created.clone, original)
+        if (!appendNew) {
+          original.hidden = true
+          original.setAttribute('data-dshcl-variant-hidden', '1')
+        }
+        const next = {
           original,
           clone: created.clone,
           textRoot: created.textRoot,
           priorHidden,
           nodeKey: descriptor.nodeKey,
           role: descriptor.role,
-        })
+          mode,
+          appendNew,
+          streamText: undefined,
+          markdownText: undefined,
+        }
+        if (mode === 'stream') {
+          paintContinuationMarkdown(next, streamActive ? streamText : descriptor.activeText)
+        }
+        variantPatchDom.set(id, next)
         return
       }
       if (state.clone.isConnected !== true) {
         if (state.clone.parentNode !== null) state.clone.remove()
         const parent = original.parentNode
         if (parent === null) return
-        const created = createVariantClone(descriptor, original)
-        parent.insertBefore(created.clone, original)
+        const created = state.mode === 'variant'
+          ? createVariantClone(descriptor, original)
+          : createContinuationClone(descriptor, original)
+        if (state.appendNew === true) parent.appendChild(created.clone)
+        else parent.insertBefore(created.clone, original)
         state.clone = created.clone
         state.textRoot = created.textRoot
+        state.streamText = undefined
+        state.markdownText = undefined
       }
-      if (original.hidden !== true) original.hidden = true
-      if (original.getAttribute('data-dshcl-variant-hidden') !== '1') {
-        original.setAttribute('data-dshcl-variant-hidden', '1')
+      if (state.appendNew !== true) {
+        if (original.hidden !== true) original.hidden = true
+        if (original.getAttribute('data-dshcl-variant-hidden') !== '1') {
+          original.setAttribute('data-dshcl-variant-hidden', '1')
+        }
       }
-      if (descriptor.role === 'user' && state.textRoot !== undefined && state.textRoot.isConnected === true) {
-        if (state.textRoot.textContent !== descriptor.activeText) state.textRoot.textContent = descriptor.activeText
-      } else if (state.clone.textContent !== descriptor.activeText) {
-        state.clone.textContent = descriptor.activeText
+      if (state.mode === 'variant') {
+        if (descriptor.role === 'user' && state.textRoot !== undefined && state.textRoot.isConnected === true) {
+          if (state.textRoot.textContent !== descriptor.activeText) state.textRoot.textContent = descriptor.activeText
+        } else if (descriptor.role === 'assistant') {
+          paintContinuationMarkdown(state, descriptor.activeText)
+        } else if (state.clone.textContent !== descriptor.activeText) {
+          state.clone.textContent = descriptor.activeText
+        }
+      } else {
+        paintContinuationMarkdown(state, streamActive ? streamText : descriptor.activeText)
       }
     }
 
@@ -3322,23 +3756,30 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return `${t(date.getFullYear() === current.getFullYear() ? 'clock.md' : 'clock.ymd', params)} ${clock}`
     }
 
-    function useVariantPatch({ id, sessionId, role, nodeKey, activeText, nativeText }) {
+    function useVariantPatch({ id, sessionId, role, nodeKey, activeText, nativeText, streamText, streamAppend }) {
+      const streamingText = typeof streamText === 'string' ? streamText : ''
       const enabled = typeof nodeKey === 'string' && nodeKey !== ''
         && typeof activeText === 'string' && typeof nativeText === 'string'
-        && activeText !== nativeText
+        && (activeText !== nativeText || streamingText !== '')
       useEffect(() => {
         if (!enabled) return undefined
-        registerVariantPatch(id, { sessionId, role, nodeKey, activeText, nativeText })
+        registerVariantPatch(id, {
+          sessionId, role, nodeKey, activeText, nativeText,
+          streamText: streamingText, streamAppend: streamAppend === true,
+        })
         return () => { removeVariantPatch(id) }
       }, [id, enabled])
       useEffect(() => {
         if (!enabled) return
-        updateVariantPatch(id, { sessionId, role, nodeKey, activeText, nativeText })
-      }, [id, enabled, sessionId, role, nodeKey, activeText, nativeText])
+        updateVariantPatch(id, {
+          sessionId, role, nodeKey, activeText, nativeText,
+          streamText: streamingText, streamAppend: streamAppend === true,
+        })
+      }, [id, enabled, sessionId, role, nodeKey, activeText, nativeText, streamingText, streamAppend])
     }
 
     function VariantPatchBridge({
-      sessionId, role, messageId, activeText, nativeText, displayTime, hiddenTurns, useChat, t,
+      sessionId, role, messageId, activeText, nativeText, streamText, streamAppend, displayTime, hiddenTurns, useChat, t,
     }) {
       const chatHook = typeof useChat === 'function' ? useChat : useNoopChat
       const nodeKey = chatHook(snapshot => findChatNodeKey(snapshot, role, messageId, hiddenTurns))
@@ -3350,6 +3791,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         nodeKey,
         activeText,
         nativeText,
+        streamText,
+        streamAppend,
       })
       useEffect(() => {
         const anchor = timeAnchor.current
@@ -3686,16 +4129,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         if (range !== undefined && range !== null) {
           let href = ''
+          let title = ''
           doc.nodesBetween(range.from, range.to, (node) => {
             if (href !== '' || node.isText !== true) return
             const mark = node.marks.find(item => item.type === linkType)
-            if (mark !== undefined) href = typeof mark.attrs.href === 'string' ? mark.attrs.href : ''
+            if (mark !== undefined) {
+              href = typeof mark.attrs.href === 'string' ? mark.attrs.href : ''
+              title = typeof mark.attrs.title === 'string' ? mark.attrs.title : ''
+            }
           })
           const text = doc.textBetween(range.from, range.to, ' ')
           if (href !== '' && text !== '') {
             return {
               kind: 'link', key: `link:${range.from}:${range.to}:${href}`,
-              from: range.from, to: range.to, href, text,
+              from: range.from, to: range.to, href, text, title,
             }
           }
         }
@@ -3738,9 +4185,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     function editorInputRequestFromContext(context) {
       if (context.kind === 'link') {
         return {
-          kind: 'link', value: context.href, text: context.text, hadLink: true,
+          kind: 'link', value: context.href, text: context.text, title: context.title, hadLink: true,
           contextKey: context.key, editFrom: context.from, editTo: context.to,
-          originalHref: context.href, originalText: context.text,
+          originalHref: context.href, originalText: context.text, originalTitle: context.title,
         }
       }
       return {
@@ -4123,6 +4570,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const [formatState, setFormatState] = useState(null)
       const [inputRequest, setInputRequest] = useState(null)
       const [contextTick, setContextTick] = useState(0)
+      const sourceImageBlocks = Array.isArray(initialContent)
+        ? initialContent.filter(block => block?.type === 'image' && block.attachment !== undefined)
+        : []
+      const initialSourceImageTexts = sourceImageBlocks.map((_, index) => (
+        typeof info?.imageTexts?.[index] === 'string' ? info.imageTexts[index] : ''
+      ))
+      const [sourceImageTexts, setSourceImageTexts] = useState(initialSourceImageTexts)
+      useEffect(() => {
+        setSourceImageTexts(initialSourceImageTexts)
+      }, [entry?.startedAt, messageId])
       const draftRef = useRef(initialText)
       const editorRef = useRef(null)
       const liveHtmlRef = useRef(null)
@@ -4251,10 +4708,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         const selection = editor.state.selection
         const text = editor.state.doc.textBetween(selection.from, selection.to, ' ')
+        const linkAttributes = hadLink ? editor.getAttributes('link') : {}
         setError(null)
         setInputRequest({
-          kind: 'link', value: hadLink ? (editor.getAttributes('link').href ?? '') : 'https://',
-          text, hadLink,
+          kind: 'link', value: hadLink ? (linkAttributes.href ?? '') : 'https://',
+          text, title: hadLink ? (linkAttributes.title ?? '') : '', hadLink,
         })
       }
 
@@ -4297,27 +4755,30 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           : (request.contextKey === undefined ? typedText.trim() : typedText)
         const editor = currentRichEditor()
         if (editor === null) return
+        const trimmedTitle = typeof request.title === 'string' ? request.title.trim() : ''
+        const title = trimmedTitle === '' ? null : trimmedTitle
+        const originalTitle = typeof request.originalTitle === 'string' ? request.originalTitle.trim() : ''
         const editing = Number.isInteger(request.editFrom) && Number.isInteger(request.editTo)
         let changed = false
         try {
           if (editing && text === request.originalText) {
-            if (url === request.originalHref) {
+            if (url === request.originalHref && trimmedTitle === originalTitle) {
               changed = true
             } else {
               changed = editor.chain().focus()
                 .setTextSelection({ from: request.editFrom, to: request.editTo })
-                .setLink({ href: url }).run()
+                .setLink({ href: url, title }).run()
               if (changed) editor.commands.setTextSelection(request.editTo)
             }
           } else if (editing) {
             changed = editor.chain().focus().insertContentAt({
               from: request.editFrom, to: request.editTo,
             }, {
-              type: 'text', text, marks: [{ type: 'link', attrs: { href: url } }],
+              type: 'text', text, marks: [{ type: 'link', attrs: { href: url, title } }],
             }).run()
           } else {
             changed = editor.chain().focus().insertContent({
-              type: 'text', text, marks: [{ type: 'link', attrs: { href: url } }],
+              type: 'text', text, marks: [{ type: 'link', attrs: { href: url, title } }],
             }).run()
           }
         } catch {
@@ -4765,8 +5226,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                     allowBase64: true,
                     HTMLAttributes: { class: 'dshcl-inline-image-node' },
                   }),
-                  TiptapRuntime.TaskList,
-                  TiptapRuntime.TaskItem,
+        TiptapRuntime.TaskList,
+        TiptapRuntime.TaskItem.configure({ nested: true }),
                   TiptapRuntime.Mathematics.configure({
                     katexOptions: { throwOnError: false },
                   }),
@@ -4867,7 +5328,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (busyRef.current || imageBusyRef.current
           || (inputRequest !== null && inputRequest.contextKey === undefined)) return
         const text = readDraft()
-        const blocks = mode === 'visual' ? readEditorBlocks() : undefined
+        let blocks = mode === 'visual' ? readEditorBlocks() : undefined
         if (mode === 'visual' && blocks === undefined) {
           setError(t(currentRichEditor() === null ? 'error.editUnavailable' : 'editor.imageTopLevelOnly'))
           return
@@ -4876,11 +5337,44 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           setError(t('error.empty'))
           return
         }
+        let sourceImageTextsChanged = false
+        if (mode === 'source' && sourceImageBlocks.length > 0) {
+          sourceImageTextsChanged = sourceImageBlocks.some((_, index) => (
+            (typeof info?.imageTexts?.[index] === 'string' ? info.imageTexts[index] : '')
+            !== (sourceImageTexts[index] ?? '')
+          ))
+          if (initialContent !== undefined && initialRegion !== undefined) {
+            const regionBlocks = initialContent.slice(initialRegion.start, initialRegion.end)
+            const regionTextCount = regionBlocks.filter(block => block?.type === 'text').length
+            if (regionTextCount > 1 && text !== entry?.text) {
+              setError(t('editor.sourceWithImages'))
+              return
+            }
+            if (regionTextCount === 1 || text === entry?.text) {
+              let imageIndex = initialContent.slice(0, initialRegion.start)
+                .filter(block => block?.type === 'image').length
+              const sourceBlocks = []
+              for (const block of regionBlocks) {
+                if (block?.type === 'text') {
+                  sourceBlocks.push({ type: 'text', text: regionTextCount === 1 ? text : block.text })
+                } else if (block?.type === 'image' && typeof block.attachment?.attachmentId === 'string') {
+                  sourceBlocks.push({
+                    type: 'image',
+                    attachment: { attachmentId: block.attachment.attachmentId },
+                    imageText: sourceImageTexts[imageIndex] ?? '',
+                  })
+                  imageIndex += 1
+                }
+              }
+              if (sourceBlocks.length > 0) blocks = sourceBlocks
+            }
+          }
+        }
         const signature = blocks === undefined ? null : JSON.stringify(blocks)
         const initialSignature = initialBlocksSignatureRef.current
         const changed = mode === 'visual' && signature !== null && initialSignature !== null
           ? signature !== initialSignature
-          : text !== entry?.text
+          : text !== entry?.text || sourceImageTextsChanged
         if (!changed) {
           setInlineEditing(sessionId, null)
           return
@@ -4956,6 +5450,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         ? [
           { key: 'rule', label: '―', name: 'editor.horizontalRule', run: () => runRich(chain => chain.setHorizontalRule()) },
           { key: 'break', label: '↵', name: 'editor.lineBreak', run: () => runRich(chain => chain.setHardBreak()) },
+          ...(blockKind === 'bulletList' || blockKind === 'numberedList' || blockKind === 'taskList'
+            ? [{ key: 'split-paragraph', label: '¶', name: 'editor.splitParagraph', run: () => runRich(chain => chain.splitBlock()) }]
+            : []),
           { key: 'math-inline', label: '$x$', name: 'editor.inlineMath', run: () => openMathRequest('mathInline') },
           { key: 'math-block', label: '∑', name: 'editor.blockMath', run: () => openMathRequest('mathBlock') },
           { key: 'clear', label: 'Tx', name: 'editor.clearFormatting', run: () => runRich(chain => chain.unsetAllMarks().clearNodes()) },
@@ -5119,6 +5616,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                     spellCheck: false,
                     onChange: (event) => updateInputRequest('text', event.target.value),
                     onKeyDown: onRequestKeyDown,
+                  })),
+                h('label', { className: 'dshcl-inline-request-label' },
+                  t('editor.linkTitle'),
+                  h('input', {
+                    className: 'dshcl-inline-request-input',
+                    type: 'text',
+                    value: inputRequest.title ?? '',
+                    placeholder: t('editor.linkTitle'),
+                    spellCheck: false,
+                    onChange: (event) => updateInputRequest('title', event.target.value),
+                    onKeyDown: onRequestKeyDown,
                   })))
               : h('label', { className: 'dshcl-inline-request-label' },
                 inputRequest.kind === 'table'
@@ -5183,6 +5691,45 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 }, '×'))
             }))
           : null,
+        mode === 'source' && sourceImageBlocks.length > 0
+          ? h('div', { className: 'dshcl-inline-images dshcl-inline-source-images', role: 'group', 'aria-label': t('editor.images') },
+            ...sourceImageBlocks.map((block, index) => {
+              const name = typeof block.attachment.name === 'string' && block.attachment.name !== ''
+                ? block.attachment.name : block.attachment.attachmentId || `${t('editor.image')} ${index + 1}`
+              let preview
+              try {
+                preview = typeof getUiConversation === 'function'
+                  ? getUiConversation()?.peekImageUrl?.(sessionId, block.attachment)
+                  : undefined
+              } catch { preview = undefined }
+              return h('div', { className: 'dshcl-inline-image dshcl-inline-source-image', key: `${block.attachment.attachmentId ?? 'image'}:${index}` },
+                preview !== undefined && preview !== ''
+                  ? h('img', { className: 'dshcl-inline-image-thumb', src: preview, alt: name })
+                  : h('span', { className: 'dshcl-inline-image-glyph', 'aria-hidden': 'true' }, '▧'),
+                h('span', { className: 'dshcl-inline-image-name' }, name),
+                assistantImageTextEnabled
+                  ? h('input', {
+                    type: 'text',
+                    className: 'dshcl-inline-image-map',
+                    value: sourceImageTexts[index] ?? '',
+                    placeholder: '[image]',
+                    spellCheck: false,
+                    'aria-label': `${t('editor.imageMapText')}: ${name}`,
+                    title: t('editor.imageMapText'),
+                    disabled: busy || imageBusy,
+                    onChange: (event) => {
+                      const value = event.target.value
+                      setSourceImageTexts(previous => {
+                        const next = [...previous]
+                        next[index] = value
+                        return next
+                      })
+                    },
+                  })
+                  : null,
+              )
+            }))
+          : null,
         error !== null ? h('div', { className: 'dshcl-inline-error', role: 'alert' }, error) : null,
         placedImages.length > 0 ? h('div', { className: 'dshcl-inline-note', role: 'status' }, t('editor.imageWarning')) : null,
         h('div', { className: 'dshcl-inline-note' }, t('editor.hint')),
@@ -5230,6 +5777,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const goalReason = goalLocked ? t('error.goalLocked') : undefined
       const locked = busy || regenerating || continuing || editLocked
       const hidden = info.hidden === true
+      const continuationOwnsMessage = state.generation?.continuation === true
+        && String(state.generation?.targetMessageId) === String(messageId)
+      const continuationActive = state.generation?.pending === true && continuationOwnsMessage
+      const continuationStream = continuationActive && typeof state.generation?.stream?.text === 'string'
+        ? state.generation.stream.text
+        : ''
+      const continuationThinking = continuationActive && continuationStream === ''
+        && state.generation?.stream?.reasoning === true
+      const continuationContent = Array.isArray(info.content) ? info.content : undefined
+      const continuationTail = continuationContent === undefined
+        ? undefined : continuationContent[continuationContent.length - 1]
+      const continuationExtendsText = continuationContent === undefined || continuationTail?.type === 'text'
+      const continuationBaseText = continuationExtendsText
+        ? continuationContent === undefined
+          ? String(info.text ?? '')
+          : String(continuationTail?.text ?? '')
+        : ''
+      const continuationStreamText = continuationActive && continuationStream !== ''
+        ? `${continuationBaseText}${continuationStream}`
+        : ''
+      const continuationStreamAppend = continuationActive && continuationStream !== ''
+        && !continuationExtendsText
       const switchBranch2 = (index) => {
         if (locked || info.canBranch === false) return
         controller.selectBranch2(messageId, index)
@@ -5370,6 +5939,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         h('span', { className: 'dshcl-actions' },
           hidden ? h(HiddenTag, { t }) : null,
           info.unfinished === true ? h(UnfinishedTag, { t }) : null,
+          continuationThinking
+            ? h('span', { className: 'dshcl-continue-thinking', role: 'status' }, t('continue.thinking'))
+            : null,
           quickButtonEnabled(preferences, 'hide') && (hidden || info.canHide === true)
             ? h(IconButton, {
               label: hidden ? t('action.showTurn') : t('action.hideTurn'),
@@ -5433,6 +6005,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             messageId,
             activeText: info.text,
             nativeText: info.nativeText,
+            streamText: continuationStreamText,
+            streamAppend: continuationStreamAppend,
             displayTime: info.createdAt,
             hiddenTurns: state.hiddenTurns,
             useChat,
@@ -5470,6 +6044,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const lockTitle = editLocked ? t('error.editingLocked') : busyTitle
       const locked = busy || regenerating || continuing || editLocked
       const hidden = info.hidden === true
+      const continuationActive = state.generation?.pending === true
+        && state.generation?.continuation === true
+        && String(state.generation?.targetMessageId) === String(userMessageId)
+      const continuationThinking = continuationActive
+        && typeof state.generation?.stream?.text === 'string' && state.generation.stream.text === ''
+        && state.generation?.stream?.reasoning === true
       const toggleHidden = () => {
         if (locked || (!hidden && info.canHide !== true)) return
         void changeModelVisibility(controller, notice, turn, !hidden, t)
@@ -5549,6 +6129,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         h('span', { className: 'dshcl-actions' },
           hidden ? h(HiddenTag, { t }) : null,
           info.unfinished === true ? h(UnfinishedTag, { t }) : null,
+          continuationThinking
+            ? h('span', { className: 'dshcl-continue-thinking', role: 'status' }, t('continue.thinking'))
+            : null,
           quickButtonEnabled(preferences, 'hide') && (hidden || info.canHide === true)
             ? h(IconButton, {
               label: hidden ? t('action.showTurn') : t('action.hideTurn'),
@@ -5727,18 +6310,33 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const nativePending = state.generation?.pending === true && state.generation?.mode === 'native'
       const generationPending = state.generation?.pending === true
       const continuationPending = generationPending && state.generation?.continuation === true
-      // Native regeneration runs on the ordinary DSH agent loop, which already
-      // supports the stock busy composer (queue or steer). Leave the input,
-      // permission picker, attachment button, and Stop control to DSH. Only a
-      // branch mutation (edit/switch/delete/visibility) or the direct-model
-      // fallback, which bypasses that loop, needs the temporary block.
+      // Native regeneration and continuation leave the input, permission
+      // picker and attachment button editable. Only a branch mutation
+      // (edit/switch/delete/visibility) or a direct-model regeneration needs
+      // the whole-composer temporary block.
       const composerBusyReason = nativePending
         ? undefined
-        : continuationPending
-          ? t('composer.continueBusy')
-          : generationPending || state.pending !== null
-            ? t('composer.branchBusy')
-            : undefined
+        : (generationPending && !continuationPending) || state.pending !== null
+          ? t('composer.branchBusy')
+          : undefined
+
+      useEffect(() => {
+        if (!continuationPending || typeof document === 'undefined') return undefined
+        const onKeyDown = (event) => {
+          if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+          if (event.key !== 'Enter' || event.shiftKey) return
+          const target = event.target
+          if (target === null || target === undefined || typeof target.closest !== 'function') return
+          const editable = target.closest('[contenteditable], textarea, input')
+          if (editable === null || editable.closest('[data-composer-seat]') === null) return
+          if (!sessionRoots(sessionId).some(root => root.contains(editable))) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => document.removeEventListener('keydown', onKeyDown, true)
+      }, [continuationPending, sessionId])
 
       useEffect(() => {
         if (typeof document === 'undefined') return undefined
@@ -6435,8 +7033,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 allowBase64: true,
                 HTMLAttributes: { class: 'dshcl-inline-image-node' },
               }),
-              TiptapRuntime.TaskList,
-              TiptapRuntime.TaskItem,
+        TiptapRuntime.TaskList,
+        TiptapRuntime.TaskItem.configure({ nested: true }),
               TiptapRuntime.Mathematics.configure({
                 katexOptions: { throwOnError: false },
               }),

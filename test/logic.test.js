@@ -27,6 +27,7 @@ import {
   indexEvents,
   isActivePairHidden,
   isBusyEvents,
+  isHiddenPlaceholderMessage,
   isPluginCarrierMessage,
   leafVersionPaths,
   maxTurnOf,
@@ -892,6 +893,9 @@ test('visibility records blank target messages and restore their recorded conten
   assert.equal(hiddenAssistant.role, 'assistant')
   assert.equal(hiddenAssistant.id, 'a1')
   assert.deepEqual(hiddenAssistant.content, [{ type: 'text', text: '\u200b' }])
+  assert.equal(isHiddenPlaceholderMessage(hiddenUser), true)
+  assert.equal(isHiddenPlaceholderMessage(hiddenAssistant), true)
+  assert.equal(isHiddenPlaceholderMessage(events.find(item => item.seq === 3).data), false)
   assert.equal(hiddenAssistant.source.replayState, undefined)
   assert.equal(JSON.stringify(hiddenAssistant).includes('first answer'), false)
   assert.equal(JSON.stringify(hiddenAssistant).includes('think'), false)

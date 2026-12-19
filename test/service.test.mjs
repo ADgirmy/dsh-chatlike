@@ -14,6 +14,7 @@ import {
   hiddenPairsOf,
   indexEvents,
   isActivePairHidden,
+  isHiddenPlaceholderMessage,
   leafVersionPaths,
   maxTurnOf,
   parseExchangeRecord,
@@ -869,6 +870,13 @@ function getState(harness, sessionId) {
   return callRoute(harness, 'state', {
     method: 'GET',
     url: `/dsh-chatlike/state?sessionId=${sessionId}`,
+  })
+}
+
+function getContinuationProgress(harness, sessionId) {
+  return callRoute(harness, 'continue-progress', {
+    method: 'GET',
+    url: `/dsh-chatlike/continue-progress?sessionId=${sessionId}`,
   })
 }
 
@@ -2401,20 +2409,14 @@ test('continue sends the selected assistant content as a prefix and saves a new 
   assert.equal(started.status, 200, JSON.stringify(started.json))
   assert.equal(started.json.ok, true)
   assert.equal(started.json.pending, true)
-  let finalizing
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const view = await getState(harness, 's1')
-    if (view.json.generation?.finalizing === true) { finalizing = view.json; break }
-    if (view.json.generation?.pending !== true) break
-    await new Promise(resolve => setTimeout(resolve, 1))
-  }
-  assert.ok(finalizing)
-  assert.equal(finalizing.generation.pending, true)
-  assert.equal(finalizing.messages.a2.text, 'second answer')
+  assert.equal(started.json.state.generation.finalizing, undefined)
+  assert.equal(started.json.state.messages.a2.branch2.total, 2)
+  assert.equal(started.json.state.messages.a2.nativeText, 'second answer')
   const finished = await waitForGeneration(harness, 's1')
   assert.equal(finished.json.generation.pending, false)
   assert.equal(finished.json.generation.error, undefined)
   assert.equal(finished.json.messages.a2.text, 'second answer continued')
+  assert.equal(finished.json.messages.a2.nativeText, 'second answer')
   assert.equal(finished.json.messages.a2.canEdit, true)
   assert.equal(finished.json.messages.a2.canRegenerate, true)
   assert.deepEqual(finished.json.messages.a2.branch2, { index: 2, total: 2 })
@@ -2475,6 +2477,15 @@ test('DeepSeek continuation uses the Chat Completions beta prefix endpoint', asy
     const surfaceNodes = harness.sourceSession.surface.nodes
     surfaceNodes.splice(surfaceNodes.indexOf(carrierEvent.seq), 1)
     surfaceNodes.splice(surfaceNodes.indexOf(10), 0, carrierEvent.seq)
+    const hiddenPlaceholderEvent = harness.sourceSession.append('user/message', {
+      id: 'hidden-placeholder-for-test',
+      role: 'user',
+      content: [{ type: 'text', text: '\u200b' }],
+      source: { kind: 'user' },
+      chatlikeHiddenPlaceholder: true,
+    }, { surfaceOp: 'append' })
+    surfaceNodes.splice(surfaceNodes.indexOf(hiddenPlaceholderEvent.seq), 1)
+    surfaceNodes.splice(surfaceNodes.indexOf(10), 0, hiddenPlaceholderEvent.seq)
     harness.sourceSelection.provider = 'deepseek-account'
     harness.sourceSelection.model = 'deepseek-flash'
     harness.sourceSelection.reasoningEffort = 'high'
@@ -2525,6 +2536,75 @@ test('DeepSeek continuation uses the Chat Completions beta prefix endpoint', asy
     assert.equal(requests[2].body.messages.at(-1).content, 'second answer，又说下去\n\n')
     assert.equal(authRequests.length, 2)
     assert.equal(harness.llmCalls.length, 0)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('a running DeepSeek prefix continuation exposes live text and reasoning progress', async () => {
+  const originalFetch = globalThis.fetch
+  const encoder = new TextEncoder()
+  let bodyController
+  const deepseekAuth = {
+    async authorize() {
+      return {
+        kind: 'account',
+        endpoint: 'https://api.deepseek.com/beta/chat/completions',
+        headers: { authorization: 'Bearer test-token' },
+      }
+    },
+  }
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) { bodyController = controller },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  try {
+    const harness = createHarness({ deepseekAuth })
+    harness.sourceSelection.provider = 'deepseek-account'
+    harness.sourceSelection.model = 'deepseek-flash'
+    harness.sourceSelection.reasoningEffort = 'high'
+    const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200, JSON.stringify(started.json))
+    assert.equal(started.json.state.generation.pending, true)
+    assert.deepEqual(started.json.state.generation.stream, { text: '', reasoning: false })
+    for (let attempt = 0; attempt < 200 && bodyController === undefined; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    assert.ok(bodyController)
+    bodyController.enqueue(encoder.encode(
+      'data: {"choices":[{"index":0,"delta":{"reasoning_content":"想想"},"finish_reason":null}]}\n\n',
+    ))
+    bodyController.enqueue(encoder.encode(
+      'data: {"choices":[{"index":0,"delta":{"content":"甲"},"finish_reason":null}]}\n\n',
+    ))
+    let progress
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      progress = await getContinuationProgress(harness, 's1')
+      if (progress.json?.stream?.text === '甲') break
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    assert.equal(progress.status, 200)
+    assert.equal(progress.json.pending, true)
+    assert.equal(progress.json.finalizing, false)
+    assert.deepEqual(progress.json.stream, { text: '甲', reasoning: true })
+    const liveState = await getState(harness, 's1')
+    assert.equal(liveState.json.generation.pending, true)
+    assert.deepEqual(liveState.json.generation.stream, { text: '甲', reasoning: true })
+    assert.equal(liveState.json.messages.a2.text, 'second answer')
+    bodyController.enqueue(encoder.encode(
+      'data: {"choices":[{"index":0,"delta":{"content":"乙"},"finish_reason":null}]}\n\n',
+    ))
+    bodyController.enqueue(encoder.encode(
+      'data: {"choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}]}\n\n',
+    ))
+    bodyController.enqueue(encoder.encode('data: [DONE]\n\n'))
+    bodyController.close()
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.pending, false)
+    assert.equal(finished.json.generation.error, undefined)
+    assert.equal(finished.json.messages.a2.text, 'second answer甲乙')
+    const after = await getContinuationProgress(harness, 's1')
+    assert.equal(after.json.pending, false)
+    assert.deepEqual(after.json.stream, { text: '甲乙', reasoning: true })
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -3551,6 +3631,20 @@ test('hiding a turn removes it from the model context while keeping its transcri
   assert.equal(JSON.stringify(derived).includes('second prompt'), true)
   assert.equal(JSON.stringify(derived).includes('third prompt'), true)
 
+  const callsBeforeHiddenForward = harness.llmCalls.length
+  let hiddenNextCalls = 0
+  harness.operationListeners.get('llm/stream')[0]({
+    provider: 'p', model: 'm', messages: derived,
+  }, () => { hiddenNextCalls += 1; return (async function* () {})() })
+  assert.equal(hiddenNextCalls, 0)
+  assert.equal(harness.llmCalls.length, callsBeforeHiddenForward + 1)
+  const hiddenForwarded = harness.llmCalls[callsBeforeHiddenForward]
+  assert.equal(hiddenForwarded.messages.some(message => isHiddenPlaceholderMessage(message)), false)
+  assert.equal(JSON.stringify(hiddenForwarded.messages).includes('\u200b'), false)
+  assert.equal(JSON.stringify(hiddenForwarded.messages).includes('first prompt'), false)
+  assert.equal(JSON.stringify(hiddenForwarded.messages).includes('first answer'), false)
+  assert.equal(JSON.stringify(hiddenForwarded.messages).includes('second prompt'), true)
+
   const beforeRepeat = harness.sourceSession.events.filter(item => (
     item.type === VARIANT_RECORD_TYPE && item.data?.version === 2
   )).length
@@ -4417,6 +4511,7 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/branch2',
     '/dsh-chatlike/continue',
     '/dsh-chatlike/continue-abort',
+    '/dsh-chatlike/continue-progress',
     '/dsh-chatlike/delete',
     '/dsh-chatlike/edit',
     '/dsh-chatlike/export-versions',
