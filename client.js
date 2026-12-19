@@ -1182,8 +1182,8 @@ window.__ModuleLoader__.load({
     const CSS = `
 [data-dshcl-hidden="1"]{display:none!important}
 [data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}
-[data-conversation-session][data-dshcl-version-fade="out"] [data-conversation-content]{opacity:0;transition:opacity 80ms ease}
-[data-conversation-session][data-dshcl-version-fade="in"] [data-conversation-content]{opacity:1;transition:opacity 140ms ease}
+[data-chat-flow][data-dshcl-version-fade="out"]{opacity:0;transition:opacity 80ms ease}
+[data-chat-flow][data-dshcl-version-fade="in"]{opacity:1;transition:opacity 140ms ease}
 /* DSH's built-in history pager can leave a materialized Chatlike path half reloaded. */
 html:not([data-dshcl-ui-visible="0"]) [data-chat-history]{display:none!important}
 html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] .dshcl-notice{display:none!important}
@@ -2839,6 +2839,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let finalizingScrollMemory = null
       let finalizingScrollTimer = null
       let finalizingScrollTimerIsFrame = false
+      const activeVersionFade = new Set()
       let continuationStream = { text: '', reasoning: false }
       const continuationStreamListeners = new Set()
       let continuationStreamFrame = null
@@ -3063,16 +3064,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         })
       }
 
-      function versionFadeRoots() {
+      function versionFadeTargets() {
         if (typeof document === 'undefined' || document === null) return []
-        const roots = []
+        const targets = []
         for (const root of sessionRoots(sessionId)) {
-          const content = typeof root.querySelector === 'function'
-            ? root.querySelector('[data-conversation-content]')
+          const flow = typeof root.querySelector === 'function'
+            ? root.querySelector('[data-chat-flow]')
             : null
-          if (content !== null && content !== undefined) roots.push(root)
+          if (flow !== null && flow !== undefined) targets.push(flow)
         }
-        return roots
+        return targets
       }
 
       function versionFadeAvailable() {
@@ -3082,8 +3083,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true)
       }
 
+      function markVersionFade(targets, value) {
+        for (const target of targets) {
+          target.setAttribute?.('data-dshcl-version-fade', value)
+          activeVersionFade.add(target)
+        }
+      }
+
       function clearVersionFade() {
-        for (const root of sessionRoots(sessionId)) root.removeAttribute?.('data-dshcl-version-fade')
+        for (const target of activeVersionFade) {
+          target.removeAttribute?.('data-dshcl-version-fade')
+        }
+        activeVersionFade.clear()
       }
 
       async function restoreBranchSwitchScrollForReveal(memory) {
@@ -3103,19 +3114,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
-      // A View Transition here would snapshot the whole message area; on long
-      // multi-version sessions that snapshot can freeze the page for seconds.
-      // Fade the live element with opacity instead and keep the swap itself
-      // synchronous with the server state on the next frame.
+      // A View Transition here snapshots the page and can stall for seconds in
+      // this environment even for short conversations. Fade only the live
+      // message column with opacity and swap state while it is hidden.
       async function applyVersionSwitchState(data, scrollMemory) {
-        const roots = versionFadeRoots()
-        if (roots.length === 0 || !versionFadeAvailable()) {
+        const targets = versionFadeTargets()
+        if (targets.length === 0 || !versionFadeAvailable()) {
           applyServerState(data)
           await restoreBranchSwitchScrollForReveal(scrollMemory)
           return
         }
         try {
-          for (const root of roots) root.setAttribute('data-dshcl-version-fade', 'out')
+          markVersionFade(targets, 'out')
           await new Promise(resolve => setTimeout(resolve, VERSION_SWITCH_FADE_OUT_MS))
           if (disposed) return
           applyServerState(data)
@@ -3123,9 +3133,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           await nextAnimationFrame()
           await nextAnimationFrame()
           if (disposed) return
-          const revealRoots = versionFadeRoots()
-          if (revealRoots.length === 0) return
-          for (const root of revealRoots) root.setAttribute('data-dshcl-version-fade', 'in')
+          const revealTargets = versionFadeTargets()
+          if (revealTargets.length === 0) return
+          markVersionFade(revealTargets, 'in')
           await new Promise(resolve => setTimeout(resolve, VERSION_SWITCH_FADE_IN_MS))
         } finally {
           clearVersionFade()

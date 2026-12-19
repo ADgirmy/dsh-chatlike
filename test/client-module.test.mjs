@@ -208,8 +208,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('.dshcl-actions{display:inline-flex;align-items:center;gap:8px}'))
   assert.ok(source.includes('.dshcl-icon-btn[aria-disabled="true"][data-dshcl-silent-disabled="true"]{opacity:1}'))
   assert.ok(source.includes("'data-dshcl-silent-disabled'"))
-  assert.ok(source.includes('[data-conversation-session][data-dshcl-version-fade="out"] [data-conversation-content]{opacity:0;transition:opacity 80ms ease}'))
-  assert.ok(source.includes('[data-conversation-session][data-dshcl-version-fade="in"] [data-conversation-content]{opacity:1;transition:opacity 140ms ease}'))
+  assert.ok(source.includes('[data-chat-flow][data-dshcl-version-fade="out"]{opacity:0;transition:opacity 80ms ease}'))
+  assert.ok(source.includes('[data-chat-flow][data-dshcl-version-fade="in"]{opacity:1;transition:opacity 140ms ease}'))
   assert.ok(source.includes('[data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}'))
   assert.equal(source.includes('const scopes = roots.length > 0 ? roots : [document]'), false)
   assert.ok(source.includes('for (const scope of roots) {'))
@@ -2309,11 +2309,7 @@ test('a version switch fades out and in while restoring the bottom to the new sc
   const fadeStates = []
   const rootAttrs = new Map()
   const turnSpacer = { style: { height: '240px' } }
-  const root = {
-    getAttribute(name) {
-      if (name === 'data-conversation-session') return 'session-x'
-      return rootAttrs.get(name) ?? null
-    },
+  const fadeTarget = {
     setAttribute(name, value) {
       if (name === 'data-dshcl-version-fade') fadeStates.push(value)
       rootAttrs.set(name, String(value))
@@ -2322,10 +2318,16 @@ test('a version switch fades out and in while restoring the bottom to the new sc
       if (name === 'data-dshcl-version-fade') fadeStates.push(null)
       rootAttrs.delete(name)
     },
+  }
+  const root = {
+    getAttribute(name) {
+      if (name === 'data-conversation-session') return 'session-x'
+      return rootAttrs.get(name) ?? null
+    },
     querySelector(selector) {
       if (selector === '[data-conversation-scroll]') return scroller
       if (selector === '[data-chat-turn-spacer]') return turnSpacer
-      if (selector === '[data-conversation-content]') return {}
+      if (selector === '[data-chat-flow]') return fadeTarget
       return null
     },
     querySelectorAll(selector) { return selector === '[data-chat-anchor-key]' ? [anchor] : [] },
@@ -2333,7 +2335,10 @@ test('a version switch fades out and in while restoring the bottom to the new sc
   const documentStub = {
     documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
     body: { nodeType: 1 },
-    querySelectorAll(selector) { return selector === '[data-conversation-session]' ? [root] : [] },
+    querySelectorAll(selector) {
+      if (selector === '[data-conversation-session]') return [root]
+      return []
+    },
   }
   const sandbox = {
     window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
