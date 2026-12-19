@@ -1929,7 +1929,7 @@ test('client controller follows a native result to the rebuilt target message', 
   assert.equal(controller.get().generation.pending, false)
 })
 
-test('a branch switch hides its replaced suffix before the response renders duplicates', async () => {
+test('a branch switch keeps the old suffix visible and hides incoming replay turns until the response', async () => {
   let loaded
   const sandbox = {
     window: {
@@ -1992,7 +1992,8 @@ test('a branch switch hides its replaced suffix before the response renders dupl
   const switching = controller.selectBranch2('a-reply-2', 2)
   assert.deepEqual(requestBody, { sessionId: 'session-x', messageId: 'a-reply-2', index: 2 })
   assert.equal(controller.get().pending.kind, 'branch2')
-  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1, 2, 3])
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
+  assert.equal(controller.get().branchSwitchPending, true)
 
   releaseSwitch(json({
     ok: true,
@@ -2005,12 +2006,15 @@ test('a branch switch hides its replaced suffix before the response renders dupl
   await switching
   assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
   assert.equal(controller.get().pending, null)
+  assert.equal(controller.get().branchSwitchPending, false)
 
   sandbox.fetch = async () => { throw new Error('offline') }
   const failed = controller.selectBranch2('a-reply-2', 1)
-  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1, 2, 3])
+  assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
+  assert.equal(controller.get().branchSwitchPending, true)
   await assert.rejects(failed, error => error.code === 'network')
   assert.deepEqual(Array.from(controller.get().hiddenTurns), [1])
+  assert.equal(controller.get().branchSwitchPending, false)
 })
 
 test('a finalizing continuation hides the suffix before its replayed message can duplicate it', async () => {

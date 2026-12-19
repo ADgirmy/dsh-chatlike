@@ -2763,6 +2763,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         pending: null,
         writable: false,
         hiddenTurns: readHiddenCache(sessionId),
+        branchSwitchPending: false,
         messages: {},
         generation: null,
       }
@@ -3076,6 +3077,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           busy: data?.busy === true,
           writable: data?.writable === true,
           hiddenTurns,
+          branchSwitchPending: false,
           messages,
           generation,
         }
@@ -3200,23 +3202,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       async function applyMutation(path, payload, pending, options = {}) {
         assertCanMutate()
-        const previousHiddenTurns = snapshot.hiddenTurns
-        let optimisticHidden = false
+        const previousBranchSwitchPending = snapshot.branchSwitchPending
+        let markedBranchSwitch = false
         if (Number.isInteger(options.hideFromTurn)) {
-          // A path switch keeps the old rows in the DOM until the response
-          // arrives, while DSH's live stream can already render the replayed
-          // copies below them. Hide the replaced suffix first to avoid a
-          // one-frame duplicate of the same messages.
-          const hidden = new Set(snapshot.hiddenTurns)
-          hidden.add(options.hideFromTurn)
-          for (const message of Object.values(snapshot.messages ?? {})) {
-            if (Number.isInteger(message?.turn) && message.turn >= options.hideFromTurn) hidden.add(message.turn)
-          }
-          const nextHidden = [...hidden].sort((left, right) => left - right)
-          if (nextHidden.length !== snapshot.hiddenTurns.length
-            || nextHidden.some((turn, index) => turn !== snapshot.hiddenTurns[index])) {
-            update({ hiddenTurns: nextHidden })
-            optimisticHidden = true
+          // Keep the old suffix visible until the new path is ready. During
+          // the pending switch the DOM patch hides only turns that were not
+          // already visible, so a live replay cannot show duplicates or a
+          // blank gap below the old rows.
+          if (snapshot.branchSwitchPending !== true) {
+            update({ branchSwitchPending: true })
+            markedBranchSwitch = true
           }
         }
         setPending(pending)
@@ -3229,7 +3224,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           else await load(true)
           return data
         } catch (error) {
-          if (optimisticHidden) update({ hiddenTurns: previousHiddenTurns })
+          if (markedBranchSwitch) update({ branchSwitchPending: previousBranchSwitchPending })
           throw error
         } finally {
           setPending(null)
@@ -6585,11 +6580,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (message !== '') showNotice(notice, message, { tone: 'error' })
       }, [generationError, generationStartedAt, generationPreserveWarning, state.error, notice, t])
 
-      const hiddenKey = state.hiddenTurns.join(',')
+      const branchSwitchKeepTurns = state.branchSwitchPending === true
+        ? new Set(Object.values(state.messages ?? {})
+          .map(message => message?.turn).filter(Number.isInteger))
+        : null
+      const hiddenKey = `${state.hiddenTurns.join(',')}:${branchSwitchKeepTurns === null ? '' : [...branchSwitchKeepTurns].sort((a, b) => a - b).join(',')}`
       useEffect(() => {
         if (typeof document === 'undefined') return undefined
-        if (state.hiddenTurns.length === 0) return undefined
+        if (state.hiddenTurns.length === 0 && branchSwitchKeepTurns === null) return undefined
         const hidden = new Set(state.hiddenTurns)
+        const isHiddenTurn = turn => hidden.has(turn)
+          || (branchSwitchKeepTurns !== null && !branchSwitchKeepTurns.has(turn))
         let frame = 0
 
         const markElement = (element, shouldHide) => {
@@ -6613,7 +6614,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             for (const row of root.querySelectorAll('[data-chat-turn]')) {
               if (row.hasAttribute('data-chat-group-key')) continue
               const turn = Number(row.getAttribute('data-chat-turn'))
-              markElement(row, Number.isFinite(turn) && hidden.has(turn))
+              markElement(row, Number.isFinite(turn) && isHiddenTurn(turn))
             }
             for (const group of root.querySelectorAll('[data-chat-group-key]')) {
               const leaves = group.querySelectorAll('[data-chat-turn]:not([data-chat-group-key])')
@@ -6626,7 +6627,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   break
                 }
                 hasLeaf = true
-                if (!hidden.has(turn)) {
+                if (!isHiddenTurn(turn)) {
                   visibleLeaf = true
                   break
                 }
