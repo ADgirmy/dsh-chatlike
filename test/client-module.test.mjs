@@ -1600,6 +1600,124 @@ test('client controller renders live continuation progress without waiting for a
   controller.dispose()
 })
 
+test('client controller applies pushed continuation progress without waiting for the 100 ms poll', async () => {
+  let loaded
+  const sources = []
+  class TestEventSource {
+    constructor(url) {
+      this.url = url
+      this.closed = false
+      sources.push(this)
+    }
+    close() { this.closed = true }
+    push(progress) {
+      if (!this.closed) this.onmessage?.({ data: JSON.stringify(progress) })
+    }
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+    EventSource: TestEventSource,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [],
+    generation: null,
+    messages: {
+      a2: { role: 'assistant', turn: 2, nativeText: 'old answer', text: 'old answer' },
+    },
+  }
+  const pending = {
+    ...initial,
+    busy: true,
+    generation: {
+      pending: true, continuation: true, targetMessageId: 'a2', startedAt: 7,
+      stream: { text: '', reasoning: false },
+    },
+  }
+  let stateRequests = 0
+  let progressRequests = 0
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') {
+      stateRequests += 1
+      return json(initial)
+    }
+    if (url === '/dsh-chatlike/continue' && init?.method === 'POST') {
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
+    }
+    if (url === '/dsh-chatlike/continue-progress?sessionId=session-x') {
+      progressRequests += 1
+      return json({
+        ok: true, pending: true, targetMessageId: 'a2', startedAt: 7, finalizing: false,
+        stream: { text: '', reasoning: false },
+      })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const ctx = {
+    effect(fn) {
+      const cleanup = fn()
+      return () => { if (typeof cleanup === 'function') cleanup() }
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const controller = registrations[0].value.options.inject('session-x').controller
+  let unsubscribe
+  let pendingResult
+  try {
+    await controller.load()
+    let notifications = 0
+    unsubscribe = controller.subscribeContinuationStream(() => { notifications += 1 })
+    pendingResult = controller.continueReply('a2')
+    for (let attempt = 0; attempt < 200 && sources.length === 0; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+    assert.equal(sources.length, 1)
+    assert.equal(sources[0].url, '/dsh-chatlike/continue-progress-stream?sessionId=session-x')
+    sources[0].push({
+      ok: true, pending: true, targetMessageId: 'a2', startedAt: 7, finalizing: false,
+      stream: { text: '快', reasoning: true },
+    })
+    for (let attempt = 0; attempt < 100 && controller.getContinuationStream().text !== '快'; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+    assert.equal(controller.getContinuationStream().text, '快')
+    assert.equal(controller.getContinuationStream().reasoning, true)
+    for (let attempt = 0; attempt < 100 && notifications === 0; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+    assert.equal(notifications > 0, true)
+    assert.equal(progressRequests, 0)
+    assert.equal(stateRequests, 1)
+    sources[0].push({
+      ok: true, pending: true, targetMessageId: 'a2', startedAt: 7, finalizing: false,
+      stream: { text: '快了', reasoning: true },
+    })
+    assert.equal(controller.getContinuationStream().text, '快了')
+    assert.equal(controller.getContinuationStream().reasoning, true)
+    unsubscribe()
+    controller.dispose()
+    await pendingResult
+    assert.equal(sources[0].closed, true)
+  } finally {
+    if (typeof unsubscribe === 'function') unsubscribe()
+    controller.dispose()
+    if (pendingResult !== undefined) await pendingResult
+  }
+})
+
 test('client edits can request automatic regeneration and expose start failures', async () => {
   let loaded
   const sandbox = {
@@ -4148,6 +4266,9 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes('dshcl-edit-submit, .dshcl-continue-stop'), true)
   assert.equal(source.includes("className: 'dshcl-continue-thinking'"), true)
   assert.equal(source.includes('streamText: continuationStreamText'), true)
+  assert.equal(source.includes('function useContinuationStream'), true)
+  assert.equal(source.includes('/continue-progress-stream?sessionId='), true)
+  assert.equal(source.includes('subscribeContinuationStream'), true)
   assert.equal(source.includes('streamAppend: continuationStreamAppend'), true)
   assert.equal(source.includes('function alignContinuationChatNodes'), true)
   assert.equal(source.includes('source.replace(entries, window.hasMore)'), true)

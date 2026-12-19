@@ -1283,15 +1283,44 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     }
   }
 
+  const continuationProgressSubscribers = new Map()
+
+  function notifyContinuationProgress(sessionId) {
+    const listeners = continuationProgressSubscribers.get(sessionId)
+    if (listeners === undefined || listeners.size === 0) return
+    const progress = continuationProgress(sessionId)
+    for (const listener of [...listeners]) {
+      try {
+        listener(progress)
+      } catch {
+        // A closed response must not break another subscriber or the model stream.
+      }
+    }
+  }
+
+  function subscribeContinuationProgress(sessionId, listener) {
+    let listeners = continuationProgressSubscribers.get(sessionId)
+    if (listeners === undefined) {
+      listeners = new Set()
+      continuationProgressSubscribers.set(sessionId, listeners)
+    }
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size === 0) continuationProgressSubscribers.delete(sessionId)
+    }
+  }
+
   /**
    * A continuation path switch replaces the visible turn and replays it with
    * fresh message ids. Give the Web controller a state read first so it can
    * hide the soon-to-be-replaced rows and avoid a one-frame duplicate, then
    * wait for one more read before committing the switch.
    */
-  async function waitForContinuationFinalizeWindow(entry) {
+  async function waitForContinuationFinalizeWindow(sessionId, entry) {
     entry.finalizing = true
     entry.finalizePolls = 0
+    notifyContinuationProgress(sessionId)
     await new Promise(resolve => {
       let settled = false
       const finish = () => {
@@ -4097,6 +4126,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         message: errorText(error),
       }
     }
+    notifyContinuationProgress(sessionId)
   }
 
   async function finalizeDirectUnfinished(sessionId, entry, plan, partialText) {
@@ -4715,11 +4745,15 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   async function executeContinuation(sessionId, entry, plan) {
     const publishProgress = (progress) => {
       if (entry.pending !== true) return
-      entry.continuationText = typeof progress?.text === 'string' ? progress.text : ''
-      entry.continuationReasoning = progress?.reasoning === true
+      const text = typeof progress?.text === 'string' ? progress.text : ''
+      const reasoning = progress?.reasoning === true
+      if (entry.continuationText === text && entry.continuationReasoning === reasoning) return
+      entry.continuationText = text
+      entry.continuationReasoning = reasoning
+      notifyContinuationProgress(sessionId)
     }
     const announceLegacyFinalize = async () => {
-      if (plan.replayAtFinish === true) await waitForContinuationFinalizeWindow(entry)
+      if (plan.replayAtFinish === true) await waitForContinuationFinalizeWindow(sessionId, entry)
     }
     try {
       const generated = plan.prefixCompletion === undefined
@@ -5762,6 +5796,16 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         // Ignore cancellation failures while the plugin is disposing.
       }
     }
+    for (const listeners of continuationProgressSubscribers.values()) {
+      for (const listener of [...listeners]) {
+        try {
+          listener({ ok: true, pending: false, disposed: true })
+        } catch {
+          // The response is already closing.
+        }
+      }
+    }
+    continuationProgressSubscribers.clear()
     generations.clear()
     sessionQueues.clear()
     const domain = exchangeDomain
@@ -5773,6 +5817,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   return {
     state,
     continuationProgress,
+    subscribeContinuationProgress,
     tree,
     selectTreePath,
     setTreeVisibility,
@@ -6043,6 +6088,58 @@ function route(ctx, service, kind) {
         sendJson(res, 200, service.continuationProgress(sessionId))
         return
       }
+      if (kind === 'continue-progress-stream') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const sessionId = requireSessionId(url.searchParams.get('sessionId') ?? '')
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        })
+        if (typeof res.flushHeaders === 'function') res.flushHeaders()
+        let ended = false
+        let heartbeat
+        let unsubscribe = () => {}
+        const finish = () => {
+          if (ended) return
+          ended = true
+          if (heartbeat !== undefined) clearInterval(heartbeat)
+          unsubscribe()
+          if (res.writableEnded !== true && typeof res.end === 'function') res.end()
+        }
+        const send = (progress) => {
+          if (ended) return
+          try {
+            res.write(`data: ${JSON.stringify(progress)}\n\n`)
+          } catch {
+            finish()
+            return
+          }
+          if (progress?.pending !== true) finish()
+        }
+        unsubscribe = service.subscribeContinuationProgress(sessionId, send)
+        send(service.continuationProgress(sessionId))
+        if (!ended) {
+          heartbeat = setInterval(() => {
+            if (ended) return
+            if (res.writableEnded === true) {
+              finish()
+              return
+            }
+            res.write(': keep-alive\n\n')
+          }, 15000)
+          heartbeat.unref?.()
+          const onClose = () => { finish() }
+          if (typeof req.on === 'function') req.on('close', onClose)
+          if (typeof res.on === 'function') res.on('close', onClose)
+        }
+        return
+      }
       if (req.method !== 'POST') {
         sendJson(res, 405, { ok: false, code: 'method', error: 'POST only' })
         return
@@ -6151,7 +6248,7 @@ export function apply(ctx, config) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'continue-progress', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'tree-delete', 'export-versions']) {
+  for (const kind of ['state', 'continue-progress', 'continue-progress-stream', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'tree-delete', 'export-versions']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,

@@ -2610,6 +2610,79 @@ test('a running DeepSeek prefix continuation exposes live text and reasoning pro
   }
 })
 
+test('continuation progress is pushed as soon as each model delta arrives', async () => {
+  let releaseFirst
+  let releaseSecond
+  const first = new Promise((resolve) => { releaseFirst = resolve })
+  const second = new Promise((resolve) => { releaseSecond = resolve })
+  const harness = createHarness({
+    llm: () => (async function* gated() {
+      await first
+      yield { type: 'text-delta', index: 0, text: '续' }
+      await second
+      yield { type: 'text-delta', index: 0, text: '乙' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  try {
+    const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200, JSON.stringify(started.json))
+    assert.equal(started.json.pending, true)
+    const handler = harness.routes.get('/dsh-chatlike/continue-progress-stream')
+    assert.equal(typeof handler, 'function')
+    const chunks = []
+    let ended = false
+    const response = {
+      statusCode: 0,
+      headers: {},
+      writeHead(status, headers) {
+        this.statusCode = status
+        this.headers = headers
+      },
+      flushHeaders() {},
+      write(chunk) { chunks.push(String(chunk)) },
+      end() { ended = true },
+      on() { return this },
+      get writableEnded() { return ended },
+    }
+    const request = {
+      method: 'GET',
+      url: '/dsh-chatlike/continue-progress-stream?sessionId=s1',
+      headers: { host: '127.0.0.1:8883' },
+      socket: { remoteAddress: '127.0.0.1' },
+      on() { return this },
+    }
+    await handler(request, response)
+    const events = () => chunks.join('').split('\n\n')
+      .filter(part => part.startsWith('data: '))
+      .map(part => JSON.parse(part.slice(6)))
+    assert.equal(response.statusCode, 200)
+    assert.equal(response.headers['content-type'], 'text/event-stream; charset=utf-8')
+    assert.equal(events().at(-1).pending, true)
+    assert.equal(events().at(-1).stream.text, '')
+    releaseFirst()
+    for (let attempt = 0; attempt < 200 && events().at(-1).stream.text !== '续'; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+    assert.equal(events().at(-1).stream.text, '续')
+    assert.equal(ended, false)
+    releaseSecond()
+    for (let attempt = 0; attempt < 200 && ended !== true; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+    assert.equal(ended, true)
+    assert.equal(events().at(-1).pending, false)
+    assert.equal(events().some(event => event.stream?.text === '续'), true)
+    assert.equal(events().some(event => event.stream?.text === '续乙'), true)
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.error, undefined)
+    assert.equal(finished.json.messages.a2.text, 'second answer续乙')
+  } finally {
+    releaseFirst()
+    releaseSecond()
+  }
+})
+
 test('aborting a continuation keeps its partial reply as a new unfinished branch', async () => {
   let markYielded
   const yielded = new Promise((resolve) => { markYielded = resolve })
@@ -4512,6 +4585,7 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/continue',
     '/dsh-chatlike/continue-abort',
     '/dsh-chatlike/continue-progress',
+    '/dsh-chatlike/continue-progress-stream',
     '/dsh-chatlike/delete',
     '/dsh-chatlike/edit',
     '/dsh-chatlike/export-versions',

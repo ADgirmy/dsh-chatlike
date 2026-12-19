@@ -2775,6 +2775,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let finalizingScrollMemory = null
       let finalizingScrollTimer = null
       let finalizingScrollTimerIsFrame = false
+      let continuationStream = { text: '', reasoning: false }
+      const continuationStreamListeners = new Set()
+      let continuationStreamFrame = null
+      let continuationStreamFrameIsFrame = false
+      let continuationProgressSource = null
+      let continuationProgressSourceKey = null
+      let continuationProgressSourceUnavailableFor = null
 
       const emit = () => {
         for (const listener of [...listeners]) listener()
@@ -2787,6 +2794,94 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (disposed) return
         snapshot = { ...snapshot, pending }
         emit()
+      }
+
+      const scheduleContinuationStreamNotify = () => {
+        if (continuationStreamFrame !== null || continuationStreamListeners.size === 0) return
+        const flush = () => {
+          continuationStreamFrame = null
+          if (disposed) return
+          for (const listener of [...continuationStreamListeners]) listener()
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          continuationStreamFrameIsFrame = true
+          continuationStreamFrame = requestAnimationFrame(flush)
+        } else {
+          continuationStreamFrameIsFrame = false
+          continuationStreamFrame = setTimeout(flush, 0)
+        }
+      }
+
+      const setContinuationStream = (stream) => {
+        const text = typeof stream?.text === 'string' ? stream.text : ''
+        const reasoning = stream?.reasoning === true
+        if (continuationStream.text === text && continuationStream.reasoning === reasoning) return
+        continuationStream = { text, reasoning }
+        scheduleContinuationStreamNotify()
+      }
+
+      function stopContinuationProgressSource() {
+        if (continuationProgressSource === null) return
+        const source = continuationProgressSource
+        continuationProgressSource = null
+        continuationProgressSourceKey = null
+        try { source.close() } catch { /* already closed */ }
+      }
+
+      function startContinuationProgressSource() {
+        if (disposed || typeof EventSource !== 'function') return
+        const generation = snapshot.generation
+        if (generation?.pending !== true || generation?.continuation !== true
+          || generation?.finalizing === true) return
+        const key = `${generation.startedAt ?? ''}:${generation.targetMessageId ?? ''}`
+        if (continuationProgressSource !== null && continuationProgressSourceKey === key) return
+        stopContinuationProgressSource()
+        if (continuationProgressSourceUnavailableFor === key) return
+        let source
+        try {
+          source = new EventSource(
+            `${API}/continue-progress-stream?sessionId=${encodeURIComponent(sessionId)}`,
+          )
+        } catch {
+          continuationProgressSourceUnavailableFor = key
+          return
+        }
+        continuationProgressSource = source
+        continuationProgressSourceKey = key
+        source.onmessage = (event) => {
+          if (continuationProgressSource !== source) return
+          const current = snapshot.generation
+          if (current?.pending !== true || current?.continuation !== true
+            || current?.finalizing === true
+            || String(current.startedAt) !== String(generation.startedAt)
+            || String(current.targetMessageId) !== String(generation.targetMessageId)) {
+            stopContinuationProgressSource()
+            return
+          }
+          let progress
+          try {
+            progress = JSON.parse(event.data)
+          } catch {
+            return
+          }
+          if (progress?.pending !== true
+            || progress.startedAt !== generation.startedAt
+            || progress.targetMessageId !== generation.targetMessageId) {
+            stopContinuationProgressSource()
+            return
+          }
+          if (progress.finalizing === true) {
+            // The polling loop owns the state read that releases the replay gate.
+            stopContinuationProgressSource()
+            return
+          }
+          setContinuationStream(progress.stream)
+        }
+        source.onerror = () => {
+          if (continuationProgressSource !== source) return
+          continuationProgressSourceUnavailableFor = key
+          stopContinuationProgressSource()
+        }
       }
 
       function conversationScroller(root) {
@@ -2984,6 +3079,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           messages,
           generation,
         }
+        if (generation?.continuation === true) setContinuationStream(generation.stream)
+        else setContinuationStream({ text: '', reasoning: false })
+        if (snapshot.generation?.pending !== true) stopContinuationProgressSource()
         writeHiddenCache(sessionId, snapshot.hiddenTurns)
         emit()
         if (snapshot.generation?.pending === true) startGenerationPolling()
@@ -3020,6 +3118,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (disposed || pollActive) return
         if (snapshot.generation?.pending !== true) return
         pollActive = true
+        startContinuationProgressSource()
         const tick = async () => {
           if (disposed) {
             pollActive = false
@@ -3043,6 +3142,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   text: typeof progress.stream.text === 'string' ? progress.stream.text : '',
                   reasoning: progress.stream.reasoning === true,
                 }
+                setContinuationStream(stream)
                 if (generation.stream?.text !== stream.text
                   || generation.stream?.reasoning !== stream.reasoning) {
                   snapshot = { ...snapshot, generation: { ...generation, stream } }
@@ -3282,6 +3382,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function dispose() {
         disposed = true
+        stopContinuationProgressSource()
+        if (continuationStreamFrame !== null) {
+          if (continuationStreamFrameIsFrame === true && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(continuationStreamFrame)
+          } else clearTimeout(continuationStreamFrame)
+        }
+        continuationStreamFrame = null
+        continuationStreamFrameIsFrame = false
+        continuationStreamListeners.clear()
         if (pollTimer !== null) clearTimeout(pollTimer)
         pollTimer = null
         pollActive = false
@@ -3303,6 +3412,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         subscribe(listener) {
           listeners.add(listener)
           return () => { listeners.delete(listener) }
+        },
+        getContinuationStream: () => continuationStream,
+        subscribeContinuationStream(listener) {
+          continuationStreamListeners.add(listener)
+          return () => { continuationStreamListeners.delete(listener) }
         },
         load,
         ensureLoaded,
@@ -3756,6 +3870,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return `${t(date.getFullYear() === current.getFullYear() ? 'clock.md' : 'clock.ymd', params)} ${clock}`
     }
 
+    function useContinuationStream(controller, enabled) {
+      const read = () => {
+        if (enabled !== true || typeof controller?.getContinuationStream !== 'function') return undefined
+        try {
+          return controller.getContinuationStream()
+        } catch {
+          return undefined
+        }
+      }
+      const [value, setValue] = useState(read())
+      useEffect(() => {
+        if (enabled !== true || typeof controller?.subscribeContinuationStream !== 'function') {
+          setValue(undefined)
+          return undefined
+        }
+        const update = () => setValue(read())
+        update()
+        return controller.subscribeContinuationStream(update)
+      }, [controller, enabled])
+      return value
+    }
+
     function useVariantPatch({ id, sessionId, role, nodeKey, activeText, nativeText, streamText, streamAppend }) {
       const streamingText = typeof streamText === 'string' ? streamText : ''
       const enabled = typeof nodeKey === 'string' && nodeKey !== ''
@@ -3780,10 +3916,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
     function VariantPatchBridge({
       sessionId, role, messageId, activeText, nativeText, streamText, streamAppend, displayTime, hiddenTurns, useChat, t,
+      streamController, streamActive, streamBaseText, streamExtendsText,
     }) {
       const chatHook = typeof useChat === 'function' ? useChat : useNoopChat
       const nodeKey = chatHook(snapshot => findChatNodeKey(snapshot, role, messageId, hiddenTurns))
       const timeAnchor = useRef(null)
+      const hasLiveStream = streamActive === true
+        && typeof streamController?.getContinuationStream === 'function'
+      const liveContinuationStream = useContinuationStream(streamController, hasLiveStream)
+      let effectiveStreamText = streamText
+      let effectiveStreamAppend = streamAppend
+      if (hasLiveStream) {
+        const liveText = typeof liveContinuationStream?.text === 'string' ? liveContinuationStream.text : ''
+        effectiveStreamText = liveText === ''
+          ? ''
+          : streamExtendsText === true ? `${streamBaseText ?? ''}${liveText}` : liveText
+        effectiveStreamAppend = liveText !== '' && streamExtendsText !== true
+      }
       useVariantPatch({
         id: `${sessionId}:${role}:${messageId}`,
         sessionId,
@@ -3791,8 +3940,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         nodeKey,
         activeText,
         nativeText,
-        streamText,
-        streamAppend,
+        streamText: effectiveStreamText,
+        streamAppend: effectiveStreamAppend,
       })
       useEffect(() => {
         const anchor = timeAnchor.current
@@ -6007,6 +6156,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             nativeText: info.nativeText,
             streamText: continuationStreamText,
             streamAppend: continuationStreamAppend,
+            streamController: controller,
+            streamActive: continuationActive,
+            streamBaseText: continuationBaseText,
+            streamExtendsText: continuationExtendsText,
             displayTime: info.createdAt,
             hiddenTurns: state.hiddenTurns,
             useChat,

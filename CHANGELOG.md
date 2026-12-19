@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### 中文
+- **续写流式刷新改为服务器推送，并按动画帧合并。** 模型每写一个 delta，服务端立即通过新增的 `GET /dsh-chatlike/continue-progress-stream`（Server-Sent Events）推送进度；客户端的 EventSource 在 `requestAnimationFrame` 中合并到独立的续写文本订阅，只重渲染对应的 `VariantPatchBridge`，不再等 100ms 轮询才看到新正文。原有的 100ms `/continue-progress` 轮询、完整 state 读取、`finalizing` 隐藏窗口和完成收尾都保留为兜底；EventSource 不可用或连接中断时仍无缝回退。
+
+### English
+- **Continuation streaming now updates from server push, coalesced by animation frame.** As soon as the model writes a delta, the server pushes progress through the new `GET /dsh-chatlike/continue-progress-stream` (Server-Sent Events) endpoint. The client’s EventSource coalesces updates with `requestAnimationFrame` into a dedicated continuation-text subscription, rerendering only the matching `VariantPatchBridge` instead of waiting for the 100ms poll. The existing 100ms `/continue-progress` poll, full-state reads, `finalizing` replay gate and completion settlement remain as fallback; when EventSource is unavailable or the push connection fails, behavior falls back without interruption.
+
 ## 1.3.1 — 2026-12-19
 
 ### 中文
