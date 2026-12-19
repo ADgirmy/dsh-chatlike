@@ -3241,22 +3241,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return applyMutation('/edit', body, { kind: 'edit', messageId })
       }
 
-      function selectBranch1(messageId, index) {
-        return applyMutation(
+      async function selectBranch1(messageId, index) {
+        const scrollMemory = captureFinalizingScroll()
+        const result = await applyMutation(
           '/branch1',
           { messageId, index },
           { kind: 'branch1', messageId },
           { hideFromTurn: snapshot.messages?.[messageId]?.turn },
         )
+        if (scrollMemory !== null) scheduleFinalizingScrollRestore(scrollMemory)
+        return result
       }
 
-      function selectBranch2(messageId, index) {
-        return applyMutation(
+      async function selectBranch2(messageId, index) {
+        const scrollMemory = captureFinalizingScroll()
+        const result = await applyMutation(
           '/branch2',
           { messageId, index },
           { kind: 'branch2', messageId },
           { hideFromTurn: snapshot.messages?.[messageId]?.turn },
         )
+        if (scrollMemory !== null) scheduleFinalizingScrollRestore(scrollMemory)
+        return result
       }
 
       function deleteTurn(turn, mode = 'only') {
