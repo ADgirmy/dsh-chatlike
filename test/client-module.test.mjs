@@ -1128,6 +1128,7 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
         return this.children.filter(child => child.getAttribute('data-chat-turn') !== null)
       }
       if (selector === '[data-chat-group-key]') return []
+      if (selector === '[data-chat-running]') return []
       if (selector === '[data-dshcl-reveal]') return this.children.filter(child => child.hasAttribute('data-dshcl-reveal'))
       if (selector === '[data-dshcl-hidden]') return this.children.filter(child => child.hasAttribute('data-dshcl-hidden'))
       throw new Error(`unexpected selector: ${selector}`)

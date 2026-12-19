@@ -6467,8 +6467,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }, h('rect', { x: 3, y: 3, width: 10, height: 10, rx: 3, fill: 'currentColor' })))
     }
 
-    function branchTreeFilteredRailItems(items, hidden) {
-      if (!Array.isArray(items) || hidden.size === 0) return items
+    function branchTreeFilteredRailItems(items, hidden, keep = null) {
+      if (!Array.isArray(items)) return items
+      if (keep !== null && keep !== undefined) {
+        const kept = items.filter(item => keep.has(Number(item?.turn)))
+        return kept.length === items.length ? items : kept
+      }
+      if (hidden.size === 0) return items
       const filtered = items.filter(item => !hidden.has(Number(item?.turn)))
       return filtered.length === items.length ? items : filtered
     }
@@ -6476,34 +6481,37 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const branchTreeNavigationFilters = new WeakMap()
     const branchTreeOutlineFilters = new WeakMap()
 
-    function branchTreeApplyNavigationFilter(navigation, hidden) {
+    function branchTreeApplyNavigationFilter(navigation, hidden, keep = null) {
       let entry = branchTreeNavigationFilters.get(navigation)
       if (entry === undefined) {
         const originalItems = navigation.items
-        entry = { hidden, originalItems, lastItems: null, lastHidden: null, lastResult: null }
+        entry = { hidden, keep, originalItems, lastItems: null, lastHidden: null, lastKeep: null, lastResult: null }
         navigation.items = function () {
           const items = originalItems.call(this)
-          if (entry.lastItems === items && entry.lastHidden === entry.hidden) return entry.lastResult
+          if (entry.lastItems === items && entry.lastHidden === entry.hidden
+            && entry.lastKeep === entry.keep) return entry.lastResult
           entry.lastItems = items
           entry.lastHidden = entry.hidden
-          entry.lastResult = branchTreeFilteredRailItems(items, entry.hidden)
+          entry.lastKeep = entry.keep
+          entry.lastResult = branchTreeFilteredRailItems(items, entry.hidden, entry.keep)
           return entry.lastResult
         }
         branchTreeNavigationFilters.set(navigation, entry)
       } else {
         entry.hidden = hidden
+        entry.keep = keep
       }
     }
 
-    function branchTreeApplyOutlineFilter(store, hidden) {
+    function branchTreeApplyOutlineFilter(store, hidden, keep = null) {
       let entry = branchTreeOutlineFilters.get(store)
       if (entry === undefined) {
         const originalApply = store.apply
-        entry = { hidden, originalApply, raw: undefined, lastFiltered: undefined }
+        entry = { hidden, keep, originalApply, raw: undefined, lastFiltered: undefined }
         store.apply = function (key, value, seq) {
           if (key === 'turnOutline' && Array.isArray(value)) {
             entry.raw = value
-            const filtered = branchTreeFilteredRailItems(value, entry.hidden)
+            const filtered = branchTreeFilteredRailItems(value, entry.hidden, entry.keep)
             entry.lastFiltered = filtered
             return originalApply.call(this, key, filtered, seq)
           }
@@ -6512,11 +6520,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         branchTreeOutlineFilters.set(store, entry)
       } else {
         entry.hidden = hidden
+        entry.keep = keep
       }
       const row = store.rows?.get?.('turnOutline')
       if (row === undefined) return
       if (entry.lastFiltered === undefined || row.value !== entry.lastFiltered) entry.raw = row.value
-      const next = branchTreeFilteredRailItems(entry.raw, hidden)
+      const next = branchTreeFilteredRailItems(entry.raw, hidden, keep)
       entry.lastFiltered = next
       if (row.value !== next) {
         row.value = next
@@ -6723,6 +6732,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               const turn = Number(row.getAttribute('data-chat-turn'))
               markElement(row, Number.isFinite(turn) && isHiddenTurn(turn))
             }
+            for (const running of root.querySelectorAll('[data-chat-running]')) {
+              markElement(running, branchSwitchKeepTurns !== null)
+            }
             for (const group of root.querySelectorAll('[data-chat-group-key]')) {
               const leaves = group.querySelectorAll('[data-chat-turn]:not([data-chat-group-key])')
               let hasLeaf = false
@@ -6807,7 +6819,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }, [sessionId, hiddenKey])
 
-      useEffect(() => {
+      useLayoutEffect(() => {
         const hidden = new Set(Array.isArray(state.hiddenTurns) ? state.hiddenTurns : [])
         let outlineStore = null
         let navigation = null
@@ -6815,7 +6827,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const store = getSessionBinding?.(sessionId)?.session?.projections
           if (store !== undefined && store !== null && typeof store.apply === 'function'
             && typeof store.rows?.get === 'function') {
-            branchTreeApplyOutlineFilter(store, hidden)
+            branchTreeApplyOutlineFilter(store, hidden, branchSwitchKeepTurns)
             outlineStore = store
             if (typeof store.changed === 'function') store.changed('turnOutline')
           }
@@ -6825,7 +6837,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const conversation = ui?.binding?.(sessionId)
           const candidate = conversation?.target?.('chat')?.getSnapshot?.()?.navigation
           if (candidate !== undefined && candidate !== null && typeof candidate.items === 'function') {
-            branchTreeApplyNavigationFilter(candidate, hidden)
+            branchTreeApplyNavigationFilter(candidate, hidden, branchSwitchKeepTurns)
             navigation = candidate
             const snapshot = conversation.snapshot
             if (typeof snapshot?.set === 'function') snapshot.set({ ...snapshot.getSnapshot() })
