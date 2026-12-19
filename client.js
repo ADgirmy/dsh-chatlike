@@ -2919,6 +2919,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           })
           return {
             nearBottom: scroller.scrollTop >= floor - 25,
+            scrollTop: scroller.scrollTop,
             anchor: anchor === null ? null : {
               key: anchor.getAttribute('data-chat-anchor-key'),
               turn: holder?.getAttribute('data-chat-turn') ?? null,
@@ -2968,15 +2969,29 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return true
       }
 
-      function scheduleFinalizingScrollRestore(memory, clearSwitchSpacer = false) {
+      function restoreBranchSwitchScroll(memory) {
+        if (restoreFinalizingScroll(memory)) return true
+        if (memory === null || !Number.isFinite(memory.scrollTop)) return false
+        for (const root of sessionRoots(sessionId)) {
+          const scroller = conversationScroller(root)
+          if (scroller === null || scroller === undefined) continue
+          const floor = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+          const target = Math.max(0, Math.min(floor, memory.scrollTop))
+          if (Math.abs(scroller.scrollTop - target) > 0.5) scroller.scrollTop = target
+          return true
+        }
+        return false
+      }
+
+      function scheduleFinalizingScrollRestore(memory, branchSwitch = false) {
         if (memory === null) return
         let attempts = 0
         const run = () => {
           finalizingScrollTimer = null
           finalizingScrollTimerIsFrame = false
           if (disposed) return
-          if (clearSwitchSpacer) clearBranchSwitchScrollReservation()
-          if (restoreFinalizingScroll(memory)) return
+          if (branchSwitch) clearBranchSwitchScrollReservation()
+          if (branchSwitch ? restoreBranchSwitchScroll(memory) : restoreFinalizingScroll(memory)) return
           attempts += 1
           if (attempts < 8) finalizingScrollTimer = setTimeout(run, 32)
         }

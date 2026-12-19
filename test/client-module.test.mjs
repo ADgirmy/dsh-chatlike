@@ -2207,6 +2207,81 @@ test('a version switch to a shorter reply restores the bottom to the new scroll 
   controller.dispose()
 })
 
+test('a version switch restores the old scroll offset if the old reply anchor disappears', async () => {
+  let loaded
+  const scroller = {
+    clientHeight: 400, scrollHeight: 1000, scrollTop: 300,
+    getBoundingClientRect() { return { top: 100, bottom: 500 } },
+  }
+  const holder = {
+    getAttribute(name) {
+      if (name === 'data-chat-turn') return '2'
+      if (name === 'data-chat-flow-kind') return 'assistant-step'
+      return null
+    },
+  }
+  const anchor = {
+    getAttribute(name) { return name === 'data-chat-anchor-key' ? 'old-version-anchor' : null },
+    getBoundingClientRect() { return { top: 300, bottom: 340 } },
+    closest(selector) {
+      if (selector === '[hidden]') return null
+      if (selector === '[data-chat-turn]') return holder
+      return null
+    },
+  }
+  let anchors = [anchor]
+  const root = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelector(selector) { return selector === '[data-conversation-scroll]' ? scroller : null },
+    querySelectorAll(selector) { return selector === '[data-chat-anchor-key]' ? anchors : [] },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      body: { nodeType: 1 },
+      querySelectorAll(selector) { return selector === '[data-conversation-session]' ? [root] : [] },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [], generation: null,
+    messages: {
+      'u-user-2': { role: 'user', turn: 2, text: 'prompt' },
+      'a-reply-2': { role: 'assistant', turn: 2, text: 'old answer', branch2: { index: 1, total: 2 } },
+    },
+  }
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  sandbox.fetch = async (url) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/branch2') {
+      anchors = []
+      scroller.scrollTop = 580
+      return json({ ok: true, state: initial })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  assert.equal(scroller.scrollTop, 300)
+  await controller.selectBranch2('a-reply-2', 2)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(scroller.scrollTop, 300)
+  controller.dispose()
+})
+
 test('bold Chatlike icons default on and follow the live config form setting', async () => {
   const react = {
     Fragment: Symbol('Fragment'),
