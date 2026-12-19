@@ -1364,6 +1364,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-inline-error{color:var(--dsw-alias-state-error-primary)}
 .dshcl-inline-editor{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:2.8em;margin:0;padding:0;border:0;border-radius:0;background:transparent;text-align:left;white-space:normal;outline:none;caret-color:var(--dsw-alias-brand-primary)}
 .dshcl-inline-editor:focus-visible{outline:none}
+.dshcl-inline-selection-marker{position:absolute;z-index:4;display:none;box-sizing:border-box;min-width:2px;min-height:2px;pointer-events:none;border-radius:2px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 24%,transparent);box-shadow:inset 2px 0 0 var(--dsw-alias-brand-primary)}
 .dshcl-inline-editor .ProseMirror,.dshcl-inline-editor .ProseMirror:focus,.dshcl-inline-editor .ProseMirror:focus-visible{outline:none !important}
 .dshcl-inline-editor:not(.dshcl-native-markdown){color:var(--dsw-alias-label-primary);font-size:14px;line-height:1.65;letter-spacing:0;overflow-wrap:anywhere}
 .dshcl-inline-editor:not(.dshcl-native-markdown) > :first-child{margin-top:0}
@@ -4858,6 +4859,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const formatStateRef = useRef(null)
       const refreshFormatStateRef = useRef(null)
       const shellRef = useRef(null)
+      const selectionMarkerSyncRef = useRef(null)
       const requestInputRef = useRef(null)
       const autoOpenedContextRef = useRef(null)
       const inputRequestRef = useRef(null)
@@ -5353,10 +5355,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       useEffect(() => {
         if (typeof document === 'undefined' || entry === undefined) return undefined
-        const onChange = () => { refreshFormatStateRef.current?.() }
+        const onChange = () => {
+          refreshFormatStateRef.current?.()
+          selectionMarkerSyncRef.current?.()
+        }
         document.addEventListener('selectionchange', onChange)
         return () => { document.removeEventListener('selectionchange', onChange) }
       }, [entry?.startedAt])
+
+      useEffect(() => {
+        selectionMarkerSyncRef.current?.()
+      }, [inputRequest?.kind, inputRequest?.contextKey, mode])
 
       useEffect(() => {
         if (typeof document === 'undefined' || entry === undefined) return undefined
@@ -5415,6 +5424,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         let editor = null
         let alignObserver = null
         let alignTimer = null
+        let selectionMarker = null
+        let selectionMarkerSync = null
         let tries = 0
         const onEditorKeyDown = (event) => {
           if (event.isComposing) return
@@ -5624,6 +5635,43 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             setUnsupported(true)
             setMode('source')
           }
+          root.style.position = 'relative'
+          selectionMarker = document.createElement('div')
+          selectionMarker.className = 'dshcl-inline-selection-marker'
+          selectionMarker.setAttribute('aria-hidden', 'true')
+          root.appendChild(selectionMarker)
+          selectionMarkerSync = () => {
+            const request = inputRequestRef.current
+            const current = currentRichEditor()
+            const currentRoot = editorRef.current?.root
+            const creating = request !== null && request.contextKey === undefined
+              && (request.kind === 'link' || request.kind === 'table'
+                || request.kind === 'mathInline' || request.kind === 'mathBlock')
+            if (!creating || current === null || currentRoot === null || selectionMarker === null) {
+              if (selectionMarker !== null) selectionMarker.style.display = 'none'
+              return
+            }
+            try {
+              const selection = current.state.selection
+              const start = current.view.coordsAtPos(selection.from)
+              const end = current.view.coordsAtPos(selection.to)
+              const bounds = currentRoot.getBoundingClientRect()
+              const left = Math.min(start.left, end.left) - bounds.left
+              const right = Math.max(start.right, end.right) - bounds.left
+              const top = Math.min(start.top, end.top) - bounds.top
+              const bottom = Math.max(start.bottom, end.bottom) - bounds.top
+              selectionMarker.style.display = 'block'
+              selectionMarker.style.left = `${Math.max(0, left)}px`
+              selectionMarker.style.top = `${Math.max(0, top)}px`
+              selectionMarker.style.width = `${Math.max(2, right - left)}px`
+              selectionMarker.style.height = `${Math.max(2, bottom - top)}px`
+              selectionMarker.toggleAttribute('data-range', selection.from !== selection.to)
+            } catch {
+              selectionMarker.style.display = 'none'
+            }
+          }
+          selectionMarkerSyncRef.current = selectionMarkerSync
+          selectionMarkerSync()
           const placeEditorAboveComposer = () => {
             if (disposed) return
             const shell = shellRef.current
@@ -5696,6 +5744,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (timer !== undefined) clearTimeout(timer)
           if (alignObserver !== null) alignObserver.disconnect()
           if (alignTimer !== null) clearTimeout(alignTimer)
+          if (selectionMarkerSyncRef.current === selectionMarkerSync) selectionMarkerSyncRef.current = null
+          if (selectionMarker?.parentNode) selectionMarker.parentNode.removeChild(selectionMarker)
+          selectionMarker = null
+          selectionMarkerSync = null
           if (editor !== null) {
             try { editor.destroy() } catch { /* already detached */ }
             editor = null
