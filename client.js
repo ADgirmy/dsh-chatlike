@@ -428,6 +428,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { useState, useEffect, useRef } = React
+    const useLayoutEffect = typeof React.useLayoutEffect === 'function' ? React.useLayoutEffect : useEffect
     const TiptapRuntime = globalThis.__DshChatlikeTiptap
     const ShareImageRuntime = globalThis.__DshChatlikeShareImage
 
@@ -6606,7 +6607,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           .map(message => message?.turn).filter(Number.isInteger))
         : null
       const hiddenKey = `${state.hiddenTurns.join(',')}:${branchSwitchKeepTurns === null ? '' : [...branchSwitchKeepTurns].sort((a, b) => a - b).join(',')}`
-      useEffect(() => {
+      useLayoutEffect(() => {
         if (typeof document === 'undefined') return undefined
         if (state.hiddenTurns.length === 0 && branchSwitchKeepTurns === null) return undefined
         const hidden = new Set(state.hiddenTurns)
@@ -6689,12 +6690,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
         patch()
         const observer = new MutationObserver(() => {
-          // While a branch switch is pending, a newly arriving replay row must
-          // be hidden in this microtask, before the browser paints it without
-          // its Chatlike action slots. Deferring to requestAnimationFrame can
-          // leave one painted frame of the native-only row.
-          if (branchSwitchKeepTurns !== null) patch()
-          else schedule()
+          // Hide rows in this microtask, before paint. This applies both to
+          // replay rows arriving during a version switch and to old versions
+          // added incrementally when a session with many branches is reopened.
+          // Deferring to requestAnimationFrame can paint one frame of stale
+          // versions or of a native-only replay row.
+          patch()
         })
         observer.observe(document.body, {
           childList: true,
