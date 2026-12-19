@@ -5907,6 +5907,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const shareChatSnapshotRef = useRef(null)
       const nodeKey = chatHook(snapshot => {
         shareChatSnapshotRef.current = snapshot
+        // Old answer versions remain mounted (hidden through hiddenTurns) and
+        // keep using this hook. Their messageId is not in the active snapshot:
+        // skip the full node-store scan until that version is visible again.
+        if (state.messages?.[messageId] === undefined) return undefined
         return findChatNodeKey(snapshot, 'assistant', messageId, state.hiddenTurns)
       })
       const [regenerating, setRegenerating] = useState(false)
