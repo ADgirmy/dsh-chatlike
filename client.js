@@ -1196,6 +1196,9 @@ window.__ModuleLoader__.load({
 [data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}
 [data-chat-flow][data-dshcl-switch-fade="out"]{opacity:0;transition:opacity 80ms ease}
 [data-chat-flow][data-dshcl-switch-fade="in"]{opacity:1;transition:opacity 140ms ease}
+@keyframes dshcl-surface-fade-in{from{opacity:0}to{opacity:1}}
+[data-dshcl-surface-fade="out"]{opacity:0;transition:opacity 80ms ease}
+[data-dshcl-surface-fade="in"]{opacity:1;animation:dshcl-surface-fade-in 140ms ease both}
 /* DSH's built-in history pager can leave a materialized Chatlike path half reloaded. */
 html:not([data-dshcl-ui-visible="0"]) [data-chat-history]{display:none!important}
 html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] .dshcl-notice{display:none!important}
@@ -2822,6 +2825,313 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const CONTINUATION_PROGRESS_POLL_MS = 100
     const SWITCH_FADE_OUT_MS = 80
     const SWITCH_FADE_IN_MS = 140
+    const SURFACE_FADE_ATTR = 'data-dshcl-surface-fade'
+
+    function surfaceSwitchAnimationAllowed() {
+      if (typeof document === 'undefined' || document === null) return false
+      if (uiPreferences.get().switchAnimation === false) return false
+      if (document.visibilityState === 'hidden') return false
+      return !(typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true)
+    }
+
+    function mainConversationContents() {
+      if (typeof document === 'undefined' || document === null
+        || typeof document.querySelectorAll !== 'function') return []
+      try {
+        return Array.from(document.querySelectorAll(
+          '[data-conversation-content][data-conversation-variant="main"]',
+        ))
+      } catch {
+        return []
+      }
+    }
+
+    function currentMainConversationSurface() {
+      const contents = mainConversationContents()
+      return contents.find(content =>
+        typeof content?.getAttribute?.('data-conversation-session') === 'string'
+        && content.getAttribute('data-conversation-session') !== '',
+      ) ?? contents[0] ?? null
+    }
+
+    function mainConversationSurfaceFor(sessionId) {
+      return mainConversationContents().find(content =>
+        content?.getAttribute?.('data-conversation-session') === sessionId,
+      ) ?? null
+    }
+
+    function mainConversationViewArea() {
+      for (const content of mainConversationContents()) {
+        if (typeof content?.querySelector !== 'function') continue
+        const anchor = content.querySelector('[data-slot="conversation.view"]')
+        const viewArea = anchor?.parentElement ?? null
+        if (viewArea !== null) return viewArea
+      }
+      return null
+    }
+
+    function nextGlobalAnimationFrame() {
+      return new Promise((resolve) => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => resolve())
+        } else setTimeout(resolve, 0)
+      })
+    }
+
+    function waitForConversationSurface(sessionId, isCancelled, timeoutMs = 600) {
+      return new Promise((resolve) => {
+        let settled = false
+        let observer = null
+        let timer = null
+        const finish = (surface) => {
+          if (settled) return
+          settled = true
+          observer?.disconnect?.()
+          if (timer !== null) clearTimeout(timer)
+          resolve(surface)
+        }
+        const check = () => {
+          if (settled) return
+          if (isCancelled()) {
+            finish(null)
+            return
+          }
+          const surface = mainConversationSurfaceFor(sessionId)
+          if (surface !== null) finish(surface)
+        }
+        check()
+        if (settled) return
+        if (typeof MutationObserver === 'function'
+          && typeof document !== 'undefined' && document.documentElement !== undefined
+          && document.documentElement !== null) {
+          observer = new MutationObserver(check)
+          observer.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['data-conversation-session'],
+          })
+          timer = setTimeout(() => finish(null), timeoutMs)
+          return
+        }
+        let elapsed = 0
+        const poll = () => {
+          if (settled) return
+          check()
+          if (settled) return
+          elapsed += 16
+          if (elapsed >= timeoutMs) {
+            finish(null)
+            return
+          }
+          timer = setTimeout(poll, 16)
+        }
+        timer = setTimeout(poll, 16)
+      })
+    }
+
+    function installConversationViewSwitchAnimation() {
+      if (typeof document === 'undefined' || document === null
+        || typeof document.addEventListener !== 'function') return () => {}
+      const activeTargets = new Set()
+      let disposed = false
+      let running = false
+      let replaying = false
+      let queuedTab = null
+
+      const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+      const clearTarget = (target) => {
+        if (target === null || target === undefined) return
+        target.removeAttribute?.(SURFACE_FADE_ATTR)
+        activeTargets.delete(target)
+      }
+      const clearActiveTargets = () => {
+        for (const target of activeTargets) target.removeAttribute?.(SURFACE_FADE_ATTR)
+        activeTargets.clear()
+      }
+      const replayTabClick = (tab) => {
+        if (tab === null || tab === undefined || typeof tab.click !== 'function') return
+        replaying = true
+        try {
+          tab.click()
+        } finally {
+          replaying = false
+        }
+      }
+      const runQueue = async () => {
+        if (running) return
+        running = true
+        try {
+          while (!disposed && queuedTab !== null) {
+            const tab = queuedTab
+            queuedTab = null
+            if (tab.isConnected === false || tab.getAttribute?.('aria-selected') === 'true') continue
+            if (!surfaceSwitchAnimationAllowed()) {
+              replayTabClick(tab)
+              continue
+            }
+            const target = mainConversationViewArea()
+            if (target === null) {
+              replayTabClick(tab)
+              continue
+            }
+            activeTargets.add(target)
+            target.setAttribute?.(SURFACE_FADE_ATTR, 'out')
+            await wait(SWITCH_FADE_OUT_MS)
+            if (disposed) return
+            replayTabClick(tab)
+            await nextGlobalAnimationFrame()
+            await nextGlobalAnimationFrame()
+            if (disposed) return
+            const nextTarget = mainConversationViewArea() ?? target
+            if (nextTarget !== target) clearTarget(target)
+            activeTargets.add(nextTarget)
+            nextTarget.setAttribute?.(SURFACE_FADE_ATTR, 'in')
+            await wait(SWITCH_FADE_IN_MS)
+            if (disposed) return
+            clearTarget(nextTarget)
+          }
+        } finally {
+          running = false
+          if (!disposed && queuedTab !== null) void runQueue()
+        }
+      }
+      const onClick = (event) => {
+        if (disposed || replaying) return
+        if (event?.defaultPrevented === true) return
+        if (event?.button !== undefined && event.button !== 0) return
+        if (event?.ctrlKey === true || event?.metaKey === true
+          || event?.shiftKey === true || event?.altKey === true) return
+        const target = event?.target
+        if (target === null || target === undefined || typeof target.closest !== 'function') return
+        const tab = target.closest('[data-conversation-tabs] [role="tab"]')
+        if (tab === null || tab === undefined) return
+        if (tab.getAttribute?.('aria-selected') === 'true') return
+        if (tab.disabled === true || tab.getAttribute?.('aria-disabled') === 'true') return
+        if (!surfaceSwitchAnimationAllowed()) return
+        if (mainConversationViewArea() === null) return
+        event.preventDefault?.()
+        event.stopImmediatePropagation?.()
+        queuedTab = tab
+        void runQueue()
+      }
+      document.addEventListener('click', onClick, true)
+      return () => {
+        disposed = true
+        queuedTab = null
+        clearActiveTargets()
+        document.removeEventListener?.('click', onClick, true)
+      }
+    }
+
+    function installSessionSwitchAnimation(workspace) {
+      if (workspace === undefined || workspace === null
+        || typeof workspace.openSession !== 'function') return () => {}
+      const ownSessionDescriptor = Object.getOwnPropertyDescriptor(workspace, 'openSession')
+      const originalOpenSession = workspace.openSession
+      let disposed = false
+      let sequence = 0
+      let delayTimer = null
+      let revealTimer = null
+      const activeTargets = new Set()
+
+      const clearFades = () => {
+        for (const target of activeTargets) target.removeAttribute?.(SURFACE_FADE_ATTR)
+        activeTargets.clear()
+      }
+      const clearTimers = () => {
+        if (delayTimer !== null) {
+          clearTimeout(delayTimer)
+          delayTimer = null
+        }
+        if (revealTimer !== null) {
+          clearTimeout(revealTimer)
+          revealTimer = null
+        }
+      }
+      const openSession = function (target) {
+        if (disposed) return originalOpenSession.apply(this, arguments)
+        const targetSessionId = typeof target === 'string' ? target : undefined
+        if (targetSessionId === undefined || targetSessionId === '') {
+          return originalOpenSession.apply(this, arguments)
+        }
+        const surface = currentMainConversationSurface()
+        const currentSessionId = surface?.getAttribute?.('data-conversation-session')
+        if (surface === null || typeof currentSessionId !== 'string' || currentSessionId === ''
+          || currentSessionId === targetSessionId || !surfaceSwitchAnimationAllowed()) {
+          return originalOpenSession.apply(this, arguments)
+        }
+        const args = Array.from(arguments)
+        const thisArg = this
+        sequence += 1
+        const token = sequence
+        clearTimers()
+        clearFades()
+        activeTargets.add(surface)
+        surface.setAttribute?.(SURFACE_FADE_ATTR, 'out')
+        delayTimer = setTimeout(() => {
+          delayTimer = null
+          if (disposed || token !== sequence) return
+          try {
+            originalOpenSession.apply(thisArg, args)
+          } catch (error) {
+            clearFades()
+            throw error
+          }
+          void waitForConversationSurface(
+            targetSessionId,
+            () => disposed || token !== sequence,
+          ).then((nextSurface) => {
+            if (disposed || token !== sequence) return
+            if (nextSurface === null) {
+              clearFades()
+              return
+            }
+            for (const active of activeTargets) {
+              if (active !== nextSurface) active.removeAttribute?.(SURFACE_FADE_ATTR)
+            }
+            activeTargets.clear()
+            activeTargets.add(nextSurface)
+            nextSurface.setAttribute?.(SURFACE_FADE_ATTR, 'in')
+            revealTimer = setTimeout(() => {
+              revealTimer = null
+              if (disposed || token !== sequence) return
+              for (const active of activeTargets) {
+                if (active.getAttribute?.(SURFACE_FADE_ATTR) === 'in') {
+                  active.removeAttribute?.(SURFACE_FADE_ATTR)
+                }
+              }
+              activeTargets.clear()
+            }, SWITCH_FADE_IN_MS)
+          })
+        }, SWITCH_FADE_OUT_MS)
+      }
+      try {
+        Object.defineProperty(workspace, 'openSession', {
+          configurable: true,
+          enumerable: ownSessionDescriptor?.enumerable ?? false,
+          writable: true,
+          value: openSession,
+        })
+      } catch {
+        return () => {}
+      }
+      return () => {
+        disposed = true
+        sequence += 1
+        clearTimers()
+        clearFades()
+        if (Object.getOwnPropertyDescriptor(workspace, 'openSession')?.value === openSession) {
+          try {
+            if (ownSessionDescriptor === undefined) delete workspace.openSession
+            else Object.defineProperty(workspace, 'openSession', ownSessionDescriptor)
+          } catch {
+            // The service instance may be non-configurable; leave its original method in place.
+          }
+        }
+      }
+    }
 
     function branch2TotalOf(state, messageId) {
       const info = state?.messages?.[messageId]
@@ -10767,6 +11077,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const editActions = new Map()
       const controllers = new Map()
       const configForms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
+      let uiWorkspace
+      try {
+        uiWorkspace = typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : undefined
+      } catch {
+        uiWorkspace = undefined
+      }
       const settingsForm = configForms !== undefined && configForms !== null && typeof configForms.get === 'function'
         ? configForms.get(SETTINGS_NAMESPACE)
         : null
@@ -10892,6 +11208,31 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           for (const dispose of disposers) dispose()
         }
       }, 'dsh-chatlike: dictionaries')
+
+      ctx.effect(
+        () => installConversationViewSwitchAnimation(),
+        'dsh-chatlike: view switch animation',
+      )
+
+      if (uiWorkspace !== undefined && uiWorkspace !== null
+        && typeof uiWorkspace.openSession === 'function') {
+        ctx.effect(
+          () => installSessionSwitchAnimation(uiWorkspace),
+          'dsh-chatlike: session switch animation',
+        )
+      } else if (typeof ctx.inject === 'function') {
+        ctx.inject(['uiWorkspace'], (scope) => {
+          const workspace = scope.uiWorkspace
+            ?? (typeof scope.get === 'function' ? scope.get('uiWorkspace') : undefined)
+          if (workspace !== undefined && workspace !== null
+            && typeof workspace.openSession === 'function') {
+            scope.effect(
+              () => installSessionSwitchAnimation(workspace),
+              'dsh-chatlike: session switch animation',
+            )
+          }
+        })
+      }
 
       if (settingsForm !== null) {
         ctx.effect(() => {
@@ -11126,7 +11467,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     return {
-      inject: ['slots', 'locale', 'configForms', 'shortcuts'],
+      inject: ['slots', 'locale', 'configForms', 'shortcuts', 'uiWorkspace'],
       apply,
       __chatlikeEditor: {
         markdownToEditorHtml, editorHtmlToMarkdown, editorFormatStateFromSelection,

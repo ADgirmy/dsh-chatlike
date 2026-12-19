@@ -34,7 +34,9 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
 
   const plugin = loaded.factory(() => reactStub())
   assert.equal(typeof plugin.apply, 'function')
-  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale', 'configForms', 'shortcuts'])
+  assert.deepEqual(Array.from(plugin.inject), [
+    'slots', 'locale', 'configForms', 'shortcuts', 'uiWorkspace',
+  ])
 
   const registrations = []
   const dictionaries = new Map()
@@ -210,6 +212,11 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes("'data-dshcl-silent-disabled'"))
   assert.ok(source.includes('[data-chat-flow][data-dshcl-switch-fade="out"]{opacity:0;transition:opacity 80ms ease}'))
   assert.ok(source.includes('[data-chat-flow][data-dshcl-switch-fade="in"]{opacity:1;transition:opacity 140ms ease}'))
+  assert.ok(source.includes('@keyframes dshcl-surface-fade-in{from{opacity:0}to{opacity:1}}'))
+  assert.ok(source.includes('[data-dshcl-surface-fade="out"]{opacity:0;transition:opacity 80ms ease}'))
+  assert.ok(source.includes('[data-dshcl-surface-fade="in"]{opacity:1;animation:dshcl-surface-fade-in 140ms ease both}'))
+  const manifest = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'))
+  assert.equal(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-workspace'), true)
   assert.ok(source.includes('[data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}'))
   assert.equal(source.includes('const scopes = roots.length > 0 ? roots : [document]'), false)
   assert.ok(source.includes('for (const scope of roots) {'))
@@ -2641,6 +2648,208 @@ test('edit saves and deletes use the message-switch fade and respect the setting
   await controller.deleteTurn(1, 'only')
   assert.deepEqual(fadeStates, ['out', 'in', null, 'out', 'in', null])
   controller.dispose()
+})
+
+test('conversation view switches fade the active view area and respect the setting', async () => {
+  let loaded
+  const fadeStates = []
+  const viewArea = {
+    setAttribute(name, value) {
+      if (name === 'data-dshcl-surface-fade') fadeStates.push(value)
+    },
+    removeAttribute(name) {
+      if (name === 'data-dshcl-surface-fade') fadeStates.push(null)
+    },
+  }
+  const content = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelector(selector) {
+      return selector === '[data-slot="conversation.view"]' ? { parentElement: viewArea } : null
+    },
+  }
+  let clickHandler = null
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      body: { nodeType: 1 },
+      visibilityState: 'visible',
+      addEventListener(type, listener, capture) {
+        if (type === 'click' && capture === true) clickHandler = listener
+      },
+      removeEventListener(type, listener, capture) {
+        if (type === 'click' && capture === true && clickHandler === listener) clickHandler = null
+      },
+      querySelectorAll(selector) {
+        return selector === '[data-conversation-content][data-conversation-variant="main"]'
+          ? [content] : []
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+    get() { return undefined },
+  })
+  assert.equal(typeof clickHandler, 'function')
+  const makeTab = () => {
+    const state = { selected: false, clicks: 0 }
+    const tab = {
+      isConnected: true,
+      disabled: false,
+      getAttribute(name) {
+        if (name === 'aria-selected') return state.selected ? 'true' : 'false'
+        if (name === 'aria-disabled') return null
+        return null
+      },
+      closest(selector) {
+        return selector === '[data-conversation-tabs] [role="tab"]' ? tab : null
+      },
+      click() {
+        state.clicks += 1
+        state.selected = true
+      },
+    }
+    return { tab, state }
+  }
+  const click = (tab) => {
+    const event = {
+      target: tab, button: 0, defaultPrevented: false,
+      preventDefault() { event.defaultPrevented = true },
+      stopImmediatePropagation() { event.stopped = true },
+    }
+    clickHandler(event)
+    return event
+  }
+  const first = makeTab()
+  const firstEvent = click(first.tab)
+  assert.equal(firstEvent.defaultPrevented, true)
+  assert.equal(firstEvent.stopped, true)
+  assert.equal(first.state.clicks, 0)
+  assert.deepEqual(fadeStates, ['out'])
+  for (let attempt = 0; attempt < 100 && fadeStates.length < 3; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.deepEqual(fadeStates, ['out', 'in', null])
+  assert.equal(first.state.clicks, 1)
+
+  const preferences = plugin.__chatlikeEditor.uiPreferences
+  preferences.set({ ...preferences.get(), switchAnimation: false })
+  const second = makeTab()
+  const secondEvent = click(second.tab)
+  assert.equal(secondEvent.defaultPrevented, false)
+  assert.equal(secondEvent.stopped, undefined)
+  assert.deepEqual(fadeStates, ['out', 'in', null])
+})
+
+test('session switches fade the main conversation surface and restore the workspace method', async () => {
+  let loaded
+  const fadeStates = new Map()
+  const makeSurface = (sessionId) => {
+    const states = []
+    let fade = null
+    fadeStates.set(sessionId, states)
+    return {
+      getAttribute(name) {
+        if (name === 'data-conversation-session') return sessionId
+        if (name === 'data-dshcl-surface-fade') return fade
+        return null
+      },
+      setAttribute(name, value) {
+        if (name === 'data-dshcl-surface-fade') {
+          fade = value
+          states.push(value)
+        }
+      },
+      removeAttribute(name) {
+        if (name === 'data-dshcl-surface-fade') {
+          fade = null
+          states.push(null)
+        }
+      },
+    }
+  }
+  const surfaces = {
+    'session-a': makeSurface('session-a'),
+    'session-b': makeSurface('session-b'),
+    'session-c': makeSurface('session-c'),
+  }
+  let contents = [surfaces['session-a']]
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      body: { nodeType: 1 },
+      visibilityState: 'visible',
+      querySelectorAll(selector) {
+        return selector === '[data-conversation-content][data-conversation-variant="main"]'
+          ? contents : []
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const cleanups = []
+  const calls = []
+  const originalOpenSession = function (target) {
+    calls.push(target)
+    contents = [surfaces[target]]
+  }
+  const workspace = new Proxy({ openSession: originalOpenSession }, {
+    set() { throw new Error('service method assignment should not be used') },
+  })
+  plugin.apply({
+    effect(fn, label) {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') cleanups.push({ label, cleanup })
+      return () => {}
+    },
+    get(name) { return name === 'uiWorkspace' ? workspace : undefined },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  assert.notEqual(workspace.openSession, originalOpenSession)
+
+  workspace.openSession('session-b')
+  assert.deepEqual(calls, [])
+  assert.deepEqual(fadeStates.get('session-a'), ['out'])
+  for (let attempt = 0; attempt < 100
+    && (fadeStates.get('session-a').length < 2 || fadeStates.get('session-b').length < 2); attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.deepEqual(calls, ['session-b'])
+  assert.deepEqual(fadeStates.get('session-a'), ['out', null])
+  assert.deepEqual(fadeStates.get('session-b'), ['in', null])
+
+  workspace.openSession('session-b')
+  assert.deepEqual(calls, ['session-b', 'session-b'])
+  assert.deepEqual(fadeStates.get('session-b'), ['in', null])
+
+  const preferences = plugin.__chatlikeEditor.uiPreferences
+  preferences.set({ ...preferences.get(), switchAnimation: false })
+  workspace.openSession('session-c')
+  assert.deepEqual(calls, ['session-b', 'session-b', 'session-c'])
+  assert.deepEqual(fadeStates.get('session-c'), [])
+
+  const sessionAnimation = cleanups.find(item => item.label === 'dsh-chatlike: session switch animation')
+  assert.ok(sessionAnimation)
+  sessionAnimation.cleanup()
+  assert.equal(workspace.openSession, originalOpenSession)
 })
 
 test('bold Chatlike icons default on and follow the live config form setting', async () => {
