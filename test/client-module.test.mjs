@@ -4396,10 +4396,12 @@ test('the assistant pencil opens the in-place editor state and locks other messa
     findAll(actionRow, node => node.type === 'button').map(button => button.children[0]),
     ['dialog.cancel', 'edit.save'],
   )
+  assert.equal(findAll(actionRow, node => node.props?.className === 'dshcl-inline-note')[0]?.children?.[0], 'editor.hint')
   assert.equal(findAll(toolbar, node => node.type === 'button').some(button =>
     Array.isArray(button.children)
     && (button.children.includes('dialog.cancel') || button.children.includes('edit.save'))), false)
   assert.ok(source.includes('.dshcl-inline-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;width:100%}'))
+  assert.ok(source.includes('.dshcl-inline-actions .dshcl-inline-note{flex:1 1 220px;min-width:0;text-align:left}'))
   const imageAddButton = node => node.props?.className === 'dshcl-inline-tool dshcl-inline-image-add'
   assert.equal(findAll(editorTree, imageAddButton).length, 0)
   const experimental = plugin.__chatlikeEditor.uiPreferences

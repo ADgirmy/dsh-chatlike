@@ -1342,6 +1342,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-inline-request-input:focus{border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 20%,transparent)}
 .dshcl-inline-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:3px 4px;box-sizing:border-box;width:100%;padding:5px 6px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
 .dshcl-inline-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;width:100%}
+.dshcl-inline-actions .dshcl-inline-note{flex:1 1 220px;min-width:0;text-align:left}
 .dshcl-inline-tool{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;user-select:none}
 .dshcl-inline-tool:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshcl-inline-tool:disabled{opacity:.45;cursor:default}
@@ -5835,6 +5836,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }, mode === 'visual' ? t('editor.source') : t('editor.visual')),
         ),
         h('div', { className: 'dshcl-inline-actions', role: 'group' },
+          h('div', { className: 'dshcl-inline-note' }, t('editor.hint')),
           h('button', {
             type: 'button', className: 'dshcl-inline-tool', disabled: busy,
             onClick: () => { cancelRef.current?.() },
@@ -6012,7 +6014,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           : null,
         error !== null ? h('div', { className: 'dshcl-inline-error', role: 'alert' }, error) : null,
         placedImages.length > 0 ? h('div', { className: 'dshcl-inline-note', role: 'status' }, t('editor.imageWarning')) : null,
-        h('div', { className: 'dshcl-inline-note' }, t('editor.hint')),
       )
     }
 
