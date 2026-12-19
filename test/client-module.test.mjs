@@ -2144,9 +2144,14 @@ test('a version switch to a shorter reply restores the bottom to the new scroll 
       return null
     },
   }
+  const turnSpacer = { style: { height: '240px' } }
   const root = {
     getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
-    querySelector(selector) { return selector === '[data-conversation-scroll]' ? scroller : null },
+    querySelector(selector) {
+      if (selector === '[data-conversation-scroll]') return scroller
+      if (selector === '[data-chat-turn-spacer]') return turnSpacer
+      return null
+    },
     querySelectorAll(selector) { return selector === '[data-chat-anchor-key]' ? [anchor] : [] },
   }
   const documentStub = {
@@ -2196,6 +2201,7 @@ test('a version switch to a shorter reply restores the bottom to the new scroll 
   await controller.selectBranch2('a-reply-2', 2)
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(scroller.scrollTop, 0)
+  assert.equal(turnSpacer.style.height, '')
   controller.dispose()
 })
 
