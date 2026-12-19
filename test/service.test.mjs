@@ -2269,7 +2269,85 @@ test('goal rounds are read-only while neighboring ordinary turns remain operable
   assert.ok(policyGoalAssistant)
   assert.equal(policyGoalAssistant.canEdit, true)
   assert.equal(policyGoalAssistant.canRegenerate, false)
+  assert.equal(policyGoalAssistant.canContinue, false)
   assert.equal(policyGoalAssistant.goalLocked, true)
+})
+
+test('a goal-protected reply can continue by passing its goal prompt as plain user text', async () => {
+  const events = fixtureEvents()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+    content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
+  }
+  const harness = createHarness({
+    events,
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.a2.goalLocked, true)
+  assert.equal(before.json.messages.a2.canRegenerate, false)
+  assert.equal(before.json.messages.a2.canContinue, true)
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200, JSON.stringify(started.json))
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a2.text, 'second answer continued')
+  assert.equal(finished.json.messages.a2.goalLocked, true)
+  assert.equal(finished.json.messages.a2.canContinue, true)
+  const call = harness.llmCalls[0]
+  const goalMessage = call.messages.find(message => (
+    message.role === 'user'
+    && Array.isArray(message.content)
+    && message.content.some(block => typeof block?.text === 'string' && block.text.startsWith('<goal_round>')))
+  )
+  assert.ok(goalMessage)
+  assert.deepEqual(goalMessage.source, { kind: 'user' })
+  const record = harness.records.get('s1:9')
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(record.branch1s[0].branch2s[1].kind, 'continue')
+  assert.equal(record.branch1s[0].branch2s[1].text, 'second answer continued')
+})
+
+test('ordinary continuation after a goal round forwards the goal prompt as plain text', async () => {
+  const events = fixtureEvents()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+    content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
+  }
+  const harness = createHarness({
+    events,
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  await getState(harness, 's1')
+  appendConversationTurn(harness.sourceSession, {
+    turn: 3, userId: 'u3', assistantId: 'a3', prompt: 'third prompt', answer: 'third answer',
+  })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.a3.goalLocked, false)
+  assert.equal(before.json.messages.a3.canContinue, true)
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a3' })
+  assert.equal(started.status, 200, JSON.stringify(started.json))
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a3.text, 'third answer continued')
+  const call = harness.llmCalls[0]
+  const goalMessage = call.messages.find(message => (
+    message.role === 'user'
+    && Array.isArray(message.content)
+    && message.content.some(block => typeof block?.text === 'string' && block.text.startsWith('<goal_round>')))
+  )
+  assert.ok(goalMessage)
+  assert.deepEqual(goalMessage.source, { kind: 'user' })
 })
 
 test('a human turn with a goal-mutating tool call is recorded but read-only', async () => {

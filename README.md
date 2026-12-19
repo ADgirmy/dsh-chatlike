@@ -111,7 +111,7 @@ dsh plugin --profile web add /绝对路径/dsh-chatlike
 - 切换版本会追加真实 DSH 回合重放选中路径，因此会话日志会变长；这不是压缩操作。
 - **拆分需要手动确认，和卸载无关。** 可在 Chatlike 详情页点击「拆分所有分支会话」，原会话不变，卸载或更新不会自动拆分。
 - 不要在分支操作进行中重启、热重载或禁用插件；重要对话建议先在副本或新会话中试用。
-- `/goal` 自动轮次会进入版本树但保持只读，以保证 DSH 的目标轮次重放规则。
+- `/goal` 自动轮次会进入版本树并保持只读；唯一例外是“续写”：它只把 goal 提示作为普通文本发送给模型，不重放或改写 goal 轮次。
 - Chatlike 依赖部分 DSH 内部接口，升级后可能需要适配；完整行为和已知限制见[详细行为参考](docs/REFERENCE.md)。
 
 欢迎在 [GitHub Issues](https://github.com/ADgirmy/dsh-chatlike/issues) 反馈问题。许可：[MIT](LICENSE)。
@@ -231,7 +231,7 @@ Change these on **Plugins → Installed plugins → Chatlike**, under **General 
 - Switching versions appends real DSH turns to replay the selected path, so the session log grows; this is not compaction.
 - **Splitting is a separate manual action and is unrelated to uninstall.** Click **Split all branch conversations** on the Chatlike detail page. The source conversations are left unchanged; uninstalling or updating does not split automatically.
 - Do not restart, reload, or disable the plugin during a branch operation. Try important conversations on a copy or in a new conversation first.
-- `/goal` automatic rounds enter the version tree but stay read-only so DSH's goal-round replay rules remain intact.
+- `/goal` automatic rounds enter the version tree and stay read-only, with one exception: Continue sends the goal prompt as ordinary text without replaying or rewriting the goal round.
 - Chatlike relies on some DSH internal interfaces and may need adaptation after an upgrade. See the [detailed behavior reference](docs/REFERENCE.md) for complete behavior and known limitations.
 
 Feedback is welcome in [GitHub Issues](https://github.com/ADgirmy/dsh-chatlike/issues). License: [MIT](LICENSE).
