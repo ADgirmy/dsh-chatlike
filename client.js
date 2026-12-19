@@ -5003,14 +5003,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         currentRichEditor()?.commands.focus()
       }
 
-      const focusRequestInput = () => {
-        const focus = () => {
-          try { requestInputRef.current?.focus({ preventScroll: true }) } catch { /* focus is best-effort */ }
-        }
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus)
-        else setTimeout(focus, 0)
-      }
-
       const applyLinkRequest = (request, options = {}) => {
         const live = options.live === true
         const url = request.value.trim()
@@ -5038,19 +5030,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             if (url === request.originalHref && trimmedTitle === originalTitle) {
               changed = true
             } else {
-              changed = editor.chain()
+              changed = (live ? editor.chain() : editor.chain().focus())
                 .setTextSelection({ from: request.editFrom, to: request.editTo })
                 .setLink({ href: url, title }).run()
               if (changed) editor.commands.setTextSelection(request.editTo)
             }
           } else if (editing) {
-            changed = editor.chain().insertContentAt({
+            changed = (live ? editor.chain() : editor.chain().focus()).insertContentAt({
               from: request.editFrom, to: request.editTo,
             }, {
               type: 'text', text, marks: [{ type: 'link', attrs: { href: url, title } }],
             }).run()
           } else {
-            changed = editor.chain().insertContent({
+            changed = (live ? editor.chain() : editor.chain().focus()).insertContent({
               type: 'text', text, marks: [{ type: 'link', attrs: { href: url, title } }],
             }).run()
           }
@@ -5066,7 +5058,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (context !== null && context.kind === 'link') {
           autoOpenedContextRef.current = context.key
           setInputRequest(editorInputRequestFromContext(context))
-          if (!live) focusRequestInput()
           return
         }
         if (!live) {
@@ -5091,7 +5082,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         const editor = currentRichEditor()
         if (editor === null) return
-        editor.chain().insertTable({
+        editor.chain().focus().insertTable({
           rows: Number(dimensions[2]), cols: Number(dimensions[1]), withHeaderRow: true,
         }).run()
         setInputRequest(null)
@@ -5129,7 +5120,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const editor = currentRichEditor()
         if (editor === null) return
         const editing = Number.isInteger(request.editPos)
-        const chain = editor.chain()
+        const chain = live ? editor.chain() : editor.chain().focus()
         const inserted = editing
           ? (request.kind === 'mathBlock'
             ? chain.updateBlockMath({ latex, pos: request.editPos }).run()
@@ -5146,7 +5137,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (context !== null && context.kind === request.kind) {
           autoOpenedContextRef.current = context.key
           setInputRequest(editorInputRequestFromContext(context))
-          if (!live) focusRequestInput()
           return
         }
         if (!live) {
