@@ -5141,6 +5141,39 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
+      const removeEmptyContextRequest = () => {
+        if (inputRequest === null || inputRequest.contextKey === undefined) return false
+        if (inputRequest.kind !== 'link'
+          && inputRequest.kind !== 'mathInline' && inputRequest.kind !== 'mathBlock') return false
+        if (inputRequest.value.trim() !== '') return false
+        const editor = currentRichEditor()
+        if (editor === null) return false
+        let changed = false
+        try {
+          if (inputRequest.kind === 'link') {
+            changed = editor.chain()
+              .setTextSelection({ from: inputRequest.editFrom, to: inputRequest.editTo })
+              .unsetLink().run()
+          } else if (Number.isInteger(inputRequest.editPos)) {
+            const node = editor.state.doc.nodeAt(inputRequest.editPos)
+            if (node !== null && (node.type.name === 'inlineMath' || node.type.name === 'blockMath')) {
+              changed = editor.chain()
+                .deleteRange({ from: inputRequest.editPos, to: inputRequest.editPos + node.nodeSize })
+                .run()
+            }
+          }
+        } catch {
+          changed = false
+        }
+        if (changed) {
+          autoOpenedContextRef.current = null
+          setInputRequest(null)
+          setError(null)
+          refreshFormatStateRef.current?.()
+        }
+        return changed
+      }
+
       const submitInputRequest = () => {
         if (inputRequest === null || busyRef.current) return
         const live = inputRequest.contextKey !== undefined
@@ -5948,6 +5981,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           ? h('form', {
             className: 'dshcl-inline-request',
             onSubmit: (event) => { event.preventDefault(); submitInputRequest() },
+            onBlur: (event) => {
+              const next = event.relatedTarget
+              if (next !== null && next !== undefined
+                && typeof event.currentTarget.contains === 'function'
+                && event.currentTarget.contains(next)) return
+              if (inputRequest.contextKey !== undefined && inputRequest.value.trim() === '') {
+                removeEmptyContextRequest()
+              }
+            },
           },
             inputRequest.kind === 'link'
               ? h(React.Fragment, null,
