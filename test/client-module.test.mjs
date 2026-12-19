@@ -185,7 +185,9 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
     assert.equal(Object.hasOwn(en, removed), false, `en should not contain ${removed}`)
     assert.equal(Object.hasOwn(zh, removed), false, `zh should not contain ${removed}`)
   }
-  assert.match(source, /title: label,/)
+  assert.equal(source.includes('title: label,'), false)
+  assert.ok(source.includes("className: 'dshcl-tooltip'"))
+  assert.ok(source.includes('--dsw-alias-tooltip-bg'))
   assert.doesNotMatch(source, /title: editTitle|title: regenerateTitle|title: hideTitle|title: deleteTitle/)
   assert.ok(source.includes('.dshcl-delete-options .dshcl-delete-option *{cursor:inherit}'))
   assert.equal(source.includes("htmlFor: 'dshcl-delete-mode-only'"), false)

@@ -1194,6 +1194,12 @@ html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] 
 [data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
 .dshcl-actions{display:inline-flex;align-items:center;gap:8px}
 .dshcl-branch-group{display:inline-flex;align-items:center;order:-1}
+.dshcl-tooltip{display:inline-flex;align-items:safe center;gap:8px;position:fixed;z-index:100;width:max-content;box-sizing:border-box;max-width:min(50vw,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:3px 7px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);color:var(--dsw-alias-tooltip-label);font-size:13px;line-height:20px;white-space:pre-line;overflow-wrap:break-word;pointer-events:none;animation:dshcl-tooltip-in 150ms var(--ds-ease-in-out,ease)}
+.dshcl-tooltip[data-side="bottom"]{transform:translateX(-50%)}
+.dshcl-tooltip[data-side="top"]{transform:translate(-50%,-100%)}
+.dshcl-tooltip-label{min-width:0}
+@keyframes dshcl-tooltip-in{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){.dshcl-tooltip{animation:none}}
 .dshcl-branch-label{font-size:12px;line-height:1;color:var(--dsw-alias-label-secondary);padding:0 2px;font-variant-numeric:tabular-nums;user-select:none;white-space:nowrap}
 .dshcl-hidden-tag,.dshcl-unfinished-tag{display:inline-flex;align-items:center;height:22px;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;white-space:nowrap;margin-right:2px;user-select:none}
 .dshcl-editing-badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 28%,var(--dsw-alias-border-l1));border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);color:var(--dsw-alias-brand-primary);font-size:11px;line-height:1;white-space:nowrap;margin-right:2px;user-select:none}
@@ -4251,16 +4257,86 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     function IconButton({ label, description, disabled, ongoing, onClick, children }) {
-      return h('button', {
-        type: 'button',
-        className: 'dshcl-icon-btn',
-        title: label,
-        'aria-label': label,
-        'aria-description': description !== undefined && description !== label ? description : undefined,
-        'aria-disabled': disabled === true ? 'true' : undefined,
-        'data-action-ongoing': ongoing === true ? '' : undefined,
-        onClick: disabled === true ? undefined : onClick,
-      }, h('span', { className: 'dshcl-icon', 'aria-hidden': 'true' }, children))
+      const [tooltip, setTooltip] = useState(null)
+      const tooltipRef = useRef(null)
+      useLayoutEffect(() => {
+        if (tooltip === null || tooltip.placed === true) return
+        const bubble = tooltipRef.current
+        if (bubble === null || typeof window === 'undefined') return
+        const width = bubble.offsetWidth
+        const height = bubble.offsetHeight
+        const margin = 12
+        const half = width / 2
+        const minLeft = margin + half
+        const maxLeft = Math.max(minLeft, (window.innerWidth || 0) - margin - half)
+        const left = Math.min(Math.max(tooltip.anchorX, minLeft), maxLeft)
+        const above = tooltip.anchorTop - 8
+        let top = tooltip.anchorBottom + 8
+        let side = 'bottom'
+        if (top + height > (window.innerHeight || 0) - margin && above - height >= margin) {
+          top = above
+          side = 'top'
+        }
+        setTooltip({ ...tooltip, left, top, side, placed: true })
+      }, [tooltip])
+      const showTooltip = (event) => {
+        if (event?.pointerType === 'touch') return
+        const target = event?.currentTarget
+        if (target === null || target === undefined || typeof target.getBoundingClientRect !== 'function') return
+        const rect = target.getBoundingClientRect()
+        if (rect.width === 0 && rect.height === 0) return
+        setTooltip({
+          anchorX: rect.left + rect.width / 2,
+          anchorTop: rect.top,
+          anchorBottom: rect.bottom,
+          left: rect.left + rect.width / 2,
+          top: rect.bottom + 8,
+          side: 'bottom',
+          placed: false,
+        })
+      }
+      const hideTooltip = () => {
+        setTooltip(current => current === null ? current : null)
+      }
+      return h(React.Fragment, null,
+        h('button', {
+          type: 'button',
+          className: 'dshcl-icon-btn',
+          'aria-label': label,
+          'aria-description': description !== undefined && description !== label ? description : undefined,
+          'aria-disabled': disabled === true ? 'true' : undefined,
+          'data-action-ongoing': ongoing === true ? '' : undefined,
+          onPointerEnter: showTooltip,
+          onPointerLeave: hideTooltip,
+          onPointerDown: (event) => {
+            if (event?.pointerType === 'touch') hideTooltip()
+          },
+          onFocus: (event) => {
+            const target = event?.currentTarget
+            if (target !== null && target !== undefined && typeof target.matches === 'function'
+              && target.matches(':focus-visible') === false) return
+            showTooltip(event)
+          },
+          onBlur: hideTooltip,
+          onClick: (event) => {
+            hideTooltip()
+            if (disabled !== true && typeof onClick === 'function') onClick(event)
+          },
+        }, h('span', { className: 'dshcl-icon', 'aria-hidden': 'true' }, children)),
+        tooltip === null
+          ? null
+          : h('span', {
+            ref: tooltipRef,
+            className: 'dshcl-tooltip',
+            role: 'tooltip',
+            'data-side': tooltip.side,
+            style: {
+              left: tooltip.left,
+              top: tooltip.top,
+              visibility: tooltip.placed === true ? 'visible' : 'hidden',
+            },
+          }, h('span', { className: 'dshcl-tooltip-label' }, label)),
+      )
     }
 
     function BranchSwitcher({ info, onSwitch, disabled, t }) {
