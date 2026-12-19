@@ -1610,6 +1610,46 @@ test('editModelOverwrite moves the new branch into a non-final original slot', a
   assert.notEqual(record.branch1s[0].branch2s[1].id, record.branch1s[0].branch2s[0].id)
 })
 
+test('editing a non-final assistant reply puts the new version immediately after the original when overwrite is off', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const record = structuredClone(harness.records.get('s1:3'))
+  const branch1 = record.branch1s[0]
+  const originalId = branch1.activeBranch2Id
+  const siblingId = 'later-sibling-branch2'
+  const sibling = structuredClone(branch1.branch2s.find(branch2 => branch2.id === originalId))
+  sibling.id = siblingId
+  sibling.messageId = siblingId
+  sibling.text = 'later sibling answer'
+  branch1.branch2s.push(sibling)
+  branch1.activeBranch2Id = originalId
+  record.updatedAt = Date.now()
+  harness.records.set(record.id, record)
+  await getState(harness, 's1')
+
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a1',
+    text: 'rewritten first answer',
+  })
+  assert.equal(result.status, 200, JSON.stringify(result.json))
+  assert.equal(result.json.index, 2)
+  assert.equal(result.json.total, 3)
+  const assistantAfter = Object.values(result.json.state.messages)
+    .find(message => message.role === 'assistant' && message.text === 'rewritten first answer')
+  assert.ok(assistantAfter)
+  assert.deepEqual(assistantAfter.branch2, { index: 2, total: 3 })
+
+  const updated = harness.records.get('s1:3')
+  const branches = updated.branch1s[0].branch2s
+  assert.equal(branches.length, 3)
+  assert.equal(branches[0].id, originalId)
+  assert.equal(branches[1].text, 'rewritten first answer')
+  assert.equal(branches[1].kind, 'edit')
+  assert.equal(branches[2].id, siblingId)
+  assert.equal(updated.branch1s[0].activeBranch2Id, branches[1].id)
+})
+
 test('editModelOverwrite keeps a middle reply’s descendants and a consistent path', async () => {
   const harness = createHarness({
     events: fixtureEventsWithTail(),

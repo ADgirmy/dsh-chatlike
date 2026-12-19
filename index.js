@@ -3432,7 +3432,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         if (editedAssistantImageTexts === undefined) {
           editedAssistantImageTexts = carriedImageTexts(previous, nextContent)
         }
-        if (readPluginSetting('editModelOverwrite') === true) {
+        const overwriteEditedModel = readPluginSetting('editModelOverwrite') === true
+        if (overwriteEditedModel) {
           overwriteEditedBranch2Id = activeBranch2IdOf(base)
         }
         next = addBranch2(base, {
@@ -3444,6 +3445,15 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           ...(editedAssistantImageTexts === undefined ? {} : { imageTexts: editedAssistantImageTexts }),
         })
         overwriteEditedNewBranch2Id = activeBranch2IdOf(next)
+        if (!overwriteEditedModel) {
+          const branch1 = activeBranch1Of(next)
+          const oldIndex = branch1.branch2s.findIndex(branch2 => branch2.id === activeBranch2IdOf(base))
+          const newBranch = branch1.branch2s.find(branch2 => branch2.id === overwriteEditedNewBranch2Id)
+          const remaining = branch1.branch2s.filter(branch2 => branch2.id !== overwriteEditedNewBranch2Id)
+          remaining.splice(Math.min(oldIndex + 1, remaining.length), 0, newBranch)
+          branch1.branch2s = remaining
+          branch1.activeBranch2Id = overwriteEditedNewBranch2Id
+        }
         kind = 'branch2'
         const branch1 = activeBranch1Of(next)
         indexInLevel = branch2IndexOf(branch1) + 1
