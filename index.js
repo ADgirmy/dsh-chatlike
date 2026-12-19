@@ -604,6 +604,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   const sessionQueues = new Map()
   const generations = new Map()
   let exportInFlight = null
+  let repairInFlight = null
   const ALL_GOAL_CAPABILITIES = Object.freeze({
     edit: true, regenerate: true, hide: true, delete: true, branch: true,
   })
@@ -1372,74 +1373,14 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const table = writable ? await getExchangeTable() : undefined
     const messageMap = {}
     const seenTurns = new Set()
-    let repairedDuplicatePrompt = false
-    let repairedStaleTemplate = false
 
     if (writable && table !== undefined && !busy && pendingNativeOperations(log.events, sessionId).length === 0) {
       try {
-        await withSessionLock(sessionId, async () => {
-          await ensureTreeLocked({ sessionId, table, index, messages })
-          // Older materializations reused a prompt's host message id for every
-          // replay. DSH's conversation reader keeps one input-message context
-          // per data.id, so a repeated id merges the new visible user bubble
-          // into the old one and it can disappear. Replay the earliest such
-          // target with fresh prompt ids; this also heals existing logs.
-          const promptUseCounts = new Map()
-          for (const event of log.events) {
-            if (event.type !== 'user/message' || event.surfaceOp !== 'append') continue
-            const id = event.data?.id
-            if (typeof id !== 'string') continue
-            promptUseCounts.set(id, (promptUseCounts.get(id) ?? 0) + 1)
-          }
-          const duplicatedPrompt = messages.find(message => (
-            message.role === 'user' && (promptUseCounts.get(message.messageId) ?? 0) > 1
-          ))
-          if (duplicatedPrompt !== undefined && typeof agent?.session?.append === 'function') {
-            const target = await table.get(exchangeKey(sessionId, duplicatedPrompt.seq))
-            if (target?.sessionId === sessionId) {
-              const repair = await syncDescendantsLocked({ sessionId, agent, table, target })
-              if (repair.warnings.length > 0) {
-                logWarn(ctx, `[${PLUGIN_ID}] duplicated prompt id repair reported: ${repair.warnings.join(', ')}`)
-              }
-              repairedDuplicatePrompt = true
-            }
-          }
-          // Builds before the template fix replayed a selected version using
-          // the previously visible branch's turn as its template, which left
-          // that other branch's reasoning and tool blocks inside the current
-          // message. Detect such a polluted live path once and rebuild it from
-          // each version's own original turn. Healthy paths compare equal and
-          // are never replayed here.
-          if (!repairedDuplicatePrompt && typeof agent?.session?.append === 'function') {
-            let staleTarget
-            for (const entry of exchangeEntriesForSession(table, sessionId)) {
-              const record = entry.record
-              if (!nodes.includes(record.userSeq) || !nodes.includes(record.assistantSeq)) continue
-              const promptEvent = index.bySeq.get(record.userSeq)
-              const answerEvent = index.bySeq.get(record.assistantSeq)
-              if (promptEvent?.type !== 'user/message' || answerEvent?.type !== 'assistant/message'
-                || promptEvent.data?.id !== record.userMessageId
-                || answerEvent.data?.message?.id !== record.assistantMessageId) continue
-              const branch1 = activeBranch1Of(record)
-              const branch2 = activeBranch2Of(branch1)
-              if (branch1 === undefined || branch2 === undefined) continue
-              if (!isStaleBranchTemplate(log.events, index, record, branch2)) continue
-              if (staleTarget === undefined || record.turn < staleTarget.turn) staleTarget = record
-            }
-            if (staleTarget !== undefined) {
-              const repair = await syncDescendantsLocked({ sessionId, agent, table, target: staleTarget })
-              if (repair.warnings.length > 0) {
-                logWarn(ctx, `[${PLUGIN_ID}] stale branch-template repair reported: ${repair.warnings.join(', ')}`)
-              }
-              repairedStaleTemplate = true
-            }
-          }
-        })
+        await withSessionLock(sessionId, () => ensureTreeLocked({ sessionId, table, index, messages }))
       } catch (error) {
         logWarn(ctx, `[${PLUGIN_ID}] could not refresh branch anchors during state: ${errorText(error)}`)
       }
     }
-    if (repairedDuplicatePrompt || repairedStaleTemplate) return state(sessionId)
 
     const childBranch2Ids = new Set()
     if (table !== undefined) {
@@ -1761,11 +1702,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * predate the tree get their linear order as parent links; older branch
    * records are attached along the currently visible path.
    */
-  async function ensureTreeLocked({ sessionId, table, index, messages }) {
+  async function ensureTreeLocked({ sessionId, table, index, messages, repair = false }) {
     const entries = exchangeEntriesForSession(table, sessionId)
     const byKey = new Map(entries.map(entry => [entry.key, entry]))
     const updates = new Map()
-    const inserted = new Set()
     const seenTurns = new Set()
     let previousRecord
     for (const prompt of messages) {
@@ -1797,7 +1737,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const expectedParent = previousRecord === undefined
         ? record?.parentBranch2Id ?? null
         : activeBranch2IdOf(previousRecord) ?? null
-      const reparentAllowed = previousRecord !== undefined && inserted.has(previousRecord.id)
+      const reparentAllowed = repair === true
       if (record === undefined) {
         const usage = primary === undefined ? undefined : await turnUsageSummary(ctx, index, prompt.turn)
         record = newExchange({
@@ -1814,32 +1754,26 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         })
         byKey.set(key, { key, record })
         updates.set(key, record)
-        inserted.add(record.id)
       } else if (record.version !== EXCHANGE_VERSION) {
-        if (record.version !== 1 && record.parentBranch2Id !== expectedParent && !reparentAllowed) {
-          throw new HttpError(409, 'tree-inconsistent', 'The visible conversation does not match its saved branch ownership.')
+        if (reparentAllowed) {
+          record = parseExchangeRecord({
+            ...record,
+            version: EXCHANGE_VERSION,
+            parentBranch2Id: expectedParent,
+            hiddenPairs: hiddenPairsOf(record),
+          })
+          byKey.set(key, { key, record })
+          updates.set(key, record)
         }
-        record = parseExchangeRecord({
-          ...record,
-          version: EXCHANGE_VERSION,
-          parentBranch2Id: expectedParent,
-          hiddenPairs: hiddenPairsOf(record),
-        })
-        byKey.set(key, { key, record })
-        updates.set(key, record)
       } else if (record.parentBranch2Id !== expectedParent) {
-        const previousBranch1 = previousRecord === undefined ? undefined : activeBranch1Of(previousRecord)
-        const previousActive = previousBranch1 === undefined ? undefined : activeBranch2Of(previousBranch1)
-        const staleContinuationParent = previousActive?.kind === 'continue'
-          && previousBranch1.branch2s.some(branch2 => branch2.id === record.parentBranch2Id)
-        if (!reparentAllowed && !staleContinuationParent) {
+        if (!reparentAllowed) {
           throw new HttpError(409, 'tree-inconsistent', 'The visible conversation does not match its saved branch ownership.')
         }
         record = parseExchangeRecord({ ...record, parentBranch2Id: expectedParent })
         byKey.set(key, { key, record })
         updates.set(key, record)
       }
-      if (primary !== undefined) {
+      if (primary !== undefined && repair === true) {
         const active1 = activeBranch1Of(record)
         const active2 = activeBranch2Of(active1)
         const closingContent = contentForRole(closing).content
@@ -1878,7 +1812,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       else throw new HttpError(409, 'tree-inconsistent', 'More than one turn is attached to the same branch.')
     }
     for (const [key, record] of updates) await table.put(key, record)
-    return { entries: [...byKey.values()], records: [...byKey.values()].map(entry => entry.record) }
+    return {
+      entries: [...byKey.values()],
+      records: [...byKey.values()].map(entry => entry.record),
+      changed: updates.size > 0,
+    }
   }
 
   /**
@@ -5549,6 +5487,105 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return exportInFlight
   }
 
+  async function repairSessionLocked(sessionId) {
+    const agent = await liveAgentFor(ctx, sessionId)
+    const table = await getExchangeTable()
+    let events = [...(await agent.session.readEvents())]
+    if (agent.session.header.origin !== undefined
+      || generations.get(sessionId)?.pending === true
+      || agent.status === 'running' || hasPendingInput(agent)
+      || isBusyEvents(events)
+      || pendingNativeOperations(events, sessionId).length > 0) {
+      return { repaired: false, skipped: true }
+    }
+    let repaired = false
+    for (let pass = 0; pass < 16; pass += 1) {
+      events = [...(await agent.session.readEvents())]
+      const nodes = surfaceNodesFor(ctx, sessionId, events)
+      const index = indexEvents(events)
+      const messages = surfaceMessages(nodes, index)
+      const ensured = await ensureTreeLocked({ sessionId, table, index, messages, repair: true })
+      if (ensured.changed === true) repaired = true
+
+      const promptUseCounts = new Map()
+      for (const event of events) {
+        if (event.type !== 'user/message' || event.surfaceOp !== 'append') continue
+        const id = event.data?.id
+        if (typeof id !== 'string') continue
+        promptUseCounts.set(id, (promptUseCounts.get(id) ?? 0) + 1)
+      }
+      const duplicatedPrompt = messages.find(message => (
+        message.role === 'user' && (promptUseCounts.get(message.messageId) ?? 0) > 1
+      ))
+      if (duplicatedPrompt !== undefined) {
+        const target = await table.get(exchangeKey(sessionId, duplicatedPrompt.seq))
+        if (target?.sessionId === sessionId) {
+          const sync = await syncDescendantsLocked({ sessionId, agent, table, target })
+          if (sync.warnings.length > 0) {
+            logWarn(ctx, `[${PLUGIN_ID}] duplicated prompt id repair reported: ${sync.warnings.join(', ')}`)
+          }
+          repaired = true
+          continue
+        }
+      }
+
+      let staleTarget
+      for (const entry of exchangeEntriesForSession(table, sessionId)) {
+        const record = entry.record
+        if (!nodes.includes(record.userSeq) || !nodes.includes(record.assistantSeq)) continue
+        const promptEvent = index.bySeq.get(record.userSeq)
+        const answerEvent = index.bySeq.get(record.assistantSeq)
+        if (promptEvent?.type !== 'user/message' || answerEvent?.type !== 'assistant/message'
+          || promptEvent.data?.id !== record.userMessageId
+          || answerEvent.data?.message?.id !== record.assistantMessageId) continue
+        const branch1 = activeBranch1Of(record)
+        const branch2 = activeBranch2Of(branch1)
+        if (branch1 === undefined || branch2 === undefined) continue
+        if (!isStaleBranchTemplate(events, index, record, branch2)) continue
+        if (staleTarget === undefined || record.turn < staleTarget.turn) staleTarget = record
+      }
+      if (staleTarget !== undefined) {
+        const sync = await syncDescendantsLocked({ sessionId, agent, table, target: staleTarget })
+        if (sync.warnings.length > 0) {
+          logWarn(ctx, `[${PLUGIN_ID}] stale branch-template repair reported: ${sync.warnings.join(', ')}`)
+        }
+        repaired = true
+        continue
+      }
+      break
+    }
+    return { repaired, skipped: false }
+  }
+
+  async function repairSessionsNow() {
+    const table = await getExchangeTable()
+    const sessionIds = new Set()
+    for (const [, record] of table.entries()) {
+      if (record !== null && typeof record === 'object' && typeof record.sessionId === 'string') {
+        sessionIds.add(record.sessionId)
+      }
+    }
+    let repaired = 0
+    let skipped = 0
+    for (const sessionId of sessionIds) {
+      try {
+        const result = await withSessionLock(sessionId, () => repairSessionLocked(sessionId))
+        if (result.repaired) repaired += 1
+        if (result.skipped) skipped += 1
+      } catch (error) {
+        skipped += 1
+        logWarn(ctx, `[${PLUGIN_ID}] could not repair Session "${sessionId}": ${errorText(error)}`)
+      }
+    }
+    return { checked: sessionIds.size, repaired, skipped }
+  }
+
+  function repairSessions() {
+    if (repairInFlight !== null) return repairInFlight
+    repairInFlight = repairSessionsNow().finally(() => { repairInFlight = null })
+    return repairInFlight
+  }
+
   /**
    * Read every exchange record of one Session for the tree preview. This is
    * intentionally separate from state polling: trees are opened on demand.
@@ -5906,6 +5943,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     setVisibility,
     deleteTurn,
     exportVersions,
+    repairSessions,
     imageTextsByMessage,
     dispose,
   }
@@ -6235,6 +6273,7 @@ function route(ctx, service, kind) {
       else if (kind === 'tree-annotate') result = await service.setTreeAnnotation(body)
       else if (kind === 'tree-delete') result = await service.deleteTreeBranch(body)
       else if (kind === 'export-versions') result = { ok: true, ...(await service.exportVersions()) }
+      else if (kind === 'repair-sessions') result = { ok: true, ...(await service.repairSessions()) }
       else throw new HttpError(404, 'not-found', 'Unknown route.')
       sendJson(res, 200, result)
     } catch (error) {
@@ -6322,7 +6361,7 @@ export function apply(ctx, config) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'continue-progress', 'continue-progress-stream', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'tree-delete', 'export-versions']) {
+  for (const kind of ['state', 'continue-progress', 'continue-progress-stream', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'tree-delete', 'export-versions', 'repair-sessions']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,

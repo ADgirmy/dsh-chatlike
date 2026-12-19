@@ -265,6 +265,10 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(zh['exportVersions.confirm.confirm'], '确认')
   assert.ok(zh['exportVersions.description'].includes('此操作不可逆'))
   assert.ok(enKeys.includes('exportVersions.description'))
+  assert.equal(zh['repairSessions.label'], '修复损坏的会话')
+  assert.equal(en['repairSessions.label'], 'Repair damaged sessions')
+  assert.ok(zh['repairSessions.description'].includes('分支归属'))
+  assert.ok(enKeys.includes('repairSessions.error'))
   assert.equal(Object.hasOwn(en, 'uninstallExport.label'), false)
   assert.equal(zh['edit.mode.title'], '正在编辑消息')
   assert.equal(zh['edit.mode.editing'], '正在编辑')
@@ -288,6 +292,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
     ['conversation.view', 'chatlike-tree'],
     ['shell.overlay', 'chatlike-dialog'],
     ['plugins.detail.actions', 'chatlike-export-versions'],
+    ['plugins.detail.actions', 'chatlike-repair-sessions'],
   ])
   for (const { value } of registrations) {
     assert.equal(value.options.locale, 'chatlike')
@@ -3306,6 +3311,55 @@ test('plugin detail action is a manual export button with inline export results'
   assert.equal(status(tree).children[0], 'exportVersions.error')
   assert.equal(String(status(tree).props.className).includes('dshcl-export-error'), true)
   assert.equal(requests.length, 4)
+
+  const repairRegistration = registrations
+    .find(item => item.value.options.id === 'chatlike-repair-sessions')
+  assert.equal(repairRegistration.value.options.name, 'plugins.detail.actions')
+  hookStates.length = 0
+  cursor = 0
+  const repairComponent = repairRegistration.value.component
+  const renderRepair = value => {
+    cursor = 0
+    return repairComponent({ subject: value, t })
+  }
+  assert.equal(renderRepair({ kind: 'bundle', pkg: { name: 'another-plugin', installed: true } }), null)
+  let repairTree = renderRepair(subject)
+  assert.deepEqual(button(repairTree).children, ['repairSessions.label'])
+  assert.equal(requests.length, 4)
+
+  responses.push({ ok: true, checked: 3, repaired: 2, skipped: 0 })
+  button(repairTree).props.onClick()
+  await tick()
+  await tick()
+  repairTree = renderRepair(subject)
+  assert.deepEqual(requests.at(-1), {
+    url: '/dsh-chatlike/repair-sessions', method: 'POST', body: '{}',
+  })
+  assert.equal(status(repairTree).props.role, 'status')
+  assert.equal(status(repairTree).children[0], 'repairSessions.done:{"count":2}')
+
+  responses.push({ ok: true, checked: 4, repaired: 1, skipped: 2 })
+  button(repairTree).props.onClick()
+  await tick()
+  await tick()
+  repairTree = renderRepair(subject)
+  assert.equal(status(repairTree).children[0], 'repairSessions.doneSkipped:{"count":1,"skipped":2}')
+
+  responses.push({ ok: true, checked: 4, repaired: 0, skipped: 0 })
+  button(repairTree).props.onClick()
+  await tick()
+  await tick()
+  repairTree = renderRepair(subject)
+  assert.equal(status(repairTree).children[0], 'repairSessions.none')
+
+  responses.push(new Error('offline'))
+  button(repairTree).props.onClick()
+  await tick()
+  await tick()
+  repairTree = renderRepair(subject)
+  assert.equal(status(repairTree).props.role, 'alert')
+  assert.equal(status(repairTree).children[0], 'repairSessions.error')
+  assert.equal(String(status(repairTree).props.className).includes('dshcl-export-error'), true)
 })
 
 test('editing a user message can save an image-only composer draft through the pencil send mode', async () => {

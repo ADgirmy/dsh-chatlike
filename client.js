@@ -642,7 +642,7 @@ window.__ModuleLoader__.load({
       'error.unfinishedNotPreserved': 'The unfinished attempt could not be saved as a branch version (the branch may have changed during generation).',
       'error.branchUpdateFailed': 'The new reply remains on the conversation surface, but its branch version could not be recorded. Refresh the conversation to retry.',
       'error.nativeTimeoutKept': 'The native turn did not reach a terminal outcome in time. It remains on the conversation surface; refresh after it stops to materialize its branch version.',
-      'error.treeInconsistent': 'The visible branch tree does not match the saved paths. Refresh the conversation and try again.',
+      'error.treeInconsistent': 'The visible branch tree does not match the saved paths. Refresh the conversation and try again. If it still cannot recover, click Repair damaged sessions on the plugin details page.',
       'composer.branchBusy': 'Updating branches or running direct regeneration. Wait for this operation to finish.',
       'composer.continueBusy': 'Continuing the message; this may take a while.',
       'error.branchFlush': 'The version changed, but DSH could not confirm the session log was saved; it may revert after a reload.',
@@ -706,6 +706,13 @@ window.__ModuleLoader__.load({
       'exportVersions.confirm.title': 'Split all branches into independent conversations?',
       'exportVersions.confirm.warning': 'This action cannot be undone!',
       'exportVersions.confirm.confirm': 'Confirm',
+      'repairSessions.label': 'Repair damaged sessions',
+      'repairSessions.description': 'Check all sessions and repair broken branch ownership, duplicate prompt message IDs, and replayed messages polluted by other versions. Repairs update Chatlike branch records and replay affected messages.',
+      'repairSessions.busy': 'Repairing…',
+      'repairSessions.done': 'Repaired {count} sessions.',
+      'repairSessions.doneSkipped': 'Repaired {count} sessions; skipped {skipped}.',
+      'repairSessions.none': 'No damaged sessions found.',
+      'repairSessions.error': 'Could not repair damaged sessions. Try again.',
       'regenerateConfirm.title': 'Confirm regenerate?',
       'regenerateConfirm.confirm': 'Confirm',
       'continueConfirm.title': 'Start continuation?',
@@ -989,7 +996,7 @@ window.__ModuleLoader__.load({
       'error.unfinishedNotPreserved': '这次未完成尝试未能保存为分支版本（生成期间分支可能发生了变化）。',
       'error.branchUpdateFailed': '新回答仍留在对话表面，但未能记录为分支版本；刷新对话后会再次尝试补齐。',
       'error.nativeTimeoutKept': '原生回合未在等待时间内结束；它会保留在对话表面，待停止后刷新以补建分支版本。',
-      'error.treeInconsistent': '当前显示的分支路径与保存的分支树不一致，请刷新对话后重试。',
+      'error.treeInconsistent': '当前显示的分支路径与保存的分支树不一致，请刷新对话后重试；如果仍无法恢复，请在插件详情页点击“修复损坏的会话”。',
       'composer.branchBusy': '正在更新分支或直接重生成，请稍候。',
       'composer.continueBusy': '正在续写消息，可能需要等待一段时间',
       'error.branchFlush': '版本已经切换，但无法确认会话日志已写入磁盘；刷新后可能回退。',
@@ -1053,6 +1060,13 @@ window.__ModuleLoader__.load({
       'exportVersions.confirm.title': '确认拆分所有分支为独立会话？',
       'exportVersions.confirm.warning': '此操作不可逆！',
       'exportVersions.confirm.confirm': '确认',
+      'repairSessions.label': '修复损坏的会话',
+      'repairSessions.description': '检查所有会话并修复损坏的分支归属、重复的提问消息 ID 和被旧版本污染的重放消息。修复会修改插件分支记录并重放受影响的消息。',
+      'repairSessions.busy': '正在修复…',
+      'repairSessions.done': '已修复 {count} 个会话。',
+      'repairSessions.doneSkipped': '已修复 {count} 个会话，跳过 {skipped} 个。',
+      'repairSessions.none': '没有发现损坏的会话。',
+      'repairSessions.error': '修复损坏的会话失败，请重试。',
       'regenerateConfirm.title': '确认重新生成？',
       'regenerateConfirm.confirm': '确认',
       'continueConfirm.title': '确认开始续写？',
@@ -8729,6 +8743,52 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
+    function RepairSessionsButton({ subject, t }) {
+      const target = subject?.kind === 'bundle'
+        && subject.pkg?.name === SETTINGS_NAMESPACE
+        && subject.pkg?.installed === true
+      const [busy, setBusy] = useState(false)
+      const [result, setResult] = useState(null)
+      if (!target) return null
+      const run = async () => {
+        if (busy) return
+        setBusy(true)
+        setResult(null)
+        try {
+          const answer = await requestJson('/repair-sessions', {
+            method: 'POST',
+            body: '{}',
+          })
+          const count = Number.isSafeInteger(answer.repaired) ? answer.repaired : 0
+          const skipped = Number.isSafeInteger(answer.skipped) ? answer.skipped : 0
+          if (count === 0 && skipped === 0) {
+            setResult({ tone: 'status', key: 'repairSessions.none' })
+          } else if (skipped > 0) {
+            setResult({ tone: 'status', key: 'repairSessions.doneSkipped', params: { count, skipped } })
+          } else {
+            setResult({ tone: 'status', key: 'repairSessions.done', params: { count } })
+          }
+        } catch {
+          setResult({ tone: 'error', key: 'repairSessions.error' })
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h('div', { className: 'dshcl-export-action' },
+        h('button', {
+          type: 'button',
+          className: 'dshcl-btn dshcl-btn-secondary dshcl-export-button',
+          title: t('repairSessions.description'),
+          disabled: busy,
+          onClick: () => { void run() },
+        }, busy ? t('repairSessions.busy') : t('repairSessions.label')),
+        result === null ? null : h('span', {
+          className: `dshcl-export-status${result.tone === 'error' ? ' dshcl-export-error' : ''}`,
+          role: result.tone === 'error' ? 'alert' : 'status',
+        }, t(result.key, result.params)),
+      )
+    }
+
     function branchTreeModel(tree) {
       const records = Array.isArray(tree?.records) ? tree.records : []
       const byRecord = new Map(records.map(record => [record.id, record]))
@@ -10621,6 +10681,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           locale: NS,
           inject: () => ({ dialog: dialogStore }),
         }, ExportVersionsButton),
+      )
+      ctx.slots.inject('plugins.detail.actions', () =>
+        ctx.slots.register({
+          name: 'plugins.detail.actions',
+          id: 'chatlike-repair-sessions',
+          order: 1,
+          locale: NS,
+          inject: () => ({}),
+        }, RepairSessionsButton),
       )
     }
 

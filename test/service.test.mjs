@@ -1322,11 +1322,17 @@ test('a later turn is reparented when an error turn is inserted into existing br
 
   const after = await getState(harness, 's1')
   assert.equal(after.status, 200)
+  assert.equal(harness.records.size, 3)
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, JSON.stringify(repaired.json))
+  assert.equal(repaired.json.repaired, 1)
   assert.equal(harness.records.size, 4)
   const rebuilt3 = harness.records.get('s1:15')
   const rebuilt4 = harness.records.get('s1:21')
   assert.ok(rebuilt3)
   assert.equal(rebuilt4.parentBranch2Id, activeBranch2Of(activeBranch1Of(rebuilt3)).id)
+  const afterRepair = await getState(harness, 's1')
+  assert.equal(afterRepair.status, 200)
 })
 
 test('switching an answer version replays a virtual unfinished descendant', async () => {
@@ -2641,7 +2647,7 @@ test('ordinary continuation keeps its descendants on the continued branch', asyn
     .some(message => message.role === 'assistant' && message.text === 'second answer'), true)
 })
 
-test('state repairs an existing continuation whose children still point to the old-content copy', async () => {
+test('repair-sessions repairs an existing continuation whose children point to the old-content copy', async () => {
   const harness = createHarness({
     llm: () => (async function* chunks() {
       yield { type: 'text-delta', index: 0, text: ' continued' }
@@ -2662,6 +2668,14 @@ test('state repairs an existing continuation whose children still point to the o
   brokenChild.parentBranch2Id = previousCopy.id
   harness.records.set('s1:9', brokenChild)
 
+  const beforeRepair = await getState(harness, 's1')
+  assert.equal(beforeRepair.status, 200)
+  assert.equal(harness.records.get('s1:9').parentBranch2Id, previousCopy.id)
+  assert.equal(harness.warnings.some(line => line.includes('could not refresh branch anchors')), true)
+  harness.warnings.length = 0
+  const repairedAction = await post(harness, 'repair-sessions', {})
+  assert.equal(repairedAction.status, 200, JSON.stringify(repairedAction.json))
+  assert.equal(repairedAction.json.repaired, 1)
   const repaired = await getState(harness, 's1')
   assert.equal(repaired.status, 200)
   assert.deepEqual(harness.warnings.filter(line => line.includes('could not refresh branch anchors')), [])
@@ -3387,6 +3401,12 @@ test('a legacy v1 exchange is upgraded and attached to its current parent', asyn
     }],
   }
   harness.records.set(legacy.id, legacy)
+  const untouched = await getState(harness, 's1')
+  assert.equal(untouched.status, 200)
+  assert.equal(harness.records.get(legacy.id).version, 1)
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, JSON.stringify(repaired.json))
+  assert.equal(repaired.json.repaired, 1)
   const edited = await post(harness, 'edit', {
     sessionId: 's1', messageId: 'a2', text: 'edited second answer',
   })
@@ -3411,6 +3431,12 @@ test('a legacy hidden exchange upgrades its hidden flag to the selected version 
   const legacy = { ...target, version: 3, hidden: true }
   delete legacy.hiddenPairs
   harness.records.set(target.id, legacy)
+  const untouched = await getState(harness, 's1')
+  assert.equal(untouched.status, 200)
+  assert.equal(harness.records.get(target.id).version, 3)
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, JSON.stringify(repaired.json))
+  assert.equal(repaired.json.repaired, 1)
   const before = await getState(harness, 's1')
   assert.equal(
     Object.values(before.json.messages).find(message => message.role === 'user' && message.text === 'second prompt').hidden,
@@ -4194,7 +4220,7 @@ test('switching away and back restores the reply version’s own reasoning and t
   assert.equal(restored.includes('native regenerated answer'), false)
 })
 
-test('state repairs an already materialized branch that contains another branch’s reasoning', async () => {
+test('repair-sessions repairs an already materialized branch that contains another branch’s reasoning', async () => {
   const harness = createHarness({ native: true })
   await getState(harness, 's1')
   await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
@@ -4213,6 +4239,12 @@ test('state repairs an already materialized branch that contains another branch�
   polluted.data.message.content = polluted.data.message.content.map(block => (
     block.type === 'reasoning' ? { ...block, text: 'leaked reasoning from another branch' } : block
   ))
+  const unrepaired = await getState(harness, 's1')
+  assert.equal(unrepaired.status, 200)
+  assert.equal(JSON.stringify(harness.sourceSession.deriveMessages()).includes('leaked reasoning from another branch'), true)
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, JSON.stringify(repaired.json))
+  assert.equal(repaired.json.repaired, 1)
   const healed = await getState(harness, 's1')
   assert.equal(healed.status, 200)
   const healedMessages = JSON.stringify(harness.sourceSession.deriveMessages())
@@ -4917,6 +4949,7 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/edit',
     '/dsh-chatlike/export-versions',
     '/dsh-chatlike/regenerate',
+    '/dsh-chatlike/repair-sessions',
     '/dsh-chatlike/state',
     '/dsh-chatlike/tree',
     '/dsh-chatlike/tree-annotate',
@@ -4932,6 +4965,10 @@ test('the plugin exposes its loopback route family and validates queries', async
     method: 'GET', url: '/dsh-chatlike/export-versions',
   })
   assert.equal(exportGet.status, 405)
+  const repairGet = await callRoute(harness, 'repair-sessions', {
+    method: 'GET', url: '/dsh-chatlike/repair-sessions',
+  })
+  assert.equal(repairGet.status, 405)
 })
 
 test('native regeneration journals its intent before masking and settles after completion', async () => {
@@ -5808,10 +5845,17 @@ test('replaying a branch gives every visible prompt a fresh host message id', as
   assert.equal(new Set(promptIds).size, promptIds.length)
 })
 
-test('state heals prompts left with duplicate message ids by an older replay', async () => {
+test('repair-sessions heals prompts left with duplicate message ids by an older replay', async () => {
   const events = fixtureEvents()
   events.find(item => item.seq === 9).data.id = 'u1'
   const harness = createHarness({ events })
+  const unrepaired = await getState(harness, 's1')
+  assert.equal(unrepaired.status, 200)
+  assert.equal(Object.entries(unrepaired.json.messages)
+    .filter(([, message]) => message.role === 'user').length, 1)
+  const repair = await post(harness, 'repair-sessions', {})
+  assert.equal(repair.status, 200, JSON.stringify(repair.json))
+  assert.equal(repair.json.repaired, 1)
   const state = await getState(harness, 's1')
   assert.equal(state.status, 200)
   const prompts = Object.entries(state.json.messages)
@@ -5862,6 +5906,19 @@ test('unloading Chatlike never creates exported conversations', async () => {
   })
   await harness.cleanups[0]()
   assert.equal(harness.createdSessions.length, 0)
+})
+
+test('repair-sessions is a no-op for a healthy conversation', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const eventsBefore = harness.sourceSession.events.length
+  const answer = await post(harness, 'repair-sessions', {})
+  assert.equal(answer.status, 200, JSON.stringify(answer.json))
+  assert.deepEqual(
+    { checked: answer.json.checked, repaired: answer.json.repaired, skipped: answer.json.skipped },
+    { checked: 1, repaired: 0, skipped: 0 },
+  )
+  assert.equal(harness.sourceSession.events.length, eventsBefore)
 })
 
 test('manual export creates every leaf version as a clean ordinary Session', async () => {
