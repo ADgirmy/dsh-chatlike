@@ -441,6 +441,7 @@ window.__ModuleLoader__.load({
     const CONFIRM_CONTINUE_FIELD = 'confirmContinue'
     const EDIT_MODEL_OVERWRITE_FIELD = 'editModelOverwrite'
     const CONTINUE_OVERWRITE_FIELD = 'continueOverwrite'
+    const SWITCH_ANIMATION_FIELD = 'switchAnimation'
     const QUICK_BUTTONS_FIELD = 'quickButtons'
     const DEFAULT_ENABLED_QUICK_BUTTONS = [
       'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
@@ -450,6 +451,7 @@ window.__ModuleLoader__.load({
     const UI_SETTING_FIELDS = [
       BOLD_UI_FIELD, CHAT_MODE_ONLY_FIELD, CONFIRM_REGENERATE_FIELD, CONFIRM_CONTINUE_FIELD,
       EDIT_MODEL_OVERWRITE_FIELD, CONTINUE_OVERWRITE_FIELD,
+      SWITCH_ANIMATION_FIELD,
       QUICK_BUTTONS_FIELD,
       ASSISTANT_IMAGE_INSERTION_ENABLED_FIELD,
       ASSISTANT_IMAGE_TEXT_ENABLED_FIELD,
@@ -673,6 +675,10 @@ window.__ModuleLoader__.load({
       'settings.continueOverwrite.description': 'When on, continuing overwrites the original message once the continuation completes.',
       'settings.continueOverwrite.error': 'Could not save this setting. Try again.',
       'settings.continueOverwrite.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.switchAnimation.title': 'Switch animation',
+      'settings.switchAnimation.description': 'Add a fade-in and fade-out effect when messages switch.',
+      'settings.switchAnimation.error': 'Could not save this setting. Try again.',
+      'settings.switchAnimation.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.quickButtons.title': 'Enable quick buttons',
       'settings.quickButtons.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.quickButtons.error': 'Could not save this setting. Try again.',
@@ -685,6 +691,7 @@ window.__ModuleLoader__.load({
       'settings.quickButtons.delete': 'Delete',
       'settings.quickButtons.viewInTree': 'View in tree',
       'settings.group.general': 'General settings',
+      'settings.group.animation': 'Animation',
       'settings.group.experimental': 'Experimental features',
       'settings.assistantImageInsertionEnabled.title': 'Allow inserting images in model messages',
       'settings.assistantImageInsertionEnabled.description': 'Warning: this feature is not fully supported by DSH and may corrupt messages. When enabled, the model message editor additionally shows an Add images button.',
@@ -1027,6 +1034,10 @@ window.__ModuleLoader__.load({
       'settings.continueOverwrite.description': '开启后，续写完成后会覆盖原消息。',
       'settings.continueOverwrite.error': '无法保存这个设置，请重试。',
       'settings.continueOverwrite.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.switchAnimation.title': '切换动画',
+      'settings.switchAnimation.description': '在消息切换时增加淡入淡出的效果。',
+      'settings.switchAnimation.error': '无法保存这个设置，请重试。',
+      'settings.switchAnimation.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.quickButtons.title': '快捷按钮启用',
       'settings.quickButtons.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.quickButtons.error': '无法保存这个设置，请重试。',
@@ -1039,6 +1050,7 @@ window.__ModuleLoader__.load({
       'settings.quickButtons.delete': '删除',
       'settings.quickButtons.viewInTree': '在树中查看',
       'settings.group.general': '通用设置',
+      'settings.group.animation': '动画',
       'settings.group.experimental': '实验性功能',
       'settings.assistantImageInsertionEnabled.title': '允许模型消息中插入图片',
       'settings.assistantImageInsertionEnabled.description': '警告：此功能并不完全被 DSH 支持，可能损坏消息。开启后模型消息编辑器会额外显示“添加图片”按钮。',
@@ -1182,8 +1194,8 @@ window.__ModuleLoader__.load({
     const CSS = `
 [data-dshcl-hidden="1"]{display:none!important}
 [data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}
-[data-chat-flow][data-dshcl-version-fade="out"]{opacity:0;transition:opacity 80ms ease}
-[data-chat-flow][data-dshcl-version-fade="in"]{opacity:1;transition:opacity 140ms ease}
+[data-chat-flow][data-dshcl-switch-fade="out"]{opacity:0;transition:opacity 80ms ease}
+[data-chat-flow][data-dshcl-switch-fade="in"]{opacity:1;transition:opacity 140ms ease}
 /* DSH's built-in history pager can leave a materialized Chatlike path half reloaded. */
 html:not([data-dshcl-ui-visible="0"]) [data-chat-history]{display:none!important}
 html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] .dshcl-notice{display:none!important}
@@ -2555,6 +2567,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const uiPreferences = createStore({
       chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
       editModelOverwrite: false, continueOverwrite: false,
+      switchAnimation: true,
       assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
       enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
     })
@@ -2807,8 +2820,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
     const GENERATION_POLL_MS = 700
     const CONTINUATION_PROGRESS_POLL_MS = 100
-    const VERSION_SWITCH_FADE_OUT_MS = 80
-    const VERSION_SWITCH_FADE_IN_MS = 140
+    const SWITCH_FADE_OUT_MS = 80
+    const SWITCH_FADE_IN_MS = 140
 
     function branch2TotalOf(state, messageId) {
       const info = state?.messages?.[messageId]
@@ -2839,7 +2852,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let finalizingScrollMemory = null
       let finalizingScrollTimer = null
       let finalizingScrollTimerIsFrame = false
-      const activeVersionFade = new Set()
+      const activeSwitchFade = new Set()
+      let switchFadeActive = false
       let continuationStream = { text: '', reasoning: false }
       const continuationStreamListeners = new Set()
       let continuationStreamFrame = null
@@ -3064,7 +3078,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         })
       }
 
-      function versionFadeTargets() {
+      function switchFadeTargets() {
         if (typeof document === 'undefined' || document === null) return []
         const targets = []
         for (const root of sessionRoots(sessionId)) {
@@ -3076,25 +3090,25 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return targets
       }
 
-      function versionFadeAvailable() {
+      function switchFadeAvailable() {
         if (typeof document === 'undefined' || document === null) return false
         if (document.visibilityState === 'hidden') return false
         return !(typeof window !== 'undefined' && typeof window.matchMedia === 'function'
           && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true)
       }
 
-      function markVersionFade(targets, value) {
+      function markSwitchFade(targets, value) {
         for (const target of targets) {
-          target.setAttribute?.('data-dshcl-version-fade', value)
-          activeVersionFade.add(target)
+          target.setAttribute?.('data-dshcl-switch-fade', value)
+          activeSwitchFade.add(target)
         }
       }
 
-      function clearVersionFade() {
-        for (const target of activeVersionFade) {
-          target.removeAttribute?.('data-dshcl-version-fade')
+      function clearSwitchFade() {
+        for (const target of activeSwitchFade) {
+          target.removeAttribute?.('data-dshcl-switch-fade')
         }
-        activeVersionFade.clear()
+        activeSwitchFade.clear()
       }
 
       async function restoreBranchSwitchScrollForReveal(memory) {
@@ -3114,32 +3128,42 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
+      function switchAnimationEnabled() {
+        return uiPreferences.get().switchAnimation !== false
+      }
+
       // A View Transition here snapshots the page and can stall for seconds in
       // this environment even for short conversations. Fade only the live
       // message column with opacity and swap state while it is hidden.
-      async function applyVersionSwitchState(data, scrollMemory) {
-        const targets = versionFadeTargets()
-        if (targets.length === 0 || !versionFadeAvailable()) {
-          applyServerState(data)
+      async function applySwitchFadeUpdate(update, scrollMemory = null) {
+        const targets = switchFadeTargets()
+        if (!switchAnimationEnabled() || targets.length === 0 || !switchFadeAvailable()) {
+          update()
           await restoreBranchSwitchScrollForReveal(scrollMemory)
           return
         }
+        switchFadeActive = true
         try {
-          markVersionFade(targets, 'out')
-          await new Promise(resolve => setTimeout(resolve, VERSION_SWITCH_FADE_OUT_MS))
+          markSwitchFade(targets, 'out')
+          await new Promise(resolve => setTimeout(resolve, SWITCH_FADE_OUT_MS))
           if (disposed) return
-          applyServerState(data)
+          update()
           await restoreBranchSwitchScrollForReveal(scrollMemory)
           await nextAnimationFrame()
           await nextAnimationFrame()
           if (disposed) return
-          const revealTargets = versionFadeTargets()
+          const revealTargets = switchFadeTargets()
           if (revealTargets.length === 0) return
-          markVersionFade(revealTargets, 'in')
-          await new Promise(resolve => setTimeout(resolve, VERSION_SWITCH_FADE_IN_MS))
+          markSwitchFade(revealTargets, 'in')
+          await new Promise(resolve => setTimeout(resolve, SWITCH_FADE_IN_MS))
         } finally {
-          clearVersionFade()
+          switchFadeActive = false
+          clearSwitchFade()
         }
+      }
+
+      async function applySwitchState(data, scrollMemory) {
+        await applySwitchFadeUpdate(() => applyServerState(data), scrollMemory)
       }
 
       function scheduleFinalizingScrollRestore(memory, branchSwitch = false) {
@@ -3282,10 +3306,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (disposed) return Promise.resolve()
         if (loadPromise !== null) return loadPromise
         if (!force && snapshot.loaded) return Promise.resolve()
+        const previousGeneration = snapshot.generation
+        const previousBranchSwitchPending = snapshot.branchSwitchPending
         update({ loading: true })
         loadPromise = requestJson(`/state?sessionId=${encodeURIComponent(sessionId)}`)
-          .then((data) => {
-            applyServerState(data)
+          .then(async (data) => {
+            const finishedRegeneration = previousBranchSwitchPending === true
+              && previousGeneration?.pending === true
+              && previousGeneration?.continuation !== true
+              && snapshot.branchSwitchPending === true
+              && data?.generation?.pending !== true
+              && data?.generation?.continuation !== true
+            if (finishedRegeneration && !switchFadeActive) {
+              await applySwitchState(data, captureFinalizingScroll())
+            } else applyServerState(data)
           })
           .catch((error) => {
             if (disposed) return
@@ -3388,7 +3422,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       function finishBranchReveal() {
-        if (snapshot.branchSwitchPending !== true || snapshot.generation?.pending !== true) return false
+        if (switchFadeActive || snapshot.branchSwitchPending !== true
+          || snapshot.generation?.pending !== true) return false
         const hidden = new Set(snapshot.hiddenTurns)
         const visibleTurns = [...new Set(Object.values(snapshot.messages ?? {})
           .map(message => message?.turn)
@@ -3402,12 +3437,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           `[data-chat-turn="${turn}"]:not([data-chat-group-key])`,
         ) !== null))
         if (!rendered) return false
-        update({
+        const reveal = () => update({
           branchSwitchPending: false,
           branchSwitchKeepTurns: null,
           messages: snapshot.regenerationNewMessages ?? snapshot.messages,
           regenerationNewMessages: null,
         })
+        void applySwitchFadeUpdate(reveal, null).catch(() => {})
         return true
       }
 
@@ -3442,12 +3478,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             body: JSON.stringify({ sessionId, ...payload }),
           })
           if (data?.state !== undefined) {
-            if (options.versionFade === true) {
-              await applyVersionSwitchState(data.state, options.scrollMemory ?? null)
+            const pendingRegeneration = data.state.generation?.pending === true
+              && data.state.generation?.continuation !== true
+            if (options.switchFade === true && !pendingRegeneration) {
+              await applySwitchState(data.state, options.scrollMemory ?? null)
             } else applyServerState(data.state)
           } else {
             await load(true)
-            if (options.versionFade === true) {
+            if (options.switchFade === true) {
               await restoreBranchSwitchScrollForReveal(options.scrollMemory ?? null)
             }
           }
@@ -3472,11 +3510,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (Array.isArray(options?.images)) body.images = options.images
         if (Array.isArray(options?.blocks)) body.blocks = options.blocks
         if (Array.isArray(options?.imageTexts)) body.imageTexts = options.imageTexts
+        const scrollMemory = captureFinalizingScroll()
         return applyMutation(
           '/edit',
           body,
           { kind: 'edit', messageId },
-          { hideFromTurn: snapshot.messages?.[messageId]?.turn },
+          {
+            hideFromTurn: snapshot.messages?.[messageId]?.turn,
+            switchFade: true,
+            scrollMemory,
+          },
         )
       }
 
@@ -3496,7 +3539,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           { kind: 'branch1', messageId },
           {
             hideFromTurn: snapshot.messages?.[messageId]?.turn,
-            versionFade: true,
+            switchFade: true,
             scrollMemory,
           },
         )
@@ -3510,13 +3553,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           { kind: 'branch2', messageId },
           {
             hideFromTurn: snapshot.messages?.[messageId]?.turn,
-            versionFade: true,
+            switchFade: true,
             scrollMemory,
           },
         )
       }
 
       function deleteTurn(turn, mode = 'only') {
+        const scrollMemory = captureFinalizingScroll()
         // Deleting a version can replay descendants through the same live
         // path-switch used by branch selection. Mark the replay window so
         // incoming rows stay hidden until the authoritative state arrives.
@@ -3524,7 +3568,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           '/delete',
           { turn, mode },
           { kind: 'delete', turn, mode },
-          { hideFromTurn: turn },
+          { hideFromTurn: turn, switchFade: true, scrollMemory },
         )
       }
 
@@ -3553,8 +3597,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             method: 'POST',
             body: JSON.stringify({ sessionId, messageId }),
           })
-          if (data?.state !== undefined) applyServerState(data.state)
-          else await load(true)
+          if (data?.state !== undefined) {
+            const finishedImmediately = snapshot.branchSwitchPending === true
+              && data.state.generation?.pending !== true
+              && data.state.generation?.continuation !== true
+            if (finishedImmediately && !switchFadeActive) {
+              await applySwitchState(data.state, captureFinalizingScroll())
+            } else applyServerState(data.state)
+          } else await load(true)
           const result = snapshot.generation?.pending === true
             ? await waitForGeneration()
             : { state: snapshot, error: snapshot.generation?.error ?? null }
@@ -3672,7 +3722,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         finalizingScrollTimer = null
         finalizingScrollTimerIsFrame = false
-        clearVersionFade()
+        clearSwitchFade()
         const error = { code: 'disposed', message: 'The conversation was closed.' }
         for (const resolve of waiters.splice(0)) resolve({ state: snapshot, error })
         listeners.clear()
@@ -8993,6 +9043,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           settingRow(CONTINUE_OVERWRITE_FIELD, 'continueOverwrite', values.continueOverwrite === true, true),
           quickButtonsSetting,
         ]),
+        settingsSection('animation', [
+          settingRow(SWITCH_ANIMATION_FIELD, 'switchAnimation', values.switchAnimation !== false),
+        ]),
         settingsSection('experimental', [
           settingRow(
             ASSISTANT_IMAGE_INSERTION_ENABLED_FIELD,
@@ -10857,6 +10910,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const confirmContinue = value?.confirmContinue !== false
             const editModelOverwrite = value?.editModelOverwrite === true
             const continueOverwrite = value?.continueOverwrite === true
+            const switchAnimation = value?.switchAnimation !== false
             const assistantImageInsertionEnabled = value?.assistantImageInsertionEnabled === true
             const assistantImageTextEnabled = value?.assistantImageTextEnabled !== false
             const enabledQuickButtons = normalizeQuickButtons(value?.quickButtons)
@@ -10868,12 +10922,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               || previous.confirmContinue !== confirmContinue
               || previous.editModelOverwrite !== editModelOverwrite
               || previous.continueOverwrite !== continueOverwrite
+              || previous.switchAnimation !== switchAnimation
               || previous.assistantImageInsertionEnabled !== assistantImageInsertionEnabled
               || previous.assistantImageTextEnabled !== assistantImageTextEnabled
               || !quickButtonsUnchanged) {
               uiPreferences.set({
                 chatModeOnly, confirmRegenerate, confirmContinue, assistantImageInsertionEnabled,
                 editModelOverwrite, continueOverwrite,
+                switchAnimation,
                 assistantImageTextEnabled,
                 enabledQuickButtons,
               })
@@ -10888,6 +10944,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             uiPreferences.set({
               chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
               editModelOverwrite: false, continueOverwrite: false,
+              switchAnimation: true,
               assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
               enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
             })

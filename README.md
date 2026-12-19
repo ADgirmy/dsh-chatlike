@@ -90,9 +90,10 @@ dsh plugin --profile web add /绝对路径/dsh-chatlike
 
 ### 设置
 
-在 **插件 → 已安装插件 → Chatlike** 详情页修改，分为「通用设置」和「实验性功能」。
+在 **插件 → 已安装插件 → Chatlike** 详情页修改，分为「通用设置」「动画」和「实验性功能」。
 
 - 通用设置：加粗图标（默认开）、仅聊天模式（默认关）、重新生成前确认（默认关）、续写前确认（默认开）、编辑模型消息时覆盖（默认关）、续写消息时覆盖（默认关）、快捷按钮启用（默认全选）。
+- 动画：切换动画（默认开），在版本切换、重新生成、编辑保存和删除时让消息列表淡出再淡入。
 - 实验性功能：允许模型消息中插入图片（默认关，可能损坏消息）；开启后显示逐图文本映射（默认开）。
 - 「恢复默认设置」清除上述设置，不改变对话内容或分支历史。
 
@@ -210,9 +211,10 @@ The Share action on a reply exports a PNG, optionally including the prompt, conv
 
 ### Settings
 
-Change these on **Plugins → Installed plugins → Chatlike**, under **General settings** and **Experimental features**.
+Change these on **Plugins → Installed plugins → Chatlike**, under **General settings**, **Animation**, and **Experimental features**.
 
 - General: bold icons (on), show Chatlike only in Chat mode (off), confirm before regenerating (off), confirm before continuing (on), overwrite model messages when editing (off), overwrite messages when continuing (off), enable quick buttons (all on).
+- Animation: Switch animation (on) makes the message list fade out and back in for version switches, regeneration, edit saves, and deletion.
 - Experimental: allow inserting images in model messages (off; may corrupt messages). When enabled, per-image text mapping appears (on by default).
 - Restore default settings clears these overrides without changing conversation content or branch history.
 

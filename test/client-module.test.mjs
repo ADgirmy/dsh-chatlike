@@ -208,8 +208,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('.dshcl-actions{display:inline-flex;align-items:center;gap:8px}'))
   assert.ok(source.includes('.dshcl-icon-btn[aria-disabled="true"][data-dshcl-silent-disabled="true"]{opacity:1}'))
   assert.ok(source.includes("'data-dshcl-silent-disabled'"))
-  assert.ok(source.includes('[data-chat-flow][data-dshcl-version-fade="out"]{opacity:0;transition:opacity 80ms ease}'))
-  assert.ok(source.includes('[data-chat-flow][data-dshcl-version-fade="in"]{opacity:1;transition:opacity 140ms ease}'))
+  assert.ok(source.includes('[data-chat-flow][data-dshcl-switch-fade="out"]{opacity:0;transition:opacity 80ms ease}'))
+  assert.ok(source.includes('[data-chat-flow][data-dshcl-switch-fade="in"]{opacity:1;transition:opacity 140ms ease}'))
   assert.ok(source.includes('[data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}'))
   assert.equal(source.includes('const scopes = roots.length > 0 ? roots : [document]'), false)
   assert.ok(source.includes('for (const scope of roots) {'))
@@ -229,6 +229,9 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(zh['settings.confirmRegenerate.description'], '点击“重新生成”时，会额外弹窗二次确认。')
   assert.equal(zh['settings.confirmContinue.title'], '续写前确认')
   assert.equal(zh['settings.confirmContinue.description'], '点击“续写”时，会额外弹窗二次确认。')
+  assert.equal(zh['settings.group.animation'], '动画')
+  assert.equal(zh['settings.switchAnimation.title'], '切换动画')
+  assert.equal(zh['settings.switchAnimation.description'], '在消息切换时增加淡入淡出的效果。')
   assert.equal(zh['settings.group.general'], '通用设置')
   assert.equal(zh['settings.group.experimental'], '实验性功能')
   assert.equal(zh['settings.editModelOverwrite.title'], '编辑模型消息后覆盖原消息')
@@ -1502,11 +1505,31 @@ test('turn-tail fallback finds the numeric turn and switches unfinished reply ve
 
 test('client controller starts a regenerate, polls until it finishes, and serializes mutations', async () => {
   let loaded
+  const fadeStates = []
+  const fadeTarget = {
+    setAttribute(name, value) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(value)
+    },
+    removeAttribute(name) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(null)
+    },
+  }
+  const root = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelector(selector) { return selector === '[data-chat-flow]' ? fadeTarget : null },
+    querySelectorAll() { return [] },
+  }
   const sandbox = {
     window: {
       __ModuleLoader__: {
         load(entry) { loaded = entry },
       },
+    },
+    document: {
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      body: { nodeType: 1 },
+      visibilityState: 'visible',
+      querySelectorAll(selector) { return selector === '[data-conversation-session]' ? [root] : [] },
     },
     setTimeout,
     clearTimeout,
@@ -1593,11 +1616,94 @@ test('client controller starts a regenerate, polls until it finishes, and serial
   assert.equal(result.state.messages.a2.branch2.total, 2)
   assert.equal(controller.get().pending, null)
   assert.equal(controller.get().messages.a2.text, 'new answer')
+  assert.deepEqual(fadeStates, ['out', 'in', null])
   assert.deepEqual(calls, [
     { url: '/dsh-chatlike/state?sessionId=session-x', method: 'GET' },
     { url: '/dsh-chatlike/regenerate', method: 'POST' },
     { url: '/dsh-chatlike/state?sessionId=session-x', method: 'GET' },
   ])
+})
+
+test('a native regeneration reveal fades the message list when the new turn renders', async () => {
+  let loaded
+  const fadeStates = []
+  const fadeTarget = {
+    setAttribute(name, value) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(value)
+    },
+    removeAttribute(name) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(null)
+    },
+  }
+  const root = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelector(selector) {
+      if (selector === '[data-chat-flow]') return fadeTarget
+      if (selector === '[data-chat-turn="3"]:not([data-chat-group-key])') return {}
+      return null
+    },
+    querySelectorAll() { return [] },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      body: { nodeType: 1 },
+      visibilityState: 'visible',
+      querySelectorAll(selector) { return selector === '[data-conversation-session]' ? [root] : [] },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [], generation: null,
+    messages: {
+      a2: { role: 'assistant', turn: 2, text: 'old answer' },
+    },
+  }
+  const pending = {
+    ok: true, writable: true, busy: true, hiddenTurns: [], supersededTurns: [],
+    generation: { pending: true, mode: 'native', targetMessageId: 'a2' },
+    messages: {
+      a2: { role: 'assistant', turn: 2, text: 'old answer' },
+      a3: { role: 'assistant', turn: 3, text: 'new partial answer' },
+    },
+  }
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/regenerate' && init?.method === 'POST') {
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const regeneration = controller.regenerate('a2')
+  for (let attempt = 0; attempt < 100 && controller.get().generation?.pending !== true; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  assert.equal(controller.get().branchSwitchPending, true)
+  assert.equal(controller.finishBranchReveal(), true)
+  for (let attempt = 0; attempt < 100 && fadeStates.length < 3; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.deepEqual(fadeStates, ['out', 'in', null])
+  assert.equal(controller.get().branchSwitchPending, false)
+  assert.equal(controller.get().messages.a3.text, 'new partial answer')
+  controller.dispose()
+  await regeneration
 })
 
 test('client controller sends a continuation abort request only while continuation is pending', async () => {
@@ -2311,11 +2417,11 @@ test('a version switch fades out and in while restoring the bottom to the new sc
   const turnSpacer = { style: { height: '240px' } }
   const fadeTarget = {
     setAttribute(name, value) {
-      if (name === 'data-dshcl-version-fade') fadeStates.push(value)
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(value)
       rootAttrs.set(name, String(value))
     },
     removeAttribute(name) {
-      if (name === 'data-dshcl-version-fade') fadeStates.push(null)
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(null)
       rootAttrs.delete(name)
     },
   }
@@ -2385,7 +2491,7 @@ test('a version switch fades out and in while restoring the bottom to the new sc
   assert.equal(turnSpacer.style.height, '')
   assert.equal(controller.get().messages['a-reply-2'].text, 'short')
   assert.deepEqual(fadeStates, ['out', 'in', null])
-  assert.equal(rootAttrs.has('data-dshcl-version-fade'), false)
+  assert.equal(rootAttrs.has('data-dshcl-switch-fade'), false)
   controller.dispose()
 })
 
@@ -2462,6 +2568,78 @@ test('a version switch preserves relative scroll position when the old reply anc
   await controller.selectBranch2('a-reply-2', 2)
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(scroller.scrollTop, 50)
+  controller.dispose()
+})
+
+test('edit saves and deletes use the message-switch fade and respect the setting', async () => {
+  let loaded
+  const fadeStates = []
+  const fadeTarget = {
+    setAttribute(name, value) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(value)
+    },
+    removeAttribute(name) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(null)
+    },
+  }
+  const root = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelector(selector) { return selector === '[data-chat-flow]' ? fadeTarget : null },
+    querySelectorAll() { return [] },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      body: { nodeType: 1 },
+      visibilityState: 'visible',
+      querySelectorAll(selector) { return selector === '[data-conversation-session]' ? [root] : [] },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [], generation: null,
+    messages: {
+      u1: { role: 'user', turn: 1, text: 'prompt', canEdit: true, canDelete: true },
+    },
+  }
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/edit' && init?.method === 'POST') {
+      const payload = JSON.parse(init.body)
+      return json({
+        ok: true,
+        state: { ...initial, messages: { u1: { ...initial.messages.u1, text: payload.text } } },
+      })
+    }
+    if (url === '/dsh-chatlike/delete' && init?.method === 'POST') {
+      return json({ ok: true, mode: 'only', state: initial })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  await controller.applyEdit('u1', 'edited')
+  assert.deepEqual(fadeStates, ['out', 'in', null])
+  await controller.deleteTurn(1, 'only')
+  assert.deepEqual(fadeStates, ['out', 'in', null, 'out', 'in', null])
+  const preferences = plugin.__chatlikeEditor.uiPreferences
+  preferences.set({ ...preferences.get(), switchAnimation: false })
+  await controller.deleteTurn(1, 'only')
+  assert.deepEqual(fadeStates, ['out', 'in', null, 'out', 'in', null])
   controller.dispose()
 })
 
@@ -2616,13 +2794,15 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
 
   const row = renderRow()
-  assert.equal(switchesOf(row).length, 7)
+  assert.equal(switchesOf(row).length, 8)
   assert.equal(hasText(row, 'settings.group.general'), true)
+  assert.equal(hasText(row, 'settings.group.animation'), true)
   assert.equal(hasText(row, 'settings.group.experimental'), true)
   assert.equal(switchWithLabel(row, 'settings.boldUi.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmContinue.title').props['aria-checked'], 'true')
+  assert.equal(switchWithLabel(row, 'settings.switchAnimation.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.editModelOverwrite.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.continueOverwrite.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
@@ -2638,6 +2818,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, false)
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().editModelOverwrite, false)
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().continueOverwrite, false)
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().switchAnimation, true)
   assert.equal(setting.value.component({ configForm, view: 'summary', t: key => key }), null)
   switchWithLabel(row, 'settings.boldUi.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -2659,6 +2840,12 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(writes, [['boldUi', false], ['chatModeOnly', true], ['confirmRegenerate', true], ['confirmContinue', false]])
   assert.equal(switchWithLabel(renderRow(), 'settings.confirmContinue.title').props['aria-checked'], 'false')
+
+  switchWithLabel(renderRow(), 'settings.switchAnimation.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes.at(-1), ['switchAnimation', false])
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().switchAnimation, false)
+  assert.equal(switchWithLabel(renderRow(), 'settings.switchAnimation.title').props['aria-checked'], 'false')
 
   switchWithLabel(renderRow(), 'settings.assistantImageInsertionEnabled.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -2712,9 +2899,10 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   buttonWithText(renderRow(), 'settings.reset.label').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes.slice(-9), [
+  assert.deepEqual(writes.slice(-10), [
     ['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate'],
     ['unset', 'confirmContinue'], ['unset', 'editModelOverwrite'], ['unset', 'continueOverwrite'],
+    ['unset', 'switchAnimation'],
     ['unset', 'quickButtons'],
     ['unset', 'assistantImageInsertionEnabled'], ['unset', 'assistantImageTextEnabled'],
   ])
@@ -2723,6 +2911,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(switchWithLabel(resetRow, 'settings.chatModeOnly.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.confirmContinue.title').props['aria-checked'], 'true')
+  assert.equal(switchWithLabel(resetRow, 'settings.switchAnimation.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageTextEnabled.title'), undefined)
   assert.equal(inputsOf(resetRow).length, 0)
