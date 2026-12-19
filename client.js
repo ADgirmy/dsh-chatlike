@@ -5003,7 +5003,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         currentRichEditor()?.commands.focus()
       }
 
-      const applyLinkRequest = (request) => {
+      const applyLinkRequest = (request, options = {}) => {
+        const live = options.live === true
         const url = request.value.trim()
         if (!editorLinkAllowed(url)) {
           setError(t('editor.linkInvalid'))
@@ -5025,19 +5026,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             if (url === request.originalHref && trimmedTitle === originalTitle) {
               changed = true
             } else {
-              changed = editor.chain().focus()
+              changed = (live ? editor.chain() : editor.chain().focus())
                 .setTextSelection({ from: request.editFrom, to: request.editTo })
                 .setLink({ href: url, title }).run()
               if (changed) editor.commands.setTextSelection(request.editTo)
             }
           } else if (editing) {
-            changed = editor.chain().focus().insertContentAt({
+            changed = (live ? editor.chain() : editor.chain().focus()).insertContentAt({
               from: request.editFrom, to: request.editTo,
             }, {
               type: 'text', text, marks: [{ type: 'link', attrs: { href: url, title } }],
             }).run()
           } else {
-            changed = editor.chain().focus().insertContent({
+            changed = (live ? editor.chain() : editor.chain().focus()).insertContent({
               type: 'text', text, marks: [{ type: 'link', attrs: { href: url, title } }],
             }).run()
           }
@@ -5048,9 +5049,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           setError(t('editor.linkInvalid'))
           return
         }
-        autoOpenedContextRef.current = null
-        setInputRequest(null)
         setError(null)
+        const context = editorContextTarget(editor)
+        if (context !== null && context.kind === 'link') {
+          autoOpenedContextRef.current = context.key
+          setInputRequest(editorInputRequestFromContext(context))
+          return
+        }
+        if (!live) {
+          autoOpenedContextRef.current = null
+          setInputRequest(null)
+        }
       }
 
       const removeLinkRequest = () => {
@@ -5097,7 +5106,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setInputRequest({ kind, value: '' })
       }
 
-      const applyMathRequest = (request) => {
+      const applyMathRequest = (request, options = {}) => {
+        const live = options.live === true
         const latex = request.value.trim()
         if (latex === '') {
           setError(t('editor.mathRequired'))
@@ -5106,32 +5116,46 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const editor = currentRichEditor()
         if (editor === null) return
         const editing = Number.isInteger(request.editPos)
+        const chain = live ? editor.chain() : editor.chain().focus()
         const inserted = editing
           ? (request.kind === 'mathBlock'
-            ? editor.chain().focus().updateBlockMath({ latex, pos: request.editPos }).run()
-            : editor.chain().focus().updateInlineMath({ latex, pos: request.editPos }).run())
+            ? chain.updateBlockMath({ latex, pos: request.editPos }).run()
+            : chain.updateInlineMath({ latex, pos: request.editPos }).run())
           : (request.kind === 'mathBlock'
-            ? editor.chain().focus().insertBlockMath({ latex }).run()
-            : editor.chain().focus().insertInlineMath({ latex }).run())
+            ? chain.insertBlockMath({ latex }).run()
+            : chain.insertInlineMath({ latex }).run())
         if (!inserted) {
           setError(t('editor.mathInvalid'))
           return
         }
-        autoOpenedContextRef.current = null
-        setInputRequest(null)
         setError(null)
+        const context = editorContextTarget(editor)
+        if (context !== null && context.kind === request.kind) {
+          autoOpenedContextRef.current = context.key
+          setInputRequest(editorInputRequestFromContext(context))
+          return
+        }
+        if (!live) {
+          autoOpenedContextRef.current = null
+          setInputRequest(null)
+        }
       }
 
       const submitInputRequest = () => {
         if (inputRequest === null || busyRef.current) return
-        if (inputRequest.kind === 'link') applyLinkRequest(inputRequest)
+        if (inputRequest.kind === 'link') applyLinkRequest(inputRequest, { live: true })
         else if (inputRequest.kind === 'table') applyTableRequest(inputRequest.value)
         else if (inputRequest.kind === 'codeLanguage') applyCodeLanguageRequest(inputRequest.value)
-        else applyMathRequest(inputRequest)
+        else applyMathRequest(inputRequest, { live: true })
       }
 
       const updateInputRequest = (field, value) => {
-        setInputRequest(previous => previous === null ? previous : { ...previous, [field]: value })
+        if (inputRequest === null) return
+        const next = { ...inputRequest, [field]: value }
+        setInputRequest(next)
+        if (next.kind === 'link') applyLinkRequest(next, { live: true })
+        else if (next.kind === 'mathInline' || next.kind === 'mathBlock') applyMathRequest(next, { live: true })
+        else if (next.kind === 'table' && field === 'value') applyTableRequest(value)
       }
 
       const onRequestKeyDown = (event) => {
@@ -5604,18 +5628,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           // therefore grow a few frames later. Watch that short settling
           // window and realign as soon as the final toolbar layout exists.
           if (typeof ResizeObserver === 'function') {
+            const stopAlignObserver = () => {
+              if (alignObserver !== null) alignObserver.disconnect()
+              alignObserver = null
+              if (alignTimer !== null) clearTimeout(alignTimer)
+              alignTimer = null
+            }
             const watched = [root, shell, shell.closest?.('[data-clock]'),
               shell.closest?.('[data-turn-tail]'), root.closest?.('[data-chat-node-key]')]
-            alignObserver = new ResizeObserver(() => placeEditorAboveComposer())
+            alignObserver = new ResizeObserver(() => {
+              placeEditorAboveComposer()
+              // Only the initial toolbar layout belongs to this alignment
+              // window. Once layout has been quiet, stop watching: later table
+              // row/column toolbar changes caused by moving the caret must not
+              // scroll the editor (which made the caret jump back and forth).
+              if (alignTimer !== null) clearTimeout(alignTimer)
+              alignTimer = setTimeout(stopAlignObserver, 120)
+            })
             for (const target of new Set(watched)) {
               if (target !== null && target !== undefined) alignObserver.observe(target)
             }
             clearTimeout(alignTimer)
-            alignTimer = setTimeout(() => {
-              if (alignObserver !== null) alignObserver.disconnect()
-              alignObserver = null
-              alignTimer = null
-            }, 800)
+            alignTimer = setTimeout(stopAlignObserver, 400)
           }
         }
         attach()
@@ -5800,6 +5834,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           },
         ]
         : []
+      const liveInputRequest = inputRequest !== null
+        && (inputRequest.kind === 'link' || inputRequest.kind === 'table'
+          || inputRequest.kind === 'mathInline' || inputRequest.kind === 'mathBlock')
       return h('div', { className: 'dshcl-inline-shell', ref: shellRef },
         unsupported && mode === 'source'
           ? h('div', { className: 'dshcl-inline-note', role: 'status' }, t('editor.unsupported'))
@@ -5975,8 +6012,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 type: 'button', className: 'dshcl-inline-tool', onClick: removeLinkRequest,
               }, t('editor.removeLink'))
               : null,
-            h('button', { type: 'submit', className: 'dshcl-inline-tool dshcl-inline-tool-primary' }, t('editor.apply')),
-            h('button', { type: 'button', className: 'dshcl-inline-tool', onClick: cancelInputRequest }, t('dialog.cancel')),
+            liveInputRequest
+              ? null
+              : h(React.Fragment, null,
+                h('button', { type: 'submit', className: 'dshcl-inline-tool dshcl-inline-tool-primary' }, t('editor.apply')),
+                h('button', { type: 'button', className: 'dshcl-inline-tool', onClick: cancelInputRequest }, t('dialog.cancel'))),
           )
           : null,
         placedImages.length > 0
