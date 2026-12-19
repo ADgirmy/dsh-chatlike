@@ -208,8 +208,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('.dshcl-actions{display:inline-flex;align-items:center;gap:8px}'))
   assert.ok(source.includes('.dshcl-icon-btn[aria-disabled="true"][data-dshcl-silent-disabled="true"]{opacity:1}'))
   assert.ok(source.includes("'data-dshcl-silent-disabled'"))
-  assert.ok(source.includes('document.startViewTransition(update)'))
-  assert.ok(source.includes('::view-transition-old(dshcl-version-switch) { animation: dshcl-version-fade-out 180ms ease both; }'))
+  assert.ok(source.includes('[data-conversation-session][data-dshcl-version-fade="out"] [data-conversation-content]{opacity:0;transition:opacity 80ms ease}'))
+  assert.ok(source.includes('[data-conversation-session][data-dshcl-version-fade="in"] [data-conversation-content]{opacity:1;transition:opacity 140ms ease}'))
   assert.ok(source.includes('[data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}'))
   assert.equal(source.includes('const scopes = roots.length > 0 ? roots : [document]'), false)
   assert.ok(source.includes('for (const scope of roots) {'))
@@ -2284,7 +2284,7 @@ test('a finalizing continuation hides the suffix before its replayed message can
   controller.dispose()
 })
 
-test('a version switch crossfades while restoring the bottom to the new scroll height', async () => {
+test('a version switch fades out and in while restoring the bottom to the new scroll height', async () => {
   let loaded
   const scroller = {
     clientHeight: 400, scrollHeight: 1000, scrollTop: 600,
@@ -2306,38 +2306,33 @@ test('a version switch crossfades while restoring the bottom to the new scroll h
       return null
     },
   }
+  const fadeStates = []
+  const rootAttrs = new Map()
   const turnSpacer = { style: { height: '240px' } }
   const root = {
-    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    getAttribute(name) {
+      if (name === 'data-conversation-session') return 'session-x'
+      return rootAttrs.get(name) ?? null
+    },
+    setAttribute(name, value) {
+      if (name === 'data-dshcl-version-fade') fadeStates.push(value)
+      rootAttrs.set(name, String(value))
+    },
+    removeAttribute(name) {
+      if (name === 'data-dshcl-version-fade') fadeStates.push(null)
+      rootAttrs.delete(name)
+    },
     querySelector(selector) {
       if (selector === '[data-conversation-scroll]') return scroller
       if (selector === '[data-chat-turn-spacer]') return turnSpacer
+      if (selector === '[data-conversation-content]') return {}
       return null
     },
     querySelectorAll(selector) { return selector === '[data-chat-anchor-key]' ? [anchor] : [] },
   }
-  const transitions = []
   const documentStub = {
     documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
     body: { nodeType: 1 },
-    head: { children: [], appendChild(element) { this.children.push(element) } },
-    createElement(tagName) {
-      return {
-        tagName: String(tagName).toUpperCase(),
-        attrs: {},
-        textContent: '',
-        removed: false,
-        setAttribute(name, value) { this.attrs[name] = String(value) },
-        remove() { this.removed = true },
-      }
-    },
-    startViewTransition(callback) {
-      const record = { callback, updateCallbackDone: null, finished: null }
-      record.finished = new Promise((resolve) => { record.finish = resolve })
-      record.updateCallbackDone = Promise.resolve().then(callback)
-      transitions.push(record)
-      return record
-    },
     querySelectorAll(selector) { return selector === '[data-conversation-session]' ? [root] : [] },
   }
   const sandbox = {
@@ -2384,15 +2379,8 @@ test('a version switch crossfades while restoring the bottom to the new scroll h
   assert.equal(scroller.scrollTop, 0)
   assert.equal(turnSpacer.style.height, '')
   assert.equal(controller.get().messages['a-reply-2'].text, 'short')
-  assert.equal(transitions.length, 1)
-  assert.equal(documentStub.head.children.length, 1)
-  const fadeStyle = documentStub.head.children[0]
-  assert.equal(fadeStyle.attrs['data-dshcl-version-fade'], '1')
-  assert.ok(fadeStyle.textContent.includes('view-transition-name: dshcl-version-switch'))
-  assert.equal(fadeStyle.removed, false)
-  transitions[0].finish()
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(fadeStyle.removed, true)
+  assert.deepEqual(fadeStates, ['out', 'in', null])
+  assert.equal(rootAttrs.has('data-dshcl-version-fade'), false)
   controller.dispose()
 })
 
