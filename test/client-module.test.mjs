@@ -2499,6 +2499,8 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(setting.value.options.locale, 'chatlike')
   assert.equal(setting.value.options.inject().configForm, configForm)
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
+  assert.ok(source.includes('[data-plugin-detail="dsh-chatlike"] [class*="_detailSections"]{margin-top:20px}'))
+  assert.ok(source.includes('[data-plugin-detail="dsh-chatlike"] [class*="_detailSections"]>[data-plugin-config]:has(.dshcl-settings-section){order:-1}'))
 
   const renderRow = () => setting.value.component({ configForm, view: 'page', t: key => key })
   const switchesOf = (row) => {

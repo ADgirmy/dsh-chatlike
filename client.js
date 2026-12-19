@@ -1230,6 +1230,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-settings-section+.dshcl-settings-section{margin-top:24px;padding-top:20px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .dshcl-settings-section-title{margin:0;padding:0 0 4px;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600;line-height:18px;letter-spacing:.03em}
 .dshcl-setting-warning{color:var(--dsw-alias-state-error-primary)}
+/* Keep settings with the title/description; the scrollable long description follows below. */
+[data-plugin-detail="dsh-chatlike"] [class*="_detailSections"]{margin-top:20px}
+[data-plugin-detail="dsh-chatlike"] [class*="_detailSections"]>[data-plugin-config]:has(.dshcl-settings-section){order:-1}
 [class*="_detailActions"]:has(.dshcl-export-action){flex-wrap:wrap;row-gap:8px}
 .dshcl-export-action{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
 .dshcl-export-button{height:28px;padding:0 10px;font-size:12px}
