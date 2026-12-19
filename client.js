@@ -8619,6 +8619,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const snapshot = useConfigFormSnapshot(configForm)
       const [saving, setSaving] = useState(null)
       const [failed, setFailed] = useState(null)
+      useEffect(() => {
+        if (view === 'page') resetChatlikeDetailScroll()
+      }, [view])
       const values = snapshot.value ?? {}
       if (view === 'summary' || snapshot.status !== 'ready') return null
       const writable = snapshot.writable === true
@@ -8763,6 +8766,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         ),
         failed === 'reset' ? h('div', { className: 'dshcl-setting-error', role: 'alert' }, t('settings.reset.error')) : null,
       )
+    }
+
+    function resetChatlikeDetailScroll() {
+      if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return
+      const detail = document.querySelector('[data-plugin-detail="dsh-chatlike"]')
+      if (detail === null || detail === undefined || typeof detail.closest !== 'function') return
+      const scroller = detail.closest('[data-plugin-body]')
+      if (scroller !== null && scroller !== undefined) scroller.scrollTop = 0
     }
 
     function ExportVersionsButton({ subject, t, dialog }) {

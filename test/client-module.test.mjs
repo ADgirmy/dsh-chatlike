@@ -2501,6 +2501,9 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
   assert.ok(source.includes('[data-plugin-detail="dsh-chatlike"] [class*="_detailSections"]{margin-top:20px}'))
   assert.ok(source.includes('[data-plugin-detail="dsh-chatlike"] [class*="_detailSections"]>[data-plugin-config]:has(.dshcl-settings-section){order:-1}'))
+  assert.ok(source.includes("if (view === 'page') resetChatlikeDetailScroll()"))
+  assert.ok(source.includes("detail.closest('[data-plugin-body]')"))
+  assert.ok(source.includes('scroller.scrollTop = 0'))
 
   const renderRow = () => setting.value.component({ configForm, view: 'page', t: key => key })
   const switchesOf = (row) => {
