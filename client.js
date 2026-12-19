@@ -1365,6 +1365,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-inline-editor{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:2.8em;margin:0;padding:0;border:0;border-radius:0;background:transparent;text-align:left;white-space:normal;outline:none;caret-color:var(--dsw-alias-brand-primary)}
 .dshcl-inline-editor:focus-visible{outline:none}
 .dshcl-inline-selection-marker{position:absolute;z-index:4;display:none;box-sizing:border-box;min-width:2px;min-height:2px;pointer-events:none;border-radius:2px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 24%,transparent);box-shadow:inset 2px 0 0 var(--dsw-alias-brand-primary)}
+[data-dshcl-link-suspended="1"]{color:inherit!important;text-decoration:none!important;cursor:text!important;pointer-events:none!important}
 .dshcl-inline-editor .ProseMirror,.dshcl-inline-editor .ProseMirror:focus,.dshcl-inline-editor .ProseMirror:focus-visible{outline:none !important}
 .dshcl-inline-editor:not(.dshcl-native-markdown){color:var(--dsw-alias-label-primary);font-size:14px;line-height:1.65;letter-spacing:0;overflow-wrap:anywhere}
 .dshcl-inline-editor:not(.dshcl-native-markdown) > :first-child{margin-top:0}
@@ -5002,6 +5003,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       const cancelInputRequest = () => {
+        if (inputRequest?.suspended === true) setContextObjectRendered(inputRequest, true)
         setInputRequest(null)
         setError(null)
         currentRichEditor()?.commands.focus()
@@ -5189,6 +5191,46 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return true
       }
 
+      const setContextObjectRendered = (request, rendered) => {
+        if (request === null || request === undefined) return
+        const editor = currentRichEditor()
+        if (editor === null) return
+        try {
+          if (request.kind === 'link') {
+            const linked = new Set()
+            for (const position of [request.editFrom + 1, Math.max(request.editFrom + 1, request.editTo - 1)]) {
+              if (!Number.isInteger(position)) continue
+              const at = editor.view.domAtPos(position)
+              let node = at?.node ?? null
+              if (node !== null && node.nodeType !== 1) node = node.parentElement
+              const anchor = node?.closest?.('a') ?? null
+              if (anchor !== null) linked.add(anchor)
+            }
+            for (const anchor of linked) {
+              if (rendered) anchor.removeAttribute('data-dshcl-link-suspended')
+              else anchor.setAttribute('data-dshcl-link-suspended', '1')
+            }
+          } else if ((request.kind === 'mathInline' || request.kind === 'mathBlock')
+            && Number.isInteger(request.editPos)) {
+            const node = editor.view.nodeDOM(request.editPos)
+            if (node === null || node === undefined || node.style === undefined) return
+            if (rendered) {
+              if (node.getAttribute('data-dshcl-suspended') === '1') {
+                node.style.display = node.getAttribute('data-dshcl-suspended-display') ?? ''
+                node.removeAttribute('data-dshcl-suspended')
+                node.removeAttribute('data-dshcl-suspended-display')
+              }
+            } else {
+              node.setAttribute('data-dshcl-suspended-display', node.style.display)
+              node.setAttribute('data-dshcl-suspended', '1')
+              node.style.display = 'none'
+            }
+          }
+        } catch {
+          // The object remains in the editor; hiding is only a transient view state.
+        }
+      }
+
       const submitInputRequest = () => {
         if (inputRequest === null || busyRef.current) return
         const live = inputRequest.live === true || inputRequest.contextKey !== undefined
@@ -5203,21 +5245,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const next = { ...inputRequest, [field]: value }
         const liveKind = next.kind === 'link' || next.kind === 'mathInline' || next.kind === 'mathBlock'
         if (inputRequest.contextKey !== undefined && liveKind && next.value.trim() === '') {
-          if (detachContextObject(inputRequest)) {
-            autoOpenedContextRef.current = null
-            setInputRequest({
-              ...next,
-              live: true,
-              contextKey: undefined,
-              editPos: undefined,
-              editFrom: undefined,
-              editTo: undefined,
-              hadLink: false,
-            })
-            setError(null)
-            refreshFormatStateRef.current?.()
-            return
-          }
+          setContextObjectRendered(inputRequest, false)
+          setInputRequest({ ...next, suspended: true })
+          setError(null)
+          return
+        }
+        if (inputRequest.suspended === true) {
+          setContextObjectRendered(inputRequest, true)
+          next.suspended = false
         }
         setInputRequest(next)
         if (inputRequest.live !== true && inputRequest.contextKey === undefined) return
