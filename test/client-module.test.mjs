@@ -645,6 +645,7 @@ test('the branch tree view renders reply nodes, current-path border styling, and
       query: '', turnFrom: '', turnTo: '', dateFrom: '', dateTo: '',
       role: 'all', attachments: false, shape: 'all', current: false, statuses: [],
     },
+    { chatModeOnly: false },
   ]
   let hookIndex = 0
   const react = {
@@ -770,6 +771,42 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-collapsed'))
   assert.ok(collapsedTexts.length >= 2)
   assert.equal(collapsedTexts.some(node => String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-expanded')), false)
+
+  const defaultChatModePreference = hookValues[12]
+  hookValues[12] = { chatModeOnly: true }
+  hookIndex = 0
+  const nonChatView = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+    useProjection: key => (key === 'agentPreset' ? 'standard' : undefined),
+  })
+  nodes.length = 0
+  visit(nonChatView)
+  assert.equal(hookIndex, hookValues.length)
+  assert.equal(nodes.some(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-detail-secondary')), false)
+  assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.showVersion')), false)
+  assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.deleteVersion')), false)
+  assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.switch')), true)
+
+  hookIndex = 0
+  const chatModeView = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+    useProjection: key => (key === 'agentPreset' ? 'chat' : undefined),
+  })
+  nodes.length = 0
+  visit(chatModeView)
+  assert.equal(nodes.some(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-detail-secondary')), true)
+  assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.deleteVersion')), true)
+  hookValues[12] = defaultChatModePreference
 
   hookIndex = 0
   hookValues[9] = new Set(['reply:a2'])

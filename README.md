@@ -100,7 +100,7 @@ DSH 的 **插件 → 已安装插件 → Chatlike** 详情页把设置分为 **�
 **通用设置**包括：
 
 - **“加粗 Chatlike 的按钮图标”**，默认开启。它对应原来的粗线图标，更醒目的轮廓有助于辨认按钮；关闭后图标的大小、间距和排列不变，只换回普通线宽，并立即生效。
-- **“仅在聊天模式中显示 Chatlike UI”**，默认关闭。开启后，只有聊天模式（Chat mode）的对话显示 Chatlike 的消息按钮、版本切换器和隐藏标记；标准模式、创造模式等其他模式使用 DSH 原生界面。切换会话模式后立即生效。
+- **“仅在聊天模式中显示 Chatlike UI”**，默认关闭。开启后，只有聊天模式（Chat mode）的对话显示 Chatlike 的消息按钮、版本切换器和隐藏标记；标准模式、创造模式等其他模式使用 DSH 原生界面。切换会话模式后立即生效。非聊天模式会话的树视图仍可打开和切换，但右侧详情不显示“隐藏／恢复”和“删除”按钮。
 - **“重新生成前确认”**，默认关闭。开启后，点击消息操作栏的“重新生成”或未完成回答的“重试”会先出现确认窗口；确认后才发送模型请求。编辑提问后用输入框的圆形铅笔按钮直接保存并重新生成，不会再经过这个确认窗口。
 - **“续写前确认”**，默认开启。开启后，点击“续写”会先出现“确认开始续写？”窗口，只有选择“确认”才发送续写请求；弹窗内的小字提示：“续写模型无法读取或编辑工作区内容，只建议聊天使用。”
 - **“编辑模型消息时覆盖原消息”**，默认关闭。开启后，保存模型回复编辑仍先创建新的回答版本，成功后静默删除被覆盖的旧版本，并让新版本占用旧版本的编号位置，不新增回答版本。编辑用户消息不受影响。
@@ -265,7 +265,7 @@ The **Plugins → Installed plugins → Chatlike** detail page groups its settin
 **General settings** includes:
 
 - **Bold Chatlike icons**, on by default. It uses the original heavier strokes; the stronger outline makes the buttons easier to notice and helps remind you to avoid accidental clicks. Turning it off keeps the same icon sizes, spacing, and layout while using regular-weight strokes. The change applies immediately.
-- **Show Chatlike only in Chat mode**, off by default. When on, only conversations using Chat mode show Chatlike’s message buttons, version switchers, and hidden markers; Standard, Creator, and other modes show no Chatlike UI and keep the native DSH interface. Switching a conversation’s mode applies the choice immediately.
+- **Show Chatlike only in Chat mode**, off by default. When on, only conversations using Chat mode show Chatlike’s message buttons, version switchers, and hidden markers; Standard, Creator, and other modes show no Chatlike UI and keep the native DSH interface. Switching a conversation’s mode applies the choice immediately. The tree view of a non-Chat-mode conversation remains viewable and switchable, but its right-hand details omit Hide/Restore and Delete.
 - **Confirm before regenerating**, off by default. When on, clicking Regenerate on a message action row or Retry on an unfinished reply opens a confirmation dialog first. Saving an edited prompt with the composer’s round pencil button goes straight into the edit flow without this confirmation.
 - **Confirm before continuing**, on by default. When on, clicking Continue opens a **Start continuation?** dialog with Cancel and Confirm; only Confirm sends the continuation request. The dialog also shows the small note “The continuation model cannot read or edit workspace content; use it for chat only.”
 - **Overwrite model messages when editing**, off by default. When on, saving a model-reply edit still creates the new reply version first, then silently removes the overwritten old version and gives the new version its number slot without increasing the answer-version count. Editing user messages is unaffected.

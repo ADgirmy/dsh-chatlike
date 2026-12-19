@@ -9332,7 +9332,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const branchTreeViewMemory = new Map()
     const branchTreePendingFocus = new Map()
 
-    function BranchTreeView({ sessionId, controller, t, dialog }) {
+    function BranchTreeView({ sessionId, controller, t, dialog, useProjection }) {
       const [tree, setTree] = useState(null)
       const [loading, setLoading] = useState(true)
       const [loadError, setLoadError] = useState(null)
@@ -9349,6 +9349,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const [expandedTexts, setExpandedTexts] = useState(() => new Set())
       const [overflowingTexts, setOverflowingTexts] = useState(() => new Set())
       const [search, setSearch] = useState(() => branchTreeEmptySearch())
+      const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const loadSequence = useRef(0)
       const scrolledTree = useRef(null)
       const treePaneRef = useRef(null)
@@ -10034,25 +10035,27 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                         'aria-busy': switching === `${selected.branch2.id}:switch` ? 'true' : undefined,
                         onClick: () => { void switchSelected() },
                       }, switching === `${selected.branch2.id}:switch` ? t('tree.switching') : t('tree.switch')),
-                    h('div', { key: 'secondary', className: 'dshcl-tree-detail-secondary' }, [
-                      h('button', {
-                        key: 'visibility',
-                        type: 'button',
-                        className: 'dshcl-btn dshcl-btn-secondary',
-                        disabled: mutationBlocked || switching !== null,
-                        'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
-                        onClick: () => { void toggleSelectedVisibility() },
-                      }, switching === `${selected.branch2.id}:visibility`
-                        ? t('tree.visibilityBusy')
-                        : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion')),
-                      h('button', {
-                        key: 'delete',
-                        type: 'button',
-                        className: 'dshcl-btn dshcl-btn-danger',
-                        disabled: mutationBlocked || switching !== null,
-                        onClick: deleteSelected,
-                      }, t('tree.deleteVersion')),
-                    ]),
+                    chatlikeUiVisible
+                      ? h('div', { key: 'secondary', className: 'dshcl-tree-detail-secondary' }, [
+                        h('button', {
+                          key: 'visibility',
+                          type: 'button',
+                          className: 'dshcl-btn dshcl-btn-secondary',
+                          disabled: mutationBlocked || switching !== null,
+                          'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
+                          onClick: () => { void toggleSelectedVisibility() },
+                        }, switching === `${selected.branch2.id}:visibility`
+                          ? t('tree.visibilityBusy')
+                          : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion')),
+                        h('button', {
+                          key: 'delete',
+                          type: 'button',
+                          className: 'dshcl-btn dshcl-btn-danger',
+                          disabled: mutationBlocked || switching !== null,
+                          onClick: deleteSelected,
+                        }, t('tree.deleteVersion')),
+                      ])
+                      : null,
                   ],
           ))
 
