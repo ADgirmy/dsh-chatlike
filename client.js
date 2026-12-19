@@ -8534,26 +8534,24 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
-      const confirmDelete = async () => {
+      const confirmDelete = () => {
         if (busy || active?.kind !== 'delete' || resolvedDeleteMode === null) return
+        const mode = resolvedDeleteMode
+        const submit = active.submit
+        const reload = active.reload
         setBusy(true)
         setError(null)
-        try {
-          const mode = resolvedDeleteMode
-          const result = await active.submit(mode)
+        // Close immediately; deletion can replay paths in the background.
+        dialog.set(null)
+        Promise.resolve().then(() => submit(mode)).then((result) => {
           if (result?.flushed !== true) {
-            setCompleted(true)
-            setError(t('delete.unflushed'))
-            setBusy(false)
-            if (typeof active.reload === 'function') void active.reload().catch(() => {})
-            return
+            showNotice(notice, t('delete.unflushed'), { tone: 'error' })
+            if (typeof reload === 'function') void reload().catch(() => {})
           }
-          dialog.set(null)
-        } catch (submitError) {
-          setError(localizedError(submitError, t))
-          setBusy(false)
-          if (typeof active.reload === 'function') void active.reload().catch(() => {})
-        }
+        }).catch((submitError) => {
+          showNotice(notice, localizedError(submitError, t), { tone: 'error' })
+          if (typeof reload === 'function') void reload().catch(() => {})
+        })
       }
 
       const confirmRegenerate = () => {

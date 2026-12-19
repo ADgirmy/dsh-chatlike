@@ -3321,9 +3321,13 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
 
   // A childless message uses a compact confirmation with no delete-scope choices.
   const deleteModes = []
+  let finishDelete
   activeDialog = {
     kind: 'delete', sessionId: 'session-x', turn: 1, hasChildren: false,
-    submit: async (mode) => { deleteModes.push(mode); return { flushed: true } },
+    submit: (mode) => new Promise((resolve) => {
+      deleteModes.push(mode)
+      finishDelete = resolve
+    }),
     reload: async () => {},
   }
   const simpleDeleteView = renderDialog()
@@ -3340,9 +3344,12 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   const simpleDeleteConfirm = findNode(simpleDeleteContent, node =>
     node.type === 'button' && Array.isArray(node.children) && node.children.includes('delete.confirm'))
   simpleDeleteConfirm.props.onClick()
+  assert.equal(activeDialog, null)
   await tick()
   assert.deepEqual(deleteModes, ['only'])
   assert.equal(activeDialog, null)
+  finishDelete({ flushed: true })
+  await tick()
 
   // A message with child messages keeps the original scope dialog.
   activeDialog = {
