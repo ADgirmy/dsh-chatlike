@@ -204,6 +204,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.match(source, /width: 18,\s+height: 18,/)
   assert.match(source, /strokeWidth: 1\.4,/)
   assert.ok(source.includes('.dshcl-actions{display:inline-flex;align-items:center;gap:8px}'))
+  assert.ok(source.includes('.dshcl-icon-btn[aria-disabled="true"][data-dshcl-silent-disabled="true"]{opacity:1}'))
+  assert.ok(source.includes("'data-dshcl-silent-disabled'"))
   assert.equal(source.includes('const scopes = roots.length > 0 ? roots : [document]'), false)
   assert.ok(source.includes('for (const scope of roots) {'))
   assert.ok(source.includes('.dshcl-icon svg{width:calc(18px + var(--dsh-content-font-delta,0px))'))
@@ -966,6 +968,29 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.notEqual(byLabel(buttons(assistantActions, { messageId: 'a1' }), 'action.edit'), undefined)
   quickPreferences.set(originalQuickPreferences)
   assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry').disabled, true)
+
+  snapshot.pending = { kind: 'branch2', messageId: 'a1' }
+  const pendingUser = buttons(userActions, { messageId: 'u1' })
+  const pendingAssistant = buttons(assistantActions, { messageId: 'a1' })
+  const pendingTail = buttons(turnTail, { turn: { turn: 2 } })
+  assert.equal(byLabel(pendingUser, 'action.edit').disabled, true)
+  assert.equal(byLabel(pendingUser, 'action.edit').silentDisabled, true)
+  assert.equal(byLabel(pendingAssistant, 'action.edit').disabled, true)
+  assert.equal(byLabel(pendingAssistant, 'action.edit').silentDisabled, true)
+  assert.equal(byLabel(pendingAssistant, 'action.regenerate').silentDisabled, true)
+  assert.equal(byLabel(pendingAssistant, 'action.showTurn').silentDisabled, true)
+  assert.equal(byLabel(pendingAssistant, 'action.deleteTurn').silentDisabled, true)
+  assert.equal(byLabel(pendingTail, 'action.retry').silentDisabled, true)
+  assert.equal(byLabel(pendingTail, 'action.showTurn').silentDisabled, true)
+  assert.equal(byLabel(pendingTail, 'action.deleteTurn').silentDisabled, true)
+
+  snapshot.pending = null
+  snapshot.busy = true
+  const busyAssistant = buttons(assistantActions, { messageId: 'a1' })
+  assert.equal(byLabel(busyAssistant, 'action.edit').disabled, true)
+  assert.notEqual(byLabel(busyAssistant, 'action.edit').silentDisabled, true)
+  assert.notEqual(byLabel(busyAssistant, 'action.regenerate').silentDisabled, true)
+  snapshot.busy = false
 
   const injected = registrations.find(item => item.key === 'conversation.chat.user-actions').value.options.inject('session-x')
   injected.setEditing('session-x', { messageId: 'u1', seeded: true })

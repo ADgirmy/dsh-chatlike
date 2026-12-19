@@ -1212,6 +1212,7 @@ html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] 
 .dshcl-icon-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .dshcl-icon-btn[aria-disabled="true"]{opacity:.45;cursor:default}
 .dshcl-icon-btn[aria-disabled="true"]:hover{background:transparent;color:var(--dsw-alias-label-secondary)}
+.dshcl-icon-btn[aria-disabled="true"][data-dshcl-silent-disabled="true"]{opacity:1}
 .dshcl-icon{display:inline-flex;pointer-events:none}
 .dshcl-icon svg{width:calc(18px + var(--dsh-content-font-delta,0px));height:calc(18px + var(--dsh-content-font-delta,0px));flex:none}
 [data-clock="start"] .dshcl-icon svg{width:calc(17px + var(--dsh-content-font-delta,0px));height:calc(17px + var(--dsh-content-font-delta,0px))}
@@ -4272,7 +4273,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return h(Icon, null, h('path', { d: 'M6 3.2L10.8 8 6 12.8' }))
     }
 
-    function IconButton({ label, description, disabled, ongoing, onClick, children }) {
+    function IconButton({ label, description, disabled, silentDisabled, ongoing, onClick, children }) {
       const [tooltip, setTooltip] = useState(null)
       const tooltipRef = useRef(null)
       useLayoutEffect(() => {
@@ -4321,6 +4322,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           'aria-label': label,
           'aria-description': description !== undefined && description !== label ? description : undefined,
           'aria-disabled': disabled === true ? 'true' : undefined,
+          'data-dshcl-silent-disabled': disabled === true && silentDisabled === true ? 'true' : undefined,
           'data-action-ongoing': ongoing === true ? '' : undefined,
           onPointerEnter: showTooltip,
           onPointerLeave: hideTooltip,
@@ -4355,7 +4357,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
-    function BranchSwitcher({ info, onSwitch, disabled, t }) {
+    function BranchSwitcher({ info, onSwitch, disabled, silentDisabled, t }) {
       const previousIndex = info.index - 1
       const nextIndex = info.index + 1
       const label = t('branch.label', { index: info.index, total: info.total })
@@ -4363,6 +4365,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         h(IconButton, {
           label: t('branch.previous'),
           disabled: disabled || previousIndex < 1,
+          silentDisabled: silentDisabled === true && previousIndex >= 1,
           onClick: () => { if (!disabled && previousIndex >= 1) onSwitch(previousIndex) },
         }, h(ChevronLeftIcon)),
         h('span', {
@@ -4372,6 +4375,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         h(IconButton, {
           label: t('branch.next'),
           disabled: disabled || nextIndex > info.total,
+          silentDisabled: silentDisabled === true && nextIndex <= info.total,
           onClick: () => { if (!disabled && nextIndex <= info.total) onSwitch(nextIndex) },
         }, h(ChevronRightIcon)),
       )
@@ -4435,6 +4439,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const goalLocked = info.goalLocked === true
       const editingThis = editingState[sessionId] !== undefined && editingState[sessionId]?.messageId === messageId
       const locked = busy || editLocked
+      const silentPending = pending && state.busy !== true
+        && state.generation?.pending !== true && !editLocked
       const busyTitle = pending ? t('error.pending') : t('error.busy')
       const lockTitle = editLocked ? t('error.editingLocked') : busyTitle
       const hidden = info.hidden === true
@@ -4462,7 +4468,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const branch1 = info.branch1
       return h(React.Fragment, null,
         branch1 !== undefined && branch1.total > 1
-          ? h(BranchSwitcher, { info: branch1, onSwitch: switchBranch1, disabled: locked || info.canBranch === false, t })
+          ? h(BranchSwitcher, {
+            info: branch1,
+            onSwitch: switchBranch1,
+            disabled: locked || info.canBranch === false,
+            silentDisabled: silentPending && info.canBranch !== false,
+            t,
+          })
           : null,
         h('span', { className: 'dshcl-actions' },
           editingThis
@@ -4473,6 +4485,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.edit'),
               description: editDescription,
               disabled: locked || info.canEdit !== true,
+              silentDisabled: silentPending && info.canEdit === true,
               onClick: startEdit,
             }, h(EditIcon))
             : null,
@@ -6469,6 +6482,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const lockTitle = editLocked ? t('error.editingLocked') : busyTitle
       const goalReason = goalLocked ? t('error.goalLocked') : undefined
       const locked = busy || regenerating || continuing || editLocked
+      const silentPending = pending && state.busy !== true
+        && state.generation?.pending !== true && !editLocked && !regenerating && !continuing
       const hidden = info.hidden === true
       const currentContinuationStream = liveContinuationStream ?? state.generation?.stream
       const continuationStream = continuationActive && typeof currentContinuationStream?.text === 'string'
@@ -6626,7 +6641,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const branch2 = info.branch2
       return h(React.Fragment, null,
         branch2 !== undefined && branch2.total > 1
-          ? h(BranchSwitcher, { info: branch2, onSwitch: switchBranch2, disabled: locked || info.canBranch === false, t })
+          ? h(BranchSwitcher, {
+            info: branch2,
+            onSwitch: switchBranch2,
+            disabled: locked || info.canBranch === false,
+            silentDisabled: silentPending && info.canBranch !== false,
+            t,
+          })
           : null,
         h('span', { className: 'dshcl-actions' },
           hidden ? h(HiddenTag, { t }) : null,
@@ -6639,6 +6660,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: hidden ? t('action.showTurn') : t('action.hideTurn'),
               description: hideDescription,
               disabled: locked || info.canHide !== true,
+              silentDisabled: silentPending && info.canHide === true,
               ongoing: hidden,
               onClick: toggleHidden,
             }, hidden ? h(EyeIcon) : h(EyeOffIcon))
@@ -6648,6 +6670,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.edit'),
               description: editDescription,
               disabled: locked || info.canEdit !== true,
+              silentDisabled: silentPending && info.canEdit === true,
               onClick: startEdit,
             }, h(EditIcon))
             : null,
@@ -6656,6 +6679,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.regenerate'),
               description: regenerateDescription,
               disabled: locked || info.canRegenerate !== true,
+              silentDisabled: silentPending && info.canRegenerate === true,
               ongoing: regenerating,
               onClick: startRegenerate,
             }, h(RegenerateIcon))
@@ -6665,6 +6689,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.continue'),
               description: continueDescription,
               disabled: locked || info.canContinue !== true,
+              silentDisabled: silentPending && info.canContinue === true,
               ongoing: continuing,
               onClick: startContinue,
             }, h(ContinueIcon))
@@ -6680,6 +6705,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.share'),
               description: locked ? lockTitle : undefined,
               disabled: locked,
+              silentDisabled: silentPending,
               onClick: startShare,
             }, h(ShareIcon))
             : null,
@@ -6688,6 +6714,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.deleteTurn'),
               description: deleteDescription,
               disabled: locked,
+              silentDisabled: silentPending,
               onClick: startDelete,
             }, h(TrashIcon))
             : null,
@@ -6743,6 +6770,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const busyTitle = pending ? t('error.pending') : t('error.busy')
       const lockTitle = editLocked ? t('error.editingLocked') : busyTitle
       const locked = busy || regenerating || continuing || editLocked
+      const silentPending = pending && state.busy !== true
+        && state.generation?.pending !== true && !editLocked && !regenerating && !continuing
       const hidden = info.hidden === true
       const currentContinuationStream = liveContinuationStream ?? state.generation?.stream
       const continuationThinking = continuationActive
@@ -6823,7 +6852,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const deleteDescription = locked ? lockTitle : undefined
       return h(React.Fragment, null,
         info.branch2 !== undefined && info.branch2.total > 1
-          ? h(BranchSwitcher, { info: info.branch2, onSwitch: switchBranch2, disabled: locked, t })
+          ? h(BranchSwitcher, {
+            info: info.branch2,
+            onSwitch: switchBranch2,
+            disabled: locked,
+            silentDisabled: silentPending,
+            t,
+          })
           : null,
         h('span', { className: 'dshcl-actions' },
           hidden ? h(HiddenTag, { t }) : null,
@@ -6836,6 +6871,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: hidden ? t('action.showTurn') : t('action.hideTurn'),
               description: hideDescription,
               disabled: locked || (!hidden && info.canHide !== true),
+              silentDisabled: silentPending && info.canHide === true,
               ongoing: hidden,
               onClick: toggleHidden,
             }, hidden ? h(EyeIcon) : h(EyeOffIcon))
@@ -6845,6 +6881,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.retry'),
               description: retryDescription,
               disabled: locked,
+              silentDisabled: silentPending,
               ongoing: regenerating,
               onClick: startRegenerate,
             }, h(RegenerateIcon))
@@ -6854,6 +6891,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.continue'),
               description: continueDescription,
               disabled: locked,
+              silentDisabled: silentPending,
               ongoing: continuing,
               onClick: startContinue,
             }, h(ContinueIcon))
@@ -6863,6 +6901,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               label: t('action.deleteTurn'),
               description: deleteDescription,
               disabled: locked,
+              silentDisabled: silentPending,
               onClick: startDelete,
             }, h(TrashIcon))
             : null,
