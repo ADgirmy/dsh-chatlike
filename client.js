@@ -4858,7 +4858,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const formatStateRef = useRef(null)
       const refreshFormatStateRef = useRef(null)
       const shellRef = useRef(null)
-      const toggleScrollRef = useRef(null)
       const requestInputRef = useRef(null)
       const autoOpenedContextRef = useRef(null)
       const inputRequestRef = useRef(null)
@@ -5144,10 +5143,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const toggleSource = () => {
         if (busyRef.current) return
-        const scrollScroller = shellRef.current?.closest?.('[data-conversation-scroll]')
-        if (scrollScroller !== null && scrollScroller !== undefined) {
-          toggleScrollRef.current = { scroller: scrollScroller, top: scrollScroller.scrollTop }
-        }
         if (mode === 'visual') {
           const editor = currentRichEditor()
           let hasImages = false
@@ -5565,21 +5560,30 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             setUnsupported(true)
             setMode('source')
           }
-          const scrollMemory = toggleScrollRef.current
-          if (scrollMemory !== null && scrollMemory !== undefined) {
-            toggleScrollRef.current = null
-            const restoreScroll = () => {
-              if (disposed || scrollMemory.scroller.isConnected === false) return
-              if (Math.abs(scrollMemory.scroller.scrollTop - scrollMemory.top) > 0.5) {
-                scrollMemory.scroller.scrollTop = scrollMemory.top
-              }
-            }
-            restoreScroll()
-            if (typeof requestAnimationFrame === 'function') {
-              requestAnimationFrame(() => requestAnimationFrame(restoreScroll))
-            } else {
-              setTimeout(restoreScroll, 0)
-            }
+          const placeEditorAboveComposer = () => {
+            if (disposed) return
+            const shell = shellRef.current
+            if (shell === null || shell === undefined) return
+            const scroller = shell.closest?.('[data-conversation-scroll]')
+            if (scroller === null || scroller === undefined
+              || typeof scroller.getBoundingClientRect !== 'function') return
+            const conversation = shell.closest?.('[data-conversation-session]')
+            const composer = conversation?.querySelector?.('[data-composer-seat]')
+            const rootRect = root.getBoundingClientRect()
+            const shellRect = shell.getBoundingClientRect()
+            const editorBottom = Math.max(rootRect.bottom, shellRect.bottom)
+            const scrollerRect = scroller.getBoundingClientRect()
+            const composerTop = composer?.getBoundingClientRect?.().top
+            const visibleBottom = Math.min(scrollerRect.bottom,
+              Number.isFinite(composerTop) ? composerTop : scrollerRect.bottom)
+            const delta = editorBottom - (visibleBottom - 12)
+            if (Math.abs(delta) > 0.5) scroller.scrollTop += delta
+          }
+          placeEditorAboveComposer()
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => requestAnimationFrame(placeEditorAboveComposer))
+          } else {
+            setTimeout(placeEditorAboveComposer, 0)
           }
         }
         attach()
