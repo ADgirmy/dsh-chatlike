@@ -1699,6 +1699,17 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return parseExchangeRecord(next)
   }
 
+  async function reparentBranch2Children(table, sessionId, oldBranch2Id, newBranch2Id) {
+    for (const entry of exchangeEntriesForSession(table, sessionId)) {
+      if (entry.record.parentBranch2Id !== oldBranch2Id) continue
+      await table.put(entry.key, parseExchangeRecord({
+        ...entry.record,
+        parentBranch2Id: newBranch2Id,
+        updatedAt: Date.now(),
+      }))
+    }
+  }
+
   function childExchangeOf(entries, branch2Id) {
     let found
     for (const entry of entries) {
@@ -3510,6 +3521,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         nodes,
         index,
       })
+      if (overwriteEditedBranch2Id !== undefined && overwriteEditedNewBranch2Id !== undefined) {
+        await reparentBranch2Children(
+          table, sessionId, overwriteEditedBranch2Id, overwriteEditedNewBranch2Id,
+        )
+      }
       const branchSync = await syncDescendantsLocked({
         sessionId,
         agent,
@@ -4636,6 +4652,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         nodes,
         index,
       })
+      if (overwriteOldBranch2Id !== undefined && overwriteNewBranch2Id !== undefined) {
+        await reparentBranch2Children(table, sessionId, overwriteOldBranch2Id, overwriteNewBranch2Id)
+      }
       const branchSync = await syncDescendantsLocked({
         sessionId,
         agent,
@@ -4964,14 +4983,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         // The normal continuation path first saves the old text as a sibling.
         // Retire that sibling before returning the pending state so the visible
         // answer keeps its old version number for the whole continuation.
-        for (const item of exchangeEntriesForSession(table, sessionId)) {
-          if (item.record.parentBranch2Id !== branchStart.previousBranch2Id) continue
-          await table.put(item.key, parseExchangeRecord({
-            ...item.record,
-            parentBranch2Id: branchStart.branch2Id,
-            updatedAt: Date.now(),
-          }))
-        }
+        await reparentBranch2Children(
+          table, sessionId, branchStart.previousBranch2Id, branchStart.branch2Id,
+        )
         branchStart.record = moveNewBranch2IntoOldSlot(
           branchStart.record, branchStart.previousBranch2Id, branchStart.branch2Id,
         )

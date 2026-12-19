@@ -137,6 +137,33 @@ function fixtureEventsWithStoppedReply() {
   ]
 }
 
+function fixtureEventsWithStoppedReplyAndTail() {
+  return [
+    ...fixtureEventsWithStoppedReply(),
+    event(19, 'turn/start', { turn: 4 }),
+    event(20, 'step/start', { turn: 4, step: 1 }),
+    event(21, 'user/message', {
+      id: 'u4',
+      role: 'user',
+      content: [{ type: 'text', text: 'fourth prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(22, 'assistant/message', {
+      turn: 4,
+      step: 1,
+      message: {
+        id: 'a4',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'fourth answer' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(23, 'step/end', { turn: 4, step: 1 }),
+    event(24, 'turn/end', { turn: 4, reason: { kind: 'completed' } }),
+  ]
+}
+
 function fixtureEventsWithStoppedTextReply() {
   const events = fixtureEventsWithStoppedReply()
   const assistant = events.find(item => item.seq === 16)
@@ -1508,6 +1535,7 @@ test('editModelOverwrite keeps the normal edit path, removes the old branch, and
   assert.deepEqual(originalBranch2.branch2, { index: 1, total: 1 })
   const recordBefore = harness.records.get('s1:3')
   const oldBranch = structuredClone(recordBefore.branch1s[0].branch2s[0])
+  assert.equal(harness.records.get('s1:9').parentBranch2Id, oldBranch.id)
 
   const result = await post(harness, 'edit', {
     sessionId: 's1',
@@ -1531,10 +1559,16 @@ test('editModelOverwrite keeps the normal edit path, removes the old branch, and
   assert.equal(newBranch.kind, 'edit')
   assert.equal(newBranch.text, 'rewritten first answer')
   assert.equal(record.branch1s[0].activeBranch2Id, newBranch.id)
+  const childRecord = [...harness.records.values()]
+    .find(entry => entry.branch1s.some(branch1 => branch1.text === 'second prompt'))
+  assert.ok(childRecord)
+  assert.equal(childRecord.parentBranch2Id, newBranch.id)
+  assert.equal(Object.values(result.json.state.messages)
+    .some(message => message.role === 'assistant' && message.text === 'second answer'), true)
   const derived = harness.sourceSession.deriveMessages()
-  assert.equal(
-    derived.filter(message => message.role === 'assistant').map(message => message.content.at(-1).text)[0],
-    'rewritten first answer',
+  assert.deepEqual(
+    derived.filter(message => message.role === 'assistant').map(message => message.content.at(-1).text),
+    ['rewritten first answer', 'second answer'],
   )
 })
 
@@ -2966,6 +3000,40 @@ test('continueOverwrite overwrites an unfinished reply through the normal comple
     { type: 'text', text: 'new answer' },
   ])
   assert.ok(Object.values(finished.json.messages).some(message => message.role === 'assistant' && message.text === 'new answer'))
+})
+
+test('continueOverwrite moves an unfinished reply’s children onto the completed continuation', async () => {
+  const harness = createHarness({
+    events: fixtureEventsWithStoppedReplyAndTail(),
+    config: { continueOverwrite: true },
+    llm: () => (async function* chunks() {
+      yield { type: 'reasoning-delta', index: 0, text: ' more thinking' }
+      yield { type: 'text-delta', index: 1, text: 'new answer' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const before = await getState(harness, 's1')
+  assert.equal(before.json.messages.u3.unfinished, true)
+  const oldBranch2 = structuredClone(harness.records.get('s1:15').branch1s[0].branch2s[0])
+  assert.equal(harness.records.get('s1:21').parentBranch2Id, oldBranch2.id)
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'u3' })
+  assert.equal(started.status, 200, JSON.stringify(started.json))
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  const record = harness.records.get('s1:15')
+  assert.equal(record.branch1s[0].branch2s.length, 1)
+  const branch2 = record.branch1s[0].branch2s[0]
+  assert.notEqual(branch2.id, oldBranch2.id)
+  assert.equal(branch2.kind, 'continue')
+  const childRecord = [...harness.records.values()]
+    .find(entry => entry.branch1s.some(branch1 => branch1.text === 'fourth prompt'))
+  assert.ok(childRecord)
+  assert.equal(childRecord.parentBranch2Id, branch2.id)
+  const derived = harness.sourceSession.deriveMessages()
+  assert.ok(derived.some(message => message.role === 'assistant'
+    && message.content.some(block => block.type === 'text' && block.text === 'new answer')))
+  assert.ok(derived.some(message => message.role === 'assistant'
+    && message.content.some(block => block.type === 'text' && block.text === 'fourth answer')))
 })
 
 test('continue sends all content blocks, drops only unresolved tool calls, and carries completed tool results', async () => {
