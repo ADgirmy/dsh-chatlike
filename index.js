@@ -4632,7 +4632,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * when generation starts or ends.
    */
   async function beginContinuationBranch({
-    sessionId, agent, table, previous, key, prompt, closing, sourceContent, nodes, index,
+    sessionId, agent, table, previous, key, prompt, closing, sourceContent, nodes, index, overwrite = false,
   }) {
     const promptText = contentForRole(prompt).text
     const closingContent = contentForRole(closing).content
@@ -4670,9 +4670,16 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       session: agent.session, table, key, previous, next: record, prompt, closing, promptText, assistantText,
       nodes, index,
     })
-    // Descendants remain on the displayed continuation branch. They are still
-    // visible after it, so moving them to the old-content copy would make the
-    // saved branch ownership disagree with the visible conversation.
+    if (overwrite !== true) {
+      for (const entry of exchangeEntriesForSession(table, sessionId)) {
+        if (entry.record.parentBranch2Id !== active.id) continue
+        await table.put(entry.key, parseExchangeRecord({
+          ...entry.record,
+          parentBranch2Id: previousBranch2Id,
+          updatedAt: Date.now(),
+        }))
+      }
+    }
     const syncedBranch1 = activeBranch1Of(record)
     const syncedBranch2 = activeBranch2Of(syncedBranch1)
     if (syncedBranch1 === undefined || syncedBranch2 === undefined) {
@@ -4914,7 +4921,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const overwriteContinuation = readPluginSetting('continueOverwrite') === true
       const branchStart = legacyContinuationReplay ? undefined : await beginContinuationBranch({
         sessionId, agent, table, previous, key: previousKey, prompt, closing: target,
-        sourceContent: continuationSource, nodes, index,
+        sourceContent: continuationSource, nodes, index, overwrite: overwriteContinuation,
       })
       if (branchStart !== undefined && overwriteContinuation) {
         // The normal continuation path first saves the old text as a sibling.

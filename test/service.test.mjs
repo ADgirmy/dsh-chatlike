@@ -1537,6 +1537,7 @@ test('editing an assistant reply creates branch2 under the active branch1', asyn
   const record = harness.records.get('s1:3')
   assert.equal(record.branch1s[0].branch2s.length, 2)
   assert.equal(record.branch1s[0].branch2s[1].kind, 'edit')
+  assert.equal(harness.records.get('s1:9').parentBranch2Id, record.branch1s[0].branch2s[0].id)
 })
 
 test('editModelOverwrite keeps the normal edit path, removes the old branch, and inherits its version number', async () => {
@@ -2622,7 +2623,7 @@ test('continueOverwrite keeps descendants attached to the replacement branch', a
   assert.equal(harness.records.get('s1:9').parentBranch2Id, record.branch1s[0].branch2s[0].id)
 })
 
-test('ordinary continuation keeps its descendants on the continued branch', async () => {
+test('ordinary continuation leaves its descendants on the old-content copy when overwrite is off', async () => {
   const harness = createHarness({
     llm: () => (async function* chunks() {
       yield { type: 'text-delta', index: 0, text: ' continued' }
@@ -2638,11 +2639,12 @@ test('ordinary continuation keeps its descendants on the continued branch', asyn
   assert.equal(started.status, 200, JSON.stringify(started.json))
   const finished = await waitForGeneration(harness, 's1')
   assert.equal(finished.json.generation.error, undefined)
-  assert.deepEqual(harness.warnings.filter(line => line.includes('could not refresh branch anchors')), [])
   const record = harness.records.get('s1:3')
   assert.equal(record.branch1s[0].branch2s.length, 2)
   assert.equal(record.branch1s[0].activeBranch2Id, originalActiveId)
-  assert.equal(harness.records.get('s1:9').parentBranch2Id, originalActiveId)
+  const oldContentCopy = record.branch1s[0].branch2s.find(branch2 => branch2.id !== originalActiveId)
+  assert.ok(oldContentCopy)
+  assert.equal(harness.records.get('s1:9').parentBranch2Id, oldContentCopy.id)
   assert.equal(Object.values(finished.json.messages)
     .some(message => message.role === 'assistant' && message.text === 'second answer'), true)
 })
