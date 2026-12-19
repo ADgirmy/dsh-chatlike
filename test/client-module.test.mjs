@@ -97,6 +97,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   const en = dictionaries.get('en')
   const zh = dictionaries.get('zh')
   assert.equal(en['action.edit'], 'Edit')
+  assert.equal(en['hidden.badge'], 'Hidden')
+  assert.equal(zh['hidden.badge'], '隐藏')
   assert.equal(en['tree.tab'], 'Tree')
   assert.equal(zh['tree.tab'], '树')
   assert.equal(en['tree.textMore'], 'Expand')
@@ -206,6 +208,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('.dshcl-actions{display:inline-flex;align-items:center;gap:8px}'))
   assert.ok(source.includes('.dshcl-icon-btn[aria-disabled="true"][data-dshcl-silent-disabled="true"]{opacity:1}'))
   assert.ok(source.includes("'data-dshcl-silent-disabled'"))
+  assert.ok(source.includes('[data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}'))
   assert.equal(source.includes('const scopes = roots.length > 0 ? roots : [document]'), false)
   assert.ok(source.includes('for (const scope of roots) {'))
   assert.ok(source.includes('.dshcl-icon svg{width:calc(18px + var(--dsh-content-font-delta,0px))'))
@@ -1335,8 +1338,8 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
     get: () => ({
       writable: true, busy: false, pending: null, generation: null, error: null,
       hiddenTurns: [3, 4], messages: {
-        u1: { role: 'user', turn: 1, text: 'first prompt' },
-        a1: { role: 'assistant', turn: 1, text: 'first answer' },
+        u1: { role: 'user', turn: 1, text: 'first prompt', hidden: true },
+        a1: { role: 'assistant', turn: 1, text: 'first answer', hidden: true },
         u2: { role: 'user', turn: 2, text: 'second prompt' },
       },
     }),
@@ -1372,9 +1375,16 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
     .map(child => `${child.getAttribute('data-chat-turn')}:${child.getAttribute('data-chat-flow-kind')}`)
   assert.deepEqual(revealed, ['2:user', '2:turn-tail'])
   assert.equal(root.children.find(child => child.getAttribute('data-chat-turn') === '3').hidden, true)
+  assert.equal(root.children
+    .filter(child => child.getAttribute('data-chat-turn') === '1')
+    .every(child => child.getAttribute('data-dshcl-model-hidden') === '1'), true)
+  assert.equal(root.children
+    .filter(child => child.getAttribute('data-chat-turn') === '2')
+    .some(child => child.getAttribute('data-dshcl-model-hidden') === '1'), false)
   for (const cleanup of cleanups.splice(0)) cleanup()
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-reveal')), false)
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-hidden')), false)
+  assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-model-hidden')), false)
 })
 
 test('turn-tail fallback finds the numeric turn and switches unfinished reply versions', async () => {

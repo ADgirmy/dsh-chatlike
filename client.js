@@ -481,7 +481,7 @@ window.__ModuleLoader__.load({
       'action.viewInTree': 'View in tree',
       'action.hideTurn': 'Hide',
       'action.showTurn': 'Show',
-      'hidden.badge': 'Hidden from model',
+      'hidden.badge': 'Hidden',
       'unfinished.badge': 'Unfinished',
       'action.deleteTurn': 'Delete',
     'branch.previous': 'Previous',
@@ -835,7 +835,7 @@ window.__ModuleLoader__.load({
       'action.viewInTree': '在树中查看',
       'action.hideTurn': '隐藏',
       'action.showTurn': '显示',
-      'hidden.badge': '已对模型隐藏',
+      'hidden.badge': '隐藏',
       'unfinished.badge': '未完成',
       'action.deleteTurn': '删除',
     'branch.previous': '上一个',
@@ -1181,6 +1181,7 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 [data-dshcl-hidden="1"]{display:none!important}
+[data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}
 /* DSH's built-in history pager can leave a materialized Chatlike path half reloaded. */
 html:not([data-dshcl-ui-visible="0"]) [data-chat-history]{display:none!important}
 html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] .dshcl-notice{display:none!important}
@@ -7051,6 +7052,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           .map(message => message.turn),
       )].sort((left, right) => left - right)
       const visibleTurnKey = visibleTurnNumbers.join(',')
+      const modelHiddenTurns = [...new Set(
+        Object.values(state.messages ?? {})
+          .filter(message => message?.hidden === true && Number.isInteger(message?.turn))
+          .map(message => message.turn),
+      )].sort((left, right) => left - right)
+      const modelHiddenKey = modelHiddenTurns.join(',')
       const lastError = useRef(null)
       const errorNoticeId = useRef(null)
       const lastGenerationError = useRef(null)
@@ -7210,8 +7217,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const hiddenKey = `${state.hiddenTurns.join(',')}:${branchSwitchKeepTurns === null ? '' : [...branchSwitchKeepTurns].sort((a, b) => a - b).join(',')}`
       useLayoutEffect(() => {
         if (typeof document === 'undefined') return undefined
-        if (state.hiddenTurns.length === 0 && branchSwitchKeepTurns === null) return undefined
+        if (state.hiddenTurns.length === 0 && branchSwitchKeepTurns === null
+          && modelHiddenTurns.length === 0) return undefined
         const hidden = new Set(state.hiddenTurns)
+        const modelHidden = new Set(modelHiddenTurns)
         const isHiddenTurn = branchSwitchKeepTurns !== null
           ? turn => !branchSwitchKeepTurns.has(turn)
           : turn => hidden.has(turn)
@@ -7239,6 +7248,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               if (row.hasAttribute('data-chat-group-key')) continue
               const turn = Number(row.getAttribute('data-chat-turn'))
               markElement(row, Number.isFinite(turn) && isHiddenTurn(turn))
+              if (Number.isFinite(turn) && modelHidden.has(turn)) {
+                row.setAttribute('data-dshcl-model-hidden', '1')
+              } else {
+                row.removeAttribute('data-dshcl-model-hidden')
+              }
             }
             for (const running of root.querySelectorAll('[data-chat-running]')) {
               markElement(running, branchSwitchKeepTurns !== null)
@@ -7342,9 +7356,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               marker.hidden = marker.getAttribute('data-dshcl-was-hidden') === '1'
               marker.removeAttribute('data-dshcl-was-hidden')
             }
+            for (const marker of root.querySelectorAll('[data-chat-turn]')) {
+              marker.removeAttribute('data-dshcl-model-hidden')
+            }
           }
         }
-      }, [sessionId, hiddenKey])
+      }, [sessionId, hiddenKey, modelHiddenKey])
 
       useLayoutEffect(() => {
         const hidden = new Set(Array.isArray(state.hiddenTurns) ? state.hiddenTurns : [])

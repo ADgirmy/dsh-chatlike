@@ -21,7 +21,7 @@ Chatlike 的操作都在 DSH 的消息操作栏中：悬停或聚焦用户消息
 - 模型回复：编辑、重新生成、续写、隐藏／显示、删除、分享、在树中查看。
 - 顶部视图为「对话｜树｜轨迹」；「轨迹」仍取决于 DSH 开发者工具设置。
 - 只有一个版本时不显示 `‹ 1/N ›`；不可用按钮会变淡并说明原因。
-- 当前版本隐藏后显示「已对模型隐藏」；没有可读正文的停止／错误尝试显示「未完成」。
+- 当前版本隐藏后显示「隐藏」，消息正文同步变灰；没有可读正文的停止／错误尝试显示「未完成」。
 
 ## 安装
 
@@ -141,7 +141,7 @@ Chatlike adds controls to DSH's message action rows. Hover or focus a user messa
 - Model reply: edit, regenerate, continue, hide/show, delete, share, and view in tree.
 - The top views are **Chat | Tree | Trajectory**; Trajectory still depends on DSH developer tools.
 - A `‹ 1/N ›` switcher appears only when there is more than one version. Unavailable buttons fade and explain why.
-- A hidden current version shows **Hidden from model**; a stopped or errored attempt with no readable text shows **Unfinished**.
+- A hidden current version shows **Hidden** and its message body is grayed out; a stopped or errored attempt with no readable text shows **Unfinished**.
 
 ## Install
 
