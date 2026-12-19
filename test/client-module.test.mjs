@@ -1950,7 +1950,11 @@ test('client edits can request automatic regeneration and expose start failures'
   assert.equal(controller.get().branchSwitchPending, false)
   assert.equal(Object.prototype.hasOwnProperty.call(requests.at(-1).body, 'regenerate'), false)
 
-  const deleted = await controller.deleteTurn(1, 'subtree')
+  const deleting = controller.deleteTurn(1, 'subtree')
+  assert.equal(controller.get().pending.kind, 'delete')
+  assert.equal(controller.get().branchSwitchPending, true)
+  const deleted = await deleting
+  assert.equal(controller.get().branchSwitchPending, false)
   assert.equal(deleted.mode, 'subtree')
   assert.deepEqual(requests.at(-1).body, { sessionId: 'session-x', turn: 1, mode: 'subtree' })
 })

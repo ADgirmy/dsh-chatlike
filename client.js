@@ -3414,7 +3414,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       function deleteTurn(turn, mode = 'only') {
-        return applyMutation('/delete', { turn, mode }, { kind: 'delete', turn, mode })
+        // Deleting a version can replay descendants through the same live
+        // path-switch used by branch selection. Mark the replay window so
+        // incoming rows stay hidden until the authoritative state arrives.
+        return applyMutation(
+          '/delete',
+          { turn, mode },
+          { kind: 'delete', turn, mode },
+          { hideFromTurn: turn },
+        )
       }
 
       function setHidden(turn, hidden) {
