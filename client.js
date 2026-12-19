@@ -9157,18 +9157,38 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           })
         }
         measure()
+        let frame = 0
+        let lastWidth = treePaneRef.current === null ? null : treePaneRef.current.clientWidth
+        const scheduleFrame = typeof requestAnimationFrame === 'function'
+          ? requestAnimationFrame : callback => setTimeout(callback, 0)
+        const cancelFrame = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout
+        const scheduleMeasure = () => {
+          if (frame !== 0) return
+          frame = scheduleFrame(() => {
+            frame = 0
+            const pane = treePaneRef.current
+            const width = pane === null ? null : pane.clientWidth
+            if (width === lastWidth) return
+            lastWidth = width
+            measure()
+          })
+        }
         let observer = null
         if (typeof ResizeObserver === 'function' && treePaneRef.current !== null) {
-          observer = new ResizeObserver(measure)
+          observer = new ResizeObserver(scheduleMeasure)
           observer.observe(treePaneRef.current)
         }
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
-          return () => { if (observer !== null) observer.disconnect() }
+          return () => {
+            if (observer !== null) observer.disconnect()
+            if (frame !== 0) cancelFrame(frame)
+          }
         }
-        window.addEventListener('resize', measure)
+        window.addEventListener('resize', scheduleMeasure)
         return () => {
-          window.removeEventListener('resize', measure)
+          window.removeEventListener('resize', scheduleMeasure)
           if (observer !== null) observer.disconnect()
+          if (frame !== 0) cancelFrame(frame)
         }
       }, [tree, collapsed, expandedTexts, selectedId])
 
