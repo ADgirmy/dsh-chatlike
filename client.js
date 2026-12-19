@@ -5351,6 +5351,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         let field
         let hiddenSiblings = []
         let editor = null
+        let alignObserver = null
+        let alignTimer = null
         let tries = 0
         const onEditorKeyDown = (event) => {
           if (event.isComposing) return
@@ -5596,11 +5598,32 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           } else {
             setTimeout(placeEditorAboveComposer, 0)
           }
+          // formatState is refreshed right after Tiptap mounts, but React
+          // applies that state update after this effect. Toolbars that depend
+          // on the current block/table (and the bottom action row height) can
+          // therefore grow a few frames later. Watch that short settling
+          // window and realign as soon as the final toolbar layout exists.
+          if (typeof ResizeObserver === 'function') {
+            const watched = [root, shell, shell.closest?.('[data-clock]'),
+              shell.closest?.('[data-turn-tail]'), root.closest?.('[data-chat-node-key]')]
+            alignObserver = new ResizeObserver(() => placeEditorAboveComposer())
+            for (const target of new Set(watched)) {
+              if (target !== null && target !== undefined) alignObserver.observe(target)
+            }
+            clearTimeout(alignTimer)
+            alignTimer = setTimeout(() => {
+              if (alignObserver !== null) alignObserver.disconnect()
+              alignObserver = null
+              alignTimer = null
+            }, 800)
+          }
         }
         attach()
         return () => {
           disposed = true
           if (timer !== undefined) clearTimeout(timer)
+          if (alignObserver !== null) alignObserver.disconnect()
+          if (alignTimer !== null) clearTimeout(alignTimer)
           if (editor !== null) {
             try { editor.destroy() } catch { /* already detached */ }
             editor = null
