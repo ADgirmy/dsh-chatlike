@@ -6961,6 +6961,26 @@ test('streaming scroll follows content with smooth bounded acceleration and yiel
   const plugin = loaded.factory(() => reactStub())
   const createStreamingScrollFollower = plugin.__chatlikeEditor.createStreamingScrollFollower
   assert.equal(typeof createStreamingScrollFollower, 'function')
+  const lowerUiReady = plugin.__chatlikeEditor.streamingScrollLowerUiReady
+  assert.equal(typeof lowerUiReady, 'function')
+  let lowerUiRunning = true
+  const lowerUiScope = {
+    querySelector(selector) {
+      return selector === '[data-chat-running]' && lowerUiRunning ? {} : null
+    },
+  }
+  const lowerUiScroller = {
+    closest(selector) {
+      return selector === '[data-conversation-session]' ? lowerUiScope : null
+    },
+  }
+  assert.equal(lowerUiReady(lowerUiScroller), false,
+    'the completion hold waits while the turn running status is still present')
+  lowerUiRunning = false
+  assert.equal(lowerUiReady(lowerUiScroller), true,
+    'the completion hold is ready once the turn actions replace the running status')
+  assert.ok(source.includes('completionReady: () => streamingScrollLowerUiReady(scroller)'),
+    'the streaming animation installs the lower-UI completion gate')
 
   let currentTime = 1000
   let nextFrameId = 0
@@ -7268,6 +7288,46 @@ test('streaming scroll follows content with smooth bounded acceleration and yiel
   assert.equal(seenScrolls, seenBefore + 1)
   controller.dispose()
   assert.equal(disposed, 1)
+
+  const gatedScroller = new FakeScrollElement()
+  gatedScroller.scrollTop = 500
+  gatedScroller.closest = selector => (
+    selector === '[data-conversation-session]' ? mainFollowScope : null
+  )
+  let completionReady = false
+  let gatedDisposed = 0
+  const gatedController = createStreamingScrollFollower({}, windowRef, gatedScroller, {
+    active: true,
+    completionReady: () => completionReady,
+    onDispose: () => { gatedDisposed += 1 },
+  })
+  assert.ok(gatedController)
+  gatedScroller.scrollHeight = 1040
+  gatedScroller.scrollTop = 540
+  assert.equal(frames.size, 1, 'the initial growth starts the follow animation')
+  gatedController.setActive(false)
+  for (let index = 0; index < 80; index += 1) runFrame(currentTime + 16)
+  assert.equal(gatedScroller.scrollTop, 540, 'the final follow animation completes')
+  assert.equal(gatedDisposed, 0, 'the follower waits for the lower UI before finishing')
+  assert.ok(Object.getOwnPropertyDescriptor(gatedScroller, 'scrollTop'),
+    'the follower remains installed while the lower UI is pending')
+  for (let index = 0; index < 40; index += 1) runFrame(currentTime + 16)
+  assert.equal(gatedDisposed, 0,
+    'the lower-UI wait is not cut off by the ordinary completion window')
+  gatedScroller.scrollHeight += 60
+  const lowerUiFloor = gatedScroller.scrollHeight - gatedScroller.clientHeight
+  completionReady = true
+  runFrame(currentTime + 16)
+  assert.equal(frames.size, 1, 'late lower-UI growth starts a smooth follow animation')
+  assert.equal(gatedScroller.scrollTop, 540,
+    'late lower-UI growth is not applied as a jump')
+  runFrame(currentTime + 16)
+  assert.ok(gatedScroller.scrollTop > 540 && gatedScroller.scrollTop < lowerUiFloor,
+    'late lower-UI growth moves gradually')
+  finishAnimation()
+  assert.equal(gatedScroller.scrollTop, lowerUiFloor)
+  assert.equal(gatedDisposed, 1,
+    'the follower finishes after the lower UI is loaded and stops growing')
 
   const markerScroller = new FakeScrollElement()
   markerScroller.scrollTop = 500

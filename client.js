@@ -3272,6 +3272,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const intent = followIntent()
         return intent === null ? nearBottom(top, floor) : intent
       }
+      // Keep the follower installed until the completion UI has mounted (for
+      // example, DSH replacing its running status with the turn's actions row),
+      // then wait for the quiet settle window before releasing scroll ownership.
+      const completionReady = typeof options.completionReady === 'function'
+        ? () => {
+            try {
+              return options.completionReady() === true
+            } catch {
+              return true
+            }
+          }
+        : () => true
       let active = options.active !== false
       let following = false
       let frame = null
@@ -3434,7 +3446,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (!startScrollAnimation(floor, time)) finish()
           return
         }
-        if (time >= completionHoldUntil) {
+        if (!completionReady()) {
+          completionHoldUntil = 0
+        } else if (completionHoldUntil === 0) {
+          completionHoldUntil = time + STREAM_SCROLL_SETTLE_HOLD_MS
+        }
+        if (completionHoldUntil !== 0 && time >= completionHoldUntil) {
           holding = false
           completionHoldUntil = 0
           finish()
@@ -3857,6 +3874,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (following) maybeScroll()
 
       return { setActive, wake, dispose: finish }
+    }
+
+    function streamingScrollLowerUiReady(scroller) {
+      const scope = typeof scroller?.closest === 'function'
+        ? (scroller.closest('[data-conversation-session]') ?? scroller)
+        : scroller
+      if (scope === null || scope === undefined || typeof scope.querySelector !== 'function') return true
+      // DSH keeps its running status in the turn's slot, including while it
+      // holds that slot for the completed actions row. The actions row (and the
+      // Chatlike buttons inside it) is the lower UI; waiting for the status to
+      // disappear keeps the smooth follow animation alive through that mount.
+      return scope.querySelector('[data-chat-running]') === null
     }
 
     function createStreamingTextAnimation(doc, win, preferences, options = {}) {
@@ -4434,6 +4463,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         let follower = null
         follower = createStreamingScrollFollower(doc, win, scroller, {
           active: true,
+          completionReady: () => streamingScrollLowerUiReady(scroller),
           onDispose: (target) => {
             if (scrollFollowers.get(target) === follower) scrollFollowers.delete(target)
           },
@@ -13553,6 +13583,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         findChatNodeKey, findChatUserNode,
         createStreamingTextAnimation,
         createStreamingScrollFollower,
+        streamingScrollLowerUiReady,
         reconcileContinuationChildren,
         uiPreferences,
       },
