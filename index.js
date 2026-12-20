@@ -987,7 +987,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
             maskedTurns,
           })
           try {
-            agent.session.append('user/message', carrier, {
+            appendSurfaceReplacement(agent, 'user/message', carrier, {
               surfaceOp: {
                 op: 'replace',
                 startSeq: tail[0],
@@ -1935,8 +1935,17 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       sourceMeta.push({ record, branch1, branch2, sourceTurn, userSeq, assistantSeq, virtual })
     }
 
+    const carrierIntent = {
+      surfaceOp: {
+        op: 'replace',
+        startSeq: replacedSurface[0],
+        endSeq: replacedSurface[replacedSurface.length - 1],
+      },
+      sourceEventSeqs: replacedSurface,
+    }
+    const carrierReplacement = prepareSurfaceReplacement(agent, carrierIntent)
     const baseTurn = lastTurnOf(events) + 1
-    const startSeq = nextSeqOf(events) + 1
+    const startSeq = nextSeqOf(events) + 1 + (carrierReplacement.claim === undefined ? 0 : 1)
     const writes = buildReplayWrites({
       events,
       plan: { shadowed: sourceSeqs, promptSeq: -1, turn: 0 },
@@ -2087,22 +2096,25 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       }
     }
 
+    let carrierClaimEvent
     let carrierEvent
     try {
-      carrierEvent = agent.session.append('user/message', carrier, {
-        surfaceOp: {
-          op: 'replace',
-          startSeq: replacedSurface[0],
-          endSeq: replacedSurface[replacedSurface.length - 1],
-        },
-        sourceEventSeqs: replacedSurface,
-      })
+      const applied = appendPreparedSurfaceReplacement(
+        agent, 'user/message', carrier, carrierIntent, carrierReplacement,
+      )
+      carrierClaimEvent = applied.claim
+      carrierEvent = applied.replacement
+      if (carrierReplacement.claim !== undefined && applied.claim === undefined) {
+        // The claim could not be recorded; replay predictions included its seq.
+        shiftReplaySourceSeqs(writes, startSeq, -1)
+      }
     } catch (error) {
       throw new HttpError(503, 'branch-record-failed', `The session refused the path switch: ${errorText(error)}`)
     }
     const appended = writes.length > 0 ? appendReplayWrites(agent.session, writes) : []
     const allEvents = [
       ...events,
+      ...(carrierClaimEvent === undefined ? [] : [carrierClaimEvent]),
       ...(carrierEvent === undefined ? [] : [carrierEvent]),
       ...appended.map(item => item.event),
     ]
@@ -2497,6 +2509,79 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       appended.push({ write, event })
     }
     return appended
+  }
+
+  function surfaceShadowPriceClaim(agent, intent) {
+    const op = intent?.surfaceOp
+    const shadowedSeqs = intent?.sourceEventSeqs
+    if (op?.op !== 'replace' || !Array.isArray(shadowedSeqs) || shadowedSeqs.length === 0) {
+      return undefined
+    }
+    const meter = ctx.get('tokenMeter')
+    if (meter === undefined || meter === null || typeof meter.measure !== 'function') {
+      return undefined
+    }
+    try {
+      const measurement = meter.measure(agent.session)
+      const nodes = Array.isArray(measurement?.nodes) ? measurement.nodes : []
+      const startIndex = nodes.findIndex(node => node.seq === op.startSeq)
+      const endIndex = nodes.findIndex(node => node.seq === op.endSeq)
+      if (startIndex < 0 || endIndex < startIndex) return undefined
+      const range = nodes.slice(startIndex, endIndex + 1)
+      if (range.length !== shadowedSeqs.length
+        || range.some((node, index) => node.seq !== shadowedSeqs[index])) {
+        return undefined
+      }
+      let shadowedTokenCount = 0
+      for (const node of range) {
+        const tokens = Number(node.heuristicTokens)
+        if (!Number.isFinite(tokens) || tokens < 0) {
+          throw new Error('the token meter returned an invalid surface price')
+        }
+        shadowedTokenCount += tokens
+      }
+      return {
+        shadowedRange: { start: op.startSeq, end: op.endSeq },
+        shadowedSeqs: [...shadowedSeqs],
+        shadowedTokenCount,
+      }
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] could not price a surface replacement: ${errorText(error)}`)
+      return undefined
+    }
+  }
+
+  function prepareSurfaceReplacement(agent, intent) {
+    return { claim: surfaceShadowPriceClaim(agent, intent) }
+  }
+
+  function appendPreparedSurfaceReplacement(agent, type, data, intent, prepared) {
+    let claim
+    if (prepared?.claim !== undefined) {
+      try {
+        claim = agent.session.append('compaction/prune', prepared.claim)
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not record the surface shadow price: ${errorText(error)}`)
+      }
+    }
+    const replacement = agent.session.append(type, data, intent)
+    return { claim, replacement }
+  }
+
+  function appendSurfaceReplacement(agent, type, data, intent) {
+    return appendPreparedSurfaceReplacement(
+      agent, type, data, intent, prepareSurfaceReplacement(agent, intent),
+    )
+  }
+
+  function shiftReplaySourceSeqs(writes, fromSeq, delta) {
+    if (delta === 0) return
+    for (const write of writes) {
+      if (!Array.isArray(write.sourceEventSeqs)) continue
+      write.sourceEventSeqs = write.sourceEventSeqs.map(seq => (
+        typeof seq === 'number' && seq >= fromSeq ? seq + delta : seq
+      ))
+    }
   }
 
   function maxWriteTurn(writes) {
@@ -2965,11 +3050,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
               targetTurn: entry.plan.targetTurn,
               maskedTurns: [...maskedTurns],
             })
-            const appended = agent.session.append('user/message', carrier, {
+            const appended = appendSurfaceReplacement(agent, 'user/message', carrier, {
               surfaceOp: { op: 'replace', startSeq: hiddenNodes[0], endSeq: hiddenNodes[hiddenNodes.length - 1] },
               sourceEventSeqs: hiddenNodes,
             })
-            events.push(appended)
+            if (appended.claim !== undefined) events.push(appended.claim)
+            events.push(appended.replacement)
             nodes = surfaceNodesFor(ctx, sessionId, events)
           }
         }
@@ -4557,7 +4643,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         })
         let carrierSeq
         try {
-          const appended = agent.session.append('user/message', carrier, {
+          const appended = appendSurfaceReplacement(agent, 'user/message', carrier, {
             surfaceOp: {
               op: 'replace',
               startSeq: shadowed[0],
@@ -4565,7 +4651,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
             },
             sourceEventSeqs: shadowed,
           })
-          carrierSeq = appended.seq
+          carrierSeq = appended.replacement.seq
         } catch (error) {
           await appendNativeOperationSettlement(agent.session, operationId, 'aborted')
           if (typeof runtime.flush === 'function') {
@@ -5223,10 +5309,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   function appendDeleteCarrier(agent, plan) {
     const carrier = deleteTurnsCarrier(plan.deletedTurns, randomUUID())
     try {
-      return agent.session.append('user/message', carrier, {
+      return appendSurfaceReplacement(agent, 'user/message', carrier, {
         surfaceOp: { op: 'replace', startSeq: plan.startSeq, endSeq: plan.endSeq },
         sourceEventSeqs: plan.shadowedSeqs,
-      })
+      }).replacement
     } catch (error) {
       throw new HttpError(500, 'delete-failed', `The session refused the delete carrier: ${errorText(error)}`)
     }

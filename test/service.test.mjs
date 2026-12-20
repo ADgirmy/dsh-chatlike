@@ -285,6 +285,43 @@ function fixtureEventsWithToolTurn() {
   ]
 }
 
+function fixtureEventsWithToolDescendant() {
+  const events = fixtureEvents()
+  const head = events.filter(item => item.seq <= 9)
+  const tail = events
+    .filter(item => item.seq >= 10)
+    .map(item => ({ ...item, seq: item.seq + 3, time: item.time + 3 }))
+  return [
+    ...head,
+    event(10, 'assistant/message', {
+      turn: 2,
+      step: 1,
+      message: {
+        id: 'call-answer-2',
+        role: 'assistant',
+        content: [{ type: 'tool-call', id: 'desc-call', name: 'read', input: {} }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(11, 'tool/call', {
+      turn: 2, step: 1, callId: 'desc-call', name: 'read', arguments: '{}',
+    }),
+    event(12, 'tool/result', {
+      turn: 2,
+      step: 1,
+      message: {
+        id: 'desc-result',
+        role: 'tool',
+        content: [{ type: 'text', text: 'descendant tool secret' }],
+        source: { kind: 'tool', callId: 'desc-call', name: 'read' },
+        toolCallId: 'desc-call',
+      },
+    }, { surfaceOp: 'append' }),
+    ...tail,
+  ]
+}
+
 function appendConversationTurn(session, input) {
   const turn = Math.max(input.turn, maxTurnOf(indexEvents(session.events)) + 1)
   session.append('turn/start', { turn })
@@ -694,6 +731,7 @@ function createHarness(options = {}) {
         return llmFactory(request)
       },
     },
+    ...(options.tokenMeter === undefined ? {} : { tokenMeter: options.tokenMeter }),
     ...(options.deepseekAuth === undefined ? {} : { deepseekAuth: options.deepseekAuth }),
     agentDefaultModel: { currentSelection: () => sourceSelection },
   }
@@ -1523,6 +1561,114 @@ test('editing a user prompt creates branch1 and keeps the reply as branch2', asy
   ])
   const turn2 = harness.records.get('s1:9')
   assert.equal(turn2.parentBranch2Id, record.branch1s[0].activeBranch2Id)
+})
+
+test('editing a prompt records a shadow-price claim for DSH context accounting', async () => {
+  const measured = []
+  const tokenMeter = {
+    measure(session) {
+      const nodes = session.surface.nodes.map(seq => ({
+        seq,
+        heuristicTokens: (seq + 1) * 3,
+      }))
+      measured.push(nodes)
+      return { nodes }
+    },
+  }
+  const harness = createHarness({ tokenMeter })
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'edited first prompt',
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.state.messages.u1.text, 'edited first prompt')
+  assert.equal(result.json.state.messages.a1.text, 'first answer')
+  assert.equal(result.json.state.messages.u2, undefined)
+  const events = harness.sourceSession.events
+  const carrier = events.find(item => (
+    item.type === 'user/message'
+    && item.surfaceOp?.op === 'replace'
+    && item.data?.source?.op === 'switch-path'
+  ))
+  assert.ok(carrier)
+  const carrierIndex = events.indexOf(carrier)
+  assert.ok(carrierIndex > 0)
+  const claim = events[carrierIndex - 1]
+  assert.equal(claim.type, 'compaction/prune')
+  assert.deepEqual(claim.data.shadowedRange, {
+    start: carrier.surfaceOp.startSeq,
+    end: carrier.surfaceOp.endSeq,
+  })
+  assert.deepEqual(claim.data.shadowedSeqs, carrier.sourceEventSeqs)
+  assert.equal(
+    claim.data.shadowedTokenCount,
+    carrier.sourceEventSeqs.reduce((sum, seq) => sum + ((seq + 1) * 3), 0),
+  )
+  assert.ok(measured.length > 0)
+  for (const replacement of events.filter(item => item.surfaceOp?.op === 'replace')) {
+    const index = events.indexOf(replacement)
+    assert.equal(events[index - 1]?.type, 'compaction/prune',
+      'every branch surface replacement is immediately preceded by its shadow price')
+  }
+})
+
+test('native regeneration records a shadow-price claim for its surface mask', async () => {
+  const tokenMeter = {
+    measure(session) {
+      return {
+        nodes: session.surface.nodes.map(seq => ({ seq, heuristicTokens: seq + 1 })),
+      }
+    },
+  }
+  const harness = createHarness({ native: true, tokenMeter })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(started.status, 200)
+  await waitForGeneration(harness, 's1')
+  const events = harness.sourceSession.events
+  const carrier = events.find(item => (
+    item.type === 'user/message'
+    && item.surfaceOp?.op === 'replace'
+    && item.data?.source?.op === 'regenerate-turn'
+  ))
+  assert.ok(carrier)
+  const carrierIndex = events.indexOf(carrier)
+  const claim = events[carrierIndex - 1]
+  assert.equal(claim?.type, 'compaction/prune')
+  assert.deepEqual(claim.data.shadowedRange, {
+    start: carrier.surfaceOp.startSeq,
+    end: carrier.surfaceOp.endSeq,
+  })
+  assert.deepEqual(claim.data.shadowedSeqs, carrier.sourceEventSeqs)
+  assert.equal(
+    claim.data.shadowedTokenCount,
+    carrier.sourceEventSeqs.reduce((sum, seq) => sum + (seq + 1), 0),
+  )
+})
+
+test('path switching falls back cleanly when a shadow-price claim is rejected', async () => {
+  const tokenMeter = {
+    measure(session) {
+      return {
+        nodes: session.surface.nodes.map(seq => ({ seq, heuristicTokens: seq + 1 })),
+      }
+    },
+  }
+  const harness = createHarness({ tokenMeter })
+  const originalAppend = harness.sourceSession.append
+  harness.sourceSession.append = function appendWithRejectedClaim(type, data, intent) {
+    if (type === 'compaction/prune') throw new Error('shadow-price claims are not supported')
+    return originalAppend.call(this, type, data, intent)
+  }
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'edited first prompt',
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.state.messages.u1.text, 'edited first prompt')
+  assert.equal(harness.sourceSession.events.some(item => item.type === 'compaction/prune'), false)
+  assert.ok(harness.warnings.some(warning => warning.includes('surface shadow price')))
 })
 
 test('editing an assistant reply creates branch2 under the active branch1', async () => {
@@ -3424,7 +3570,14 @@ test('direct regeneration of an earlier turn hides its descendant path', async (
 })
 
 test("nested branch switches hide and restore each level's descendants", async () => {
-  const harness = createHarness({ events: fixtureEventsWithTail() })
+  const harness = createHarness({
+    events: fixtureEventsWithTail(),
+    tokenMeter: {
+      measure(session) {
+        return { nodes: session.surface.nodes.map(seq => ({ seq, heuristicTokens: seq + 1 })) }
+      },
+    },
+  })
   const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
   assert.equal(started.status, 200)
   await waitForGeneration(harness, 's1')
@@ -3472,6 +3625,54 @@ test("nested branch switches hide and restore each level's descendants", async (
   assert.equal(harness.sourceSession.deriveMessages().some(message => (
     message.role === 'assistant' && message.content.some(block => block.type === 'text' && block.text === 'second answer edited')
   )), true)
+})
+
+test('descendant replay keeps predicted tool links when a shadow claim shifts sequence numbers', async () => {
+  const tokenMeter = {
+    measure(session) {
+      return { nodes: session.surface.nodes.map(seq => ({ seq, heuristicTokens: seq + 1 })) }
+    },
+  }
+  const harness = createHarness({ events: fixtureEventsWithToolDescendant(), tokenMeter })
+  const initial = await getState(harness, 's1')
+  assert.equal(initial.status, 200)
+  assert.equal(harness.sourceSession.deriveMessages().some(message => (
+    message.role === 'tool' && message.content.some(block => block.type === 'text' && block.text === 'descendant tool secret')
+  )), true)
+
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a1',
+    text: 'alternate first answer',
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(edited.json.state.messages.u2, undefined)
+
+  const restored = await post(harness, 'branch2', {
+    sessionId: 's1',
+    messageId: 'a1',
+    index: 1,
+  })
+  assert.equal(restored.status, 200)
+  assert.equal(Object.values(restored.json.state.messages).some(message => message.text === 'second prompt'), true)
+  assert.equal(Object.values(restored.json.state.messages).some(message => message.text === 'second answer'), true)
+
+  const events = harness.sourceSession.events
+  for (const replacement of events.filter(item => item.surfaceOp?.op === 'replace')) {
+    const index = events.indexOf(replacement)
+    assert.equal(events[index - 1]?.type, 'compaction/prune')
+  }
+  const assistant = events.filter(item => (
+    item.type === 'assistant/message'
+    && item.data?.message?.content?.some(block => block.type === 'tool-call' && block.id === 'desc-call')
+  )).at(-1)
+  assert.ok(assistant)
+  const result = events.filter(item => (
+    item.type === 'tool/result'
+    && item.data?.message?.source?.callId === 'desc-call'
+  )).at(-1)
+  assert.ok(result)
+  assert.deepEqual(result.sourceEventSeqs, [assistant.seq])
 })
 
 test('a later message attaches to the branch selected when it was sent', async () => {
