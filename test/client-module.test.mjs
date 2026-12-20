@@ -1245,7 +1245,9 @@ test('branch and regeneration work keeps the composer editable instead of raisin
   assert.equal(accelerateCalls, 1)
   assert.ok(source.includes('[data-conversation-session][data-dshcl-composer-busy="1"] [data-composer-card] button[class$="_primary"]'))
   assert.ok(source.includes('[data-conversation-session][data-dshcl-native-settling="1"] [data-chat-flow] [data-dshcl-reveal="1"] [class*="_actions"]'))
+  assert.ok(source.includes('[data-conversation-session][data-dshcl-native-prompt-admission="1"] :is([data-queue-dock],[data-pending-steering],[data-submission-echo])'))
   assert.ok(source.includes("root.setAttribute?.('data-dshcl-native-settling', '1')"))
+  assert.ok(source.includes('setNativePromptAdmission(sessionId, true)'))
   assert.equal(source.includes("? t('composer.continueBusy')"), false)
   assert.equal(source.includes("if (event.key !== 'Enter' || event.shiftKey) return"), true)
   assert.equal(source.includes("document.addEventListener('keydown', onKeyDown, true)"), true)
@@ -1408,6 +1410,102 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-reveal')), false)
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-hidden')), false)
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-model-hidden')), false)
+})
+
+test('native prompt admission masks native pending input until the turn starts', async () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const cleanups = []
+  react.useEffect = (callback) => {
+    const cleanup = callback()
+    if (typeof cleanup === 'function') cleanups.push(cleanup)
+  }
+  const attrs = new Map([['data-conversation-session', 'session-x']])
+  const root = {
+    getAttribute(name) { return attrs.get(name) ?? null },
+    setAttribute(name, value) { attrs.set(name, String(value)) },
+    removeAttribute(name) { attrs.delete(name) },
+    hasAttribute(name) { return attrs.has(name) },
+    querySelectorAll() { return [] },
+    querySelector() { return null },
+  }
+  const document = {
+    documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+    visibilityState: 'visible',
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-conversation-session]')
+      return [root]
+    },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document,
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame() { return 1 },
+    cancelAnimationFrame() {},
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const patcher = registrations.find(item => item.key === 'conversation.input.overlay').value.component
+  let state = {
+    loaded: true, loading: false, error: null, busy: false, pending: null, writable: true,
+    hiddenTurns: [], messages: {}, generation: null,
+  }
+  const controller = {
+    get: () => state,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    async load() {},
+    accelerateGenerationSettlement() {},
+  }
+  const sessionSnapshot = { running: false, openState: 'open', hasMore: false, historyLoadStatus: 'idle' }
+  const render = (nextState, running) => {
+    for (const cleanup of cleanups.splice(0)) cleanup()
+    state = nextState
+    sessionSnapshot.running = running
+    patcher({
+      sessionId: 'session-x',
+      controller,
+      notice: { get: () => null, set() {} },
+      t: key => key,
+      useSession: selector => selector(sessionSnapshot),
+      getComposerBlocks: undefined,
+      getSessionBinding: undefined,
+      getUiConversation: undefined,
+    })
+  }
+  const pendingState = { ...state, pending: { kind: 'regenerate', messageId: 'a2' } }
+  render(pendingState, false)
+  assert.equal(attrs.get('data-dshcl-native-prompt-admission'), '1')
+  render(pendingState, true)
+  assert.equal(attrs.get('data-dshcl-native-prompt-admission'), '1')
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(attrs.has('data-dshcl-native-prompt-admission'), false)
+  render({ ...state, pending: null }, false)
+  assert.equal(attrs.has('data-dshcl-native-prompt-admission'), false)
+  for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
 test('turn-tail fallback finds the numeric turn and switches unfinished reply versions', async () => {
@@ -1859,9 +1957,29 @@ test('a Chatlike native prompt is filtered out of the native inbox projection', 
   })
   const controller = registrations[0].value.options.inject('session-x').controller
   await controller.load()
+  const rootAttributes = new Map()
+  const root = {
+    getAttribute(name) {
+      return name === 'data-conversation-session' ? 'session-x' : rootAttributes.get(name) ?? null
+    },
+    setAttribute(name, value) { rootAttributes.set(name, String(value)) },
+    removeAttribute(name) { rootAttributes.delete(name) },
+    querySelector() { return null },
+  }
+  sandbox.document = {
+    documentElement: { setAttribute() {}, removeAttribute() {} },
+    visibilityState: 'visible',
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-conversation-session]')
+      return [root]
+    },
+  }
   void controller.regenerate('a2')
   await posted
   assert.match(promptRequestId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  assert.equal(rootAttributes.get('data-dshcl-native-prompt-admission'), '1')
   store.apply('inbox', {
     'next-turn': [
       { source: { kind: 'user', rpcId: promptRequestId } },

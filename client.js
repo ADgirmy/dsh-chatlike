@@ -1194,6 +1194,7 @@ window.__ModuleLoader__.load({
     const CSS = `
 [data-dshcl-hidden="1"]{display:none!important}
 [data-conversation-session][data-dshcl-native-settling="1"] [data-chat-flow] [data-dshcl-reveal="1"] [class*="_actions"]{visibility:hidden!important}
+[data-conversation-session][data-dshcl-native-prompt-admission="1"] :is([data-queue-dock],[data-pending-steering],[data-submission-echo]){display:none!important}
 [data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}
 [data-chat-flow][data-dshcl-switch-fade="out"]{opacity:0;transition:opacity 80ms ease}
 [data-chat-flow][data-dshcl-switch-fade="in"]{opacity:1;transition:opacity 140ms ease}
@@ -3224,6 +3225,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       filter.hidden.add(promptRequestId)
     }
 
+    function setNativePromptAdmission(sessionId, active) {
+      if (typeof document === 'undefined') return
+      for (const root of document.querySelectorAll('[data-conversation-session]')) {
+        if (root.getAttribute?.('data-conversation-session') !== sessionId) continue
+        if (active) root.setAttribute?.('data-dshcl-native-prompt-admission', '1')
+        else root.removeAttribute?.('data-dshcl-native-prompt-admission')
+      }
+    }
+
     function createController(ctx, sessionId) {
       let snapshot = {
         loaded: false,
@@ -3999,11 +4009,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (Array.isArray(options?.images)) body.images = options.images
         if (Array.isArray(options?.blocks)) body.blocks = options.blocks
         if (Array.isArray(options?.imageTexts)) body.imageTexts = options.imageTexts
+        if (options?.regenerate === true) setNativePromptAdmission(sessionId, true)
         const scrollMemory = captureFinalizingScroll()
         return applyMutation(
           '/edit',
           body,
-          { kind: 'edit', messageId },
+          {
+            kind: 'edit',
+            messageId,
+            ...(options?.regenerate === true ? { regenerate: true } : {}),
+          },
           {
             hideFromTurn: snapshot.messages?.[messageId]?.turn,
             switchFade: true,
@@ -4085,6 +4100,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const beforeTotal = branch2TotalOf(snapshot, messageId)
           const promptRequestId = newPromptRequestId()
           suppressPromptRequestInInbox(ctx, sessionId, promptRequestId)
+          setNativePromptAdmission(sessionId, true)
           const data = await requestJson('/regenerate', {
             method: 'POST',
             body: JSON.stringify({ sessionId, messageId, promptRequestId }),
@@ -7730,6 +7746,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const nativeSettling = nativePending
         && state.generation?.continuation !== true
         && state.generation?.ready !== true
+      const promptAdmissionPending = state.pending !== null
+        && (state.pending.kind === 'regenerate'
+          || (state.pending.kind === 'edit' && state.pending.regenerate === true))
+      const directPromptActive = state.generation?.pending === true && state.generation?.mode === 'direct'
+      const nativePromptAdmission = promptAdmissionPending && running !== true && !directPromptActive
       const generationPending = state.generation?.pending === true
       const continuationPending = generationPending && state.generation?.continuation === true
       // Native regeneration and continuation leave the input, permission
@@ -7750,6 +7771,24 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
         }
       }, [sessionId, nativeSettling])
+
+      useLayoutEffect(() => {
+        if (typeof document === 'undefined') return undefined
+        if (nativePromptAdmission) {
+          setNativePromptAdmission(sessionId, true)
+          return undefined
+        }
+        if (!promptAdmissionPending) {
+          setNativePromptAdmission(sessionId, false)
+          return undefined
+        }
+        // The turn is now running, but the claimed inbox row may need one more
+        // projection update to leave the queue strip. Hold the mask briefly.
+        const timer = setTimeout(() => {
+          setNativePromptAdmission(sessionId, false)
+        }, 150)
+        return () => clearTimeout(timer)
+      }, [sessionId, nativePromptAdmission, promptAdmissionPending])
 
       useEffect(() => {
         if (!continuationPending || typeof document === 'undefined') return undefined
