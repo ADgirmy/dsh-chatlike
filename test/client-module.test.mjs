@@ -6726,6 +6726,24 @@ test('streaming scroll follows content smoothly and yields to reader scrolling',
   runFrame(currentTime)
   assert.ok(scroller.scrollTop >= beforeIgnoredTarget)
 
+  const lineDeltas = []
+  let linePrevious = scroller.scrollTop
+  for (let index = 0; index < 160; index += 1) {
+    if (index % 8 === 0) {
+      scroller.scrollHeight += 24
+      scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight
+    }
+    currentTime += 16
+    runFrame(currentTime)
+    const nextTop = scroller.scrollTop
+    lineDeltas.push(nextTop - linePrevious)
+    linePrevious = nextTop
+  }
+  assert.ok(lineDeltas.every(delta => delta >= -0.01),
+    'scroll position does not move backward while the floor only grows')
+  assert.ok(Math.max(...lineDeltas) < 12,
+    'no frame jumps through a whole line of output')
+
   const beforeReader = scroller.scrollTop
   dispatchScrollerEvent('wheel', { deltaY: -1 })
   nativeTop.set.call(scroller, beforeReader - 200)
