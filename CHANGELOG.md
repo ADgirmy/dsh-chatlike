@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.4 — 2026-12-20
+
+### 中文
+- **新增“动画”设置与切换过渡。** 设置面板新增“动画”分组和“切换动画”开关（默认开启）。版本切换、重新生成、编辑保存和删除时，消息列表会整体淡出再淡入；对话／树／轨迹标签切换及普通会话切换也使用同样的淡出淡入。过渡在点击操作时即开始，删除确认弹窗会立即关闭；树视图在首帧前先稳定文字布局。关闭开关、启用“减少动态效果”或页面不可见时直接切换。
+- **新增流式文字淡入与按行跟随滚动。** 普通回答、原生重新生成和续写中新流出的 Markdown 文字在约 700ms 内柔和淡入，不改变段落、标题或列表的高度与换行；续写更新改为协调已有 DOM 节点，避免整块重建打断淡入。跟随尾部时，内容底部每新增约三行调用一次原生 `scrollTo({ behavior: 'smooth' })` 追到底，流结束时补齐最后不足三行的增量；DSH 仍标记跟随时忽略其非底部中间写入，避免滚动条回退。滚轮上滚、触摸、键盘上滚、拖动滚动条以及 Chatlike 自身的滚动恢复仍会立即让出控制。
+- **原生生成结束后的操作更快可用。** Chatlike 会响应 DSH 的流结束和状态事件，及时唤醒原生收尾结算；原生重新生成的版本切换和消息操作不再等待固定轮询或最终 flush。重新生成开始前后会隐藏内部排队／插话提示和抢先出现的原生操作行，避免界面短暂闪烁。
+- **修复向更早历史滚动时翻出隐藏分支的问题。** 自动加载更早历史时不再把隐藏分支的历史翻出到当前路径，滚动停在已加载的可见路径，避免列表回弹。
+
+### English
+- **New Animation settings and transition fades.** The settings panel adds an Animation group and a Switch animation toggle (on by default). On version switches, regeneration, edit saves, and deletion, the message list fades out and back in; conversation/tree/trajectory tab switches and ordinary session switches use the same fade. The fade starts as soon as the action is clicked, delete confirmations close immediately, and the tree settles its text layout before the first paint. Disabling the toggle, enabling reduced motion, or hiding the page switches directly.
+- **New streaming text fade and line-based follow scrolling.** Newly streamed Markdown text in ordinary replies, native regeneration, and continuation fades from 20% to full color over about 700ms without changing paragraph, heading, or list heights or line wrapping; continuation updates now reconcile existing DOM nodes so whole-subtree rebuilds do not break the fade. While following the tail, the follower calls the native `scrollTo({ behavior: 'smooth' })` once for roughly every three new lines and flushes any remaining sub-three-line gap when output ends; while DSH still reports following, its intermediate non-bottom writes are ignored so the scrollbar does not jump back. Wheel-up, touch, upward keyboard scrolling, scrollbar drags, and Chatlike's own scroll restores still yield control immediately.
+- **Faster availability after native generation ends.** Chatlike reacts to DSH stream-end and status events to wake native settlement promptly; version switching and message actions for a native regeneration no longer wait for the regular polling or final flush. Internal queue/steering notices and prematurely shown native action bars are hidden around regeneration start to avoid brief UI flashes.
+- **Fix scrolling into hidden branch history when loading older turns.** Automatic older-history loading no longer pages through hidden branches outside the current path; scrolling stops at the loaded visible path, preventing list bounce.
+
 ## 1.4.3 — 2026-12-20
 
 ### 中文
