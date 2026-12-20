@@ -3163,6 +3163,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const STREAM_TEXT_FADE_MAX_LENGTH = 4000
     const STREAM_FADE_LEVELS = 32
     const STREAM_FADE_MAX_ACTIVE = 128
+    const STREAM_FADE_MERGE_WINDOW_MS = 48
     const STREAM_FADE_BASE_REPAIR_MS = 500
     const STREAM_BASE_PROPERTY = '--dshcl-stream-base'
     const STREAM_ROOT_SELECTOR = '[data-streaming="true"], [data-dshcl-streaming="1"]'
@@ -3480,10 +3481,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         const time = Number.isFinite(at) ? at : nowMs()
         let targetGrew = false
+        const current = nativeGet()
         if (targetDirty) {
           targetDirty = false
           const floor = measureTarget(time)
-          const current = nativeGet()
           if (floor - current > STREAM_SCROLL_TARGET_EPSILON) {
             targetGrew = true
             if (scrollAnimation === null) {
@@ -3517,7 +3518,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (dt > STREAM_SCROLL_MAX_FRAME_MS / 1000) dt = STREAM_SCROLL_MAX_FRAME_MS / 1000
         lastStepAt = time
         const target = scrollAnimation.target
-        const current = nativeGet()
         const gap = target - current
         const responseSeconds = scrollResponseMs(streamSpeed) / 1000
         const speedCap = scrollSpeedCap(streamSpeed)
@@ -3967,22 +3967,29 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       function collectBlockText(block) {
         const entries = []
         let text = ''
-        const walker = doc.createTreeWalker(block, 4)
-        let node = walker.nextNode()
-        while (node !== null) {
-          const parent = node.parentElement
-          if (parent !== null && parent !== undefined
-            && parent.closest?.(STREAM_TEXT_SKIP_SELECTOR) === null
-            && allowsVariantContent(parent)
-            && parent.closest?.(STREAM_BLOCK_SELECTOR) === block) {
-            const value = node.data
-            if (typeof value === 'string' && value.length > 0) {
-              entries.push({ node, start: text.length, end: text.length + value.length })
-              text += value
+        const visit = (parent, parentAllowed) => {
+          const children = parent.childNodes
+          if (children === undefined || children === null) return
+          for (let index = 0; index < children.length; index += 1) {
+            const child = children[index]
+            if (child.nodeType === 3) {
+              if (!parentAllowed) continue
+              const value = child.data
+              if (typeof value === 'string' && value.length > 0) {
+                entries.push({ node: child, start: text.length, end: text.length + value.length })
+                text += value
+              }
+              continue
             }
+            if (child.nodeType !== 1) continue
+            if (typeof child.matches === 'function'
+              && (child.matches(STREAM_TEXT_SKIP_SELECTOR)
+                || child.matches(STREAM_BLOCK_SELECTOR))) continue
+            visit(child, allowsVariantContent(child))
           }
-          node = walker.nextNode()
         }
+        // Callers already verified blockUsable(), including allowsVariantContent(block).
+        visit(block, true)
         return { text, entries }
       }
 
@@ -4121,23 +4128,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
-      function validFadeRanges(ranges) {
-        const valid = []
-        for (const item of ranges) {
-          const range = item.range
-          if (range.collapsed === true) continue
-          if (item.node === null || item.node === undefined
-            || item.node.nodeType !== 3 || item.node.isConnected === false) continue
-          if (range.startContainer !== item.node || range.endContainer !== item.node) continue
-          if (range.startOffset !== item.localStart || range.endOffset !== item.localEnd) continue
-          const data = item.node.data
-          if (typeof data !== 'string' || data.length < item.localEnd) continue
-          if (data.slice(item.localStart, item.localEnd) !== item.expected) continue
-          valid.push(item)
-        }
-        return valid
-      }
-
       function renderFades() {
         frame = null
         if (!active || disposed || resources === null) return
@@ -4166,16 +4156,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             Math.floor(progress * STREAM_FADE_LEVELS),
           )
           if (nextLevel === fade.level) continue
-          const valid = validFadeRanges(fade.ranges)
-          const from = resources.highlights[fade.level]
-          for (const item of fade.ranges) from.delete(item.range)
-          if (valid.length === 0) {
+          if (fade.ranges.length === 0) {
             releaseFade(fade)
             continue
           }
+          // Mutation processing keeps the fade ranges valid before this frame.
+          // Only move them between bucket highlights; revalidating every range
+          // here used to repeat the same checks on every fade level change.
+          const from = resources.highlights[fade.level]
           const to = resources.highlights[nextLevel]
-          for (const item of valid) to.add(item.range)
-          fade.ranges = valid
+          for (const item of fade.ranges) {
+            from.delete(item.range)
+            to.add(item.range)
+          }
           fade.level = nextLevel
         }
         if (activeFades.size > 0) scheduleFrame()
@@ -4304,6 +4297,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return true
       }
 
+      function extendFade(fade, entries, startOffset, endOffset, at) {
+        if (!active || !activeFades.has(fade)) return false
+        if (fade.endOffset !== startOffset) return false
+        if (at - fade.start > STREAM_FADE_MERGE_WINDOW_MS) return false
+        if (endOffset - fade.startOffset > STREAM_TEXT_FADE_MAX_LENGTH) return false
+        const items = makeFadeItems(entries, startOffset, endOffset)
+        if (items.length === 0) return false
+        const highlight = resources?.highlights?.[fade.level]
+        if (highlight === undefined || highlight === null) return false
+        let added = 0
+        for (const item of items) {
+          if (!acquireFadeParent(fade, item.parent)) continue
+          fade.ranges.push(item)
+          highlight.add(item.range)
+          added += 1
+        }
+        if (added === 0) return false
+        fade.endOffset = endOffset
+        scheduleFrame()
+        return true
+      }
+
       function baselineBlock(block) {
         if (!blockUsable(block)) return
         const collected = collectBlockText(block)
@@ -4321,7 +4336,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       function processBlock(block) {
-        if (!blockUsable(block)) return
+        // Callers validate blockUsable() before queueing the block.
         const collected = collectBlockText(block)
         const nextText = collected.text
         let state = blockStates.get(block)
@@ -4349,7 +4364,22 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         state.text = nextText
         if (nextText.length > previousText.length && nextText.startsWith(previousText)) {
-          createFade(block, collected.entries, previousText.length, nextText.length, nowMs())
+          const at = nowMs()
+          let merged = false
+          if (fades !== undefined && fades.size > 0) {
+            let candidate = null
+            for (const fade of fades) {
+              if (fade.endOffset === previousText.length
+                && at - fade.start <= STREAM_FADE_MERGE_WINDOW_MS
+                && (candidate === null || fade.start > candidate.start)) {
+                candidate = fade
+              }
+            }
+            if (candidate !== null) {
+              merged = extendFade(candidate, collected.entries, previousText.length, nextText.length, at)
+            }
+          }
+          if (!merged) createFade(block, collected.entries, previousText.length, nextText.length, at)
         }
       }
 
@@ -6292,6 +6322,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     function findChatNodeKey(snapshot, role, messageId, hiddenTurns) {
+      if (messageId === undefined || messageId === null || messageId === '') return undefined
       const lookup = chatNodeLookup(snapshot)
       const candidates = (role === 'user' ? lookup.users : lookup.assistants).get(String(messageId))
       if (candidates === undefined) return undefined
@@ -6309,6 +6340,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     function findChatUserNode(snapshot, messageId, hiddenTurns) {
+      if (messageId === undefined || messageId === null || messageId === '') return undefined
       const candidates = chatNodeLookup(snapshot).users.get(String(messageId))
       if (candidates === undefined) return undefined
       const hidden = Array.isArray(hiddenTurns) ? new Set(hiddenTurns) : undefined
@@ -6322,6 +6354,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (visible === undefined || anchor >= visible.anchor) visible = { node, anchor }
       }
       return visible?.node ?? (hidden === undefined ? fallback : undefined)
+    }
+
+    function currentChatSnapshot(sessionId, getUiConversation) {
+      try {
+        if (typeof getUiConversation !== 'function') return undefined
+        const ui = getUiConversation()
+        return ui?.binding?.(sessionId)?.target?.('chat')?.getSnapshot?.()
+      } catch {
+        return undefined
+      }
     }
 
     function useNoopChat() {
@@ -6383,12 +6425,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }, [id, enabled, sessionId, role, nodeKey, activeText, nativeText, streamingText, streamAppend])
     }
 
+    function VariantPatchRegistration({
+      id, sessionId, role, messageId, activeText, nativeText, streamText, streamAppend, hiddenTurns, useChat,
+    }) {
+      const chatHook = typeof useChat === 'function' ? useChat : useNoopChat
+      const nodeKey = chatHook(snapshot => findChatNodeKey(snapshot, role, messageId, hiddenTurns))
+      useVariantPatch({
+        id,
+        sessionId,
+        role,
+        nodeKey,
+        activeText,
+        nativeText,
+        streamText,
+        streamAppend,
+      })
+      return null
+    }
+
     function VariantPatchBridge({
       sessionId, role, messageId, activeText, nativeText, streamText, streamAppend, displayTime, hiddenTurns, useChat, t,
       streamController, streamActive, streamBaseText, streamExtendsText,
     }) {
-      const chatHook = typeof useChat === 'function' ? useChat : useNoopChat
-      const nodeKey = chatHook(snapshot => findChatNodeKey(snapshot, role, messageId, hiddenTurns))
       const timeAnchor = useRef(null)
       const hasLiveStream = streamActive === true
         && typeof streamController?.getContinuationStream === 'function'
@@ -6402,16 +6460,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           : streamExtendsText === true ? `${streamBaseText ?? ''}${liveText}` : liveText
         effectiveStreamAppend = liveText !== '' && streamExtendsText !== true
       }
-      useVariantPatch({
-        id: `${sessionId}:${role}:${messageId}`,
-        sessionId,
-        role,
-        nodeKey,
-        activeText,
-        nativeText,
-        streamText: effectiveStreamText,
-        streamAppend: effectiveStreamAppend,
-      })
+      const needsPatch = typeof activeText === 'string' && typeof nativeText === 'string'
+        && (activeText !== nativeText || effectiveStreamText !== '')
       useEffect(() => {
         const anchor = timeAnchor.current
         if (anchor === null || typeof displayTime !== 'number') return
@@ -6423,10 +6473,26 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (target === null) return
         const label = formatBranchClock(displayTime, t)
         if (target.textContent !== label) target.textContent = label
-      }, [displayTime, nodeKey, t])
-      return typeof displayTime === 'number'
-        ? h('span', { ref: timeAnchor, hidden: true, 'aria-hidden': 'true' })
-        : null
+      }, [displayTime, t])
+      return h(React.Fragment, null,
+        needsPatch
+          ? h(VariantPatchRegistration, {
+            id: `${sessionId}:${role}:${messageId}`,
+            sessionId,
+            role,
+            messageId,
+            activeText,
+            nativeText,
+            streamText: effectiveStreamText,
+            streamAppend: effectiveStreamAppend,
+            hiddenTurns,
+            useChat,
+          })
+          : null,
+        typeof displayTime === 'number'
+          ? h('span', { ref: timeAnchor, hidden: true, 'aria-hidden': 'true' })
+          : null,
+      )
     }
 
     function Icon({ children }) {
@@ -8689,16 +8755,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const inlineEditingState = useStore(inlineEditing ?? emptyInlineEditingStore)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const preferences = useStore(uiPreferences)
-      const chatHook = typeof useChat === 'function' ? useChat : useNoopChat
-      const shareChatSnapshotRef = useRef(null)
-      const nodeKey = chatHook(snapshot => {
-        shareChatSnapshotRef.current = snapshot
-        // Old answer versions remain mounted (hidden through hiddenTurns) and
-        // keep using this hook. Their messageId is not in the active snapshot:
-        // skip the full node-store scan until that version is visible again.
-        if (state.messages?.[messageId] === undefined) return undefined
-        return findChatNodeKey(snapshot, 'assistant', messageId, state.hiddenTurns)
-      })
       const [regenerating, setRegenerating] = useState(false)
       const [continuing, setContinuing] = useState(false)
       useEffect(() => {
@@ -8838,12 +8894,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const ui = typeof getUiConversation === 'function' ? getUiConversation() : undefined
         const answer = shareAnswerFromMessage(info, ui, sessionId)
         const questionAttachments = shareQuestionAttachments(prompt?.attachments, ui, sessionId)
+        const chatSnapshot = currentChatSnapshot(sessionId, getUiConversation)
+        const nodeKey = chatSnapshot === undefined
+          ? undefined
+          : findChatNodeKey(chatSnapshot, 'assistant', messageId, state.hiddenTurns)
         const nativeAnswerHtml = shareNativeAnswerHtml(sessionId, nodeKey)
         const summary = typeof getSessionSummary === 'function' ? getSessionSummary() : undefined
         const conversationTitle = typeof summary?.displayTitle === 'string' ? summary.displayTitle : ''
         const branchKind = info.branchKind ?? 'original'
         const turnDetails = branchKind === 'original' || branchKind === 'regenerate'
-          ? shareTurnDetailsFromChat(shareChatSnapshotRef.current, nodeKey, info.turn)
+          ? shareTurnDetailsFromChat(chatSnapshot, nodeKey, info.turn)
           : undefined
         dialog.set({
           kind: 'share',

@@ -274,7 +274,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('.dshcl-share-card .dshcl-share-answer :not(pre)>code{overflow-wrap:normal;word-break:normal}'))
   assert.ok(source.includes('skipFonts: false'))
   assert.equal(source.includes('skipFonts: true'), false)
-  assert.ok(source.includes('shareTurnDetailsFromChat(shareChatSnapshotRef.current, nodeKey, info.turn)'))
+  assert.ok(source.includes('shareTurnDetailsFromChat(chatSnapshot, nodeKey, info.turn)'))
   assert.ok(source.includes("branchKind === 'original' || branchKind === 'regenerate'"))
   assert.ok(source.includes("className: 'dshcl-share-context'"))
   assert.ok(source.includes("t('share.showConversationTitle')"))
@@ -4245,7 +4245,14 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   assert.deepEqual(continueCalls, ['a1', 'a1', 'u2'])
 
   activeDialog = null
-  buttonByLabel(assistant({ ...baseProps, messageId: 'a1' }), 'action.share').props.onClick()
+  let actionChatSubscriptions = 0
+  const actionChatSpy = (selector) => {
+    actionChatSubscriptions += 1
+    return selector({ nodes: new Map() })
+  }
+  buttonByLabel(assistant({ ...baseProps, messageId: 'a1', useChat: actionChatSpy }), 'action.share').props.onClick()
+  assert.equal(actionChatSubscriptions, 0,
+    'ordinary assistant actions do not subscribe every message to chat snapshot updates')
   assert.equal(activeDialog.kind, 'share')
   assert.equal(activeDialog.html.includes('reply'), true)
   assert.equal(activeDialog.question, 'prompt')
@@ -4269,6 +4276,30 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
     'share.includeQuestion', 'share.showConversationTitle', 'share.showTurnDetails', 'share.rendering',
   ])
   assert.ok(source.includes('.dshcl-share-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;margin-top:8px}'))
+
+  let bridgeChatSubscriptions = 0
+  const bridgeChatSpy = (selector) => {
+    bridgeChatSubscriptions += 1
+    return selector({ nodes: new Map() })
+  }
+  const bridgeHost = assistant({ ...baseProps, messageId: 'a1', useChat: bridgeChatSpy })
+  const bridge = findNode(bridgeHost, node => node.type?.name === 'VariantPatchBridge')
+  assert.ok(bridge)
+  bridge.type({ ...bridge.props, useChat: bridgeChatSpy })
+  assert.equal(bridgeChatSubscriptions, 0,
+    'ordinary replies do not subscribe their variant bridge to the chat snapshot')
+  const patchedBridge = bridge.type({
+    ...bridge.props,
+    useChat: bridgeChatSpy,
+    activeText: 'edited reply',
+    nativeText: 'reply',
+    hiddenTurns: [],
+  })
+  const registration = findNode(patchedBridge, node => node.type?.name === 'VariantPatchRegistration')
+  assert.ok(registration)
+  registration.type(registration.props)
+  assert.equal(bridgeChatSubscriptions, 1,
+    'only a message needing a variant patch resolves its Chat node')
 
   activeDialog = null
   const exportRegistration = registrations.find(item => item.key === 'plugins.detail.actions')
@@ -6171,7 +6202,9 @@ test('chat node lookup excludes hidden-turn replay duplicates and prefers the vi
   assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', 'same-assistant', [55, 60]), undefined)
   assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', 'missing'), undefined)
   assert.equal(helpers.findChatUserNode(snapshot, 'same-user', [55]).key, 'visible-user')
-  assert.equal(nodeReads, 1)
+  assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', undefined), undefined)
+  assert.equal(helpers.findChatUserNode(snapshot, undefined), undefined)
+  assert.equal(nodeReads, 1, 'missing message ids do not build or scan the chat node lookup')
 })
 
 test('only the visible inline editor shell may attach after replay duplicates', () => {
@@ -6635,6 +6668,7 @@ test('streaming text fades only new chunks and leaves text heights untouched', (
     type: 'characterData', target: liveText,
   }])
   assert.ok(activeTexts().includes(' beta'))
+  runFrame(currentTime + 30)
   liveText.data = 'Alpha beta gamma'
   collapseRangesFor(liveText)
   observers[0].callback([{
@@ -6642,6 +6676,9 @@ test('streaming text fades only new chunks and leaves text heights untouched', (
   }])
   assert.ok(activeTexts().includes(' beta'), 'older fade ranges survive in-place text replacement')
   assert.ok(activeTexts().includes(' gamma'), 'the new suffix still fades after replacement')
+  const liveBuckets = [...registry.values()].filter(highlight =>
+    Array.from(highlight.ranges).some(range => range.startContainer === liveText))
+  assert.equal(liveBuckets.length, 1, 'rapid chunks within a block share one fade bucket')
   liveRoot.removeAttribute('data-streaming')
   liveText.data = 'Alpha beta gamma delta'
   collapseRangesFor(liveText)
