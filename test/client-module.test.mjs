@@ -1716,6 +1716,89 @@ test('a native stream end checks generation settlement without waiting for the r
   controller.dispose()
 })
 
+test('a ready native branch unlocks the regeneration wait without waiting for the final settlement scan', async () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [], generation: null,
+    messages: {
+      a2: { role: 'assistant', turn: 2, text: 'old answer', canRegenerate: true },
+    },
+  }
+  const pending = {
+    ok: true, writable: true, busy: true, hiddenTurns: [], supersededTurns: [],
+    generation: { pending: true, mode: 'native', targetMessageId: 'a2' },
+    messages: initial.messages,
+  }
+  const ready = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [],
+    generation: {
+      pending: true, mode: 'native', ready: true, targetMessageId: 'a2',
+      result: { messageId: 'a2', branch2: { index: 2, total: 2 } },
+    },
+    messages: {
+      a2: {
+        role: 'assistant', turn: 2, text: 'new answer',
+        canRegenerate: true, branch2: { index: 2, total: 2 },
+      },
+    },
+  }
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  let stateRequests = 0
+  let branchSwitches = 0
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') {
+      stateRequests += 1
+      if (stateRequests === 1) return json(initial)
+      if (stateRequests === 2) return json(ready)
+      return new Promise(() => {})
+    }
+    if (url === '/dsh-chatlike/regenerate' && init?.method === 'POST') {
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
+    }
+    if (url === '/dsh-chatlike/branch2' && init?.method === 'POST') {
+      branchSwitches += 1
+      return json({ ok: true, state: ready })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const regeneration = controller.regenerate('a2')
+  for (let attempt = 0; attempt < 100 && controller.get().generation?.pending !== true; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  controller.accelerateGenerationSettlement()
+  const result = await regeneration
+  assert.equal(result.ok, true)
+  assert.equal(result.state.messages.a2.branch2.total, 2)
+  assert.equal(controller.get().generation.pending, true)
+  assert.equal(controller.get().generation.ready, true)
+  assert.equal(controller.get().busy, false)
+  assert.equal(controller.get().pending, null)
+
+  const switched = await controller.selectBranch2('a2', 1)
+  assert.equal(switched.ok, true)
+  assert.equal(branchSwitches, 1)
+  assert.equal(controller.get().pending, null)
+  controller.dispose()
+})
+
 test('a native regeneration reveal fades the message list when the new turn renders', async () => {
   let loaded
   const fadeStates = []

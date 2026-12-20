@@ -4217,6 +4217,57 @@ test('native finalization reacts to the agent idle event instead of polling', as
   }
 })
 
+test('native regeneration exposes its branch view before the durable settlement flush', async () => {
+  let releaseFlush
+  const flushGate = new Promise((resolve) => { releaseFlush = resolve })
+  let markFlushStarted
+  const flushStarted = new Promise((resolve) => { markFlushStarted = resolve })
+  const harness = createHarness({ native: true })
+  const originalFlush = harness.runtime.flush
+  harness.runtime.flush = async (session) => {
+    if (session.events.some(event => (
+      event.type === OPERATION_RECORD_TYPE && event.data?.phase === 'settled'
+    ))) {
+      markFlushStarted()
+      await flushGate
+    }
+    return originalFlush(session)
+  }
+  let mutation
+  try {
+    await getState(harness, 's1')
+    const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    await flushStarted
+    const ready = await getState(harness, 's1')
+    assert.equal(ready.status, 200)
+    assert.equal(ready.json.generation.pending, true)
+    assert.equal(ready.json.generation.ready, true)
+    assert.equal(ready.json.busy, false)
+    assert.deepEqual(ready.json.messages['a-native-1'].branch2, { index: 2, total: 2 })
+    let mutationFinished = false
+    mutation = post(harness, 'branch1', {
+      sessionId: 's1',
+      messageId: 'u-native-1',
+      index: 1,
+    }).then((result) => {
+      mutationFinished = true
+      return result
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(mutationFinished, false, 'branch actions should queue behind settlement')
+    releaseFlush()
+    const switched = await mutation
+    assert.equal(switched.status, 200)
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.pending, false)
+    assert.equal(finished.json.generation.error, undefined)
+  } finally {
+    releaseFlush()
+    harness.runtime.flush = originalFlush
+  }
+})
+
 test('multi-text messages expose no branch edit and are refused', async () => {
   const events = fixtureEvents()
   events.find(item => item.seq === 4).data.message.content = [

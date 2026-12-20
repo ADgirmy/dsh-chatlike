@@ -3654,6 +3654,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (snapshot.generation?.pending !== true) stopContinuationProgressSource()
         writeHiddenCache(sessionId, snapshot.hiddenTurns)
         emit()
+        if (snapshot.generation?.ready === true) drainWaiters()
         if (snapshot.generation?.pending === true) startGenerationPolling()
       }
 
@@ -3764,7 +3765,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               drainWaiters()
               return
             }
-            const delay = snapshot.generation?.finalizing === true ? 40
+            const delay = snapshot.generation?.finalizing === true || snapshot.generation?.ready === true ? 40
               : snapshot.generation?.continuation === true ? CONTINUATION_PROGRESS_POLL_MS
                 : Date.now() < generationFastUntil ? GENERATION_SETTLE_POLL_MS
                 : GENERATION_POLL_MS
@@ -3804,7 +3805,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       function waitForGeneration() {
-        if (snapshot.generation?.pending !== true) {
+        if (snapshot.generation?.pending !== true || snapshot.generation?.ready === true) {
           return Promise.resolve({ state: snapshot, error: snapshot.generation?.error ?? null })
         }
         return new Promise((resolve) => {
@@ -3842,7 +3843,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function assertCanMutate() {
         if (snapshot.pending !== null) throw pendingError()
-        if (snapshot.generation?.pending === true) throw pendingError()
+        if (snapshot.generation?.pending === true && snapshot.generation?.ready !== true) throw pendingError()
       }
 
       async function applyMutation(path, payload, pending, options = {}) {
@@ -4010,10 +4011,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               await applySwitchFadeUpdate(() => {}, captureFinalizingScroll())
             }
           }
-          const result = snapshot.generation?.pending === true
+          const uiReady = snapshot.generation?.ready === true
+          const result = snapshot.generation?.pending === true && !uiReady
             ? await waitForGeneration()
             : { state: snapshot, error: snapshot.generation?.error ?? null }
-          if (snapshot.generation?.pending === true) {
+          if (snapshot.generation?.pending === true && snapshot.generation?.ready !== true) {
             return {
               ok: false,
               error: { code: 'pending', message: 'pending' },
@@ -4050,7 +4052,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (startedFade) await cancelEarlySwitchFade()
           throw error
         } finally {
-          if (guardIncomingReplay && snapshot.branchSwitchPending === true) {
+          if (guardIncomingReplay && snapshot.branchSwitchPending === true
+            && !(snapshot.generation?.pending === true && snapshot.generation?.ready === true)) {
             update({ branchSwitchPending: false, branchSwitchKeepTurns: null })
           }
           if (startedFade && earlySwitchFade !== null && snapshot.generation?.pending !== true) {
@@ -8982,7 +8985,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const submit = active.submit
         setBusy(true)
         setError(null)
-        // controller.regenerate() resolves only after the new reply finishes.
+        // controller.regenerate() resolves once the new branch view is usable;
+        // the final durable settlement may still be finishing in the background.
         // Close the confirmation now; the existing action flow reports results
         // or errors itself when the request returns.
         dialog.set(null)

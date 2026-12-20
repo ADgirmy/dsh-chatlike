@@ -1256,6 +1256,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         },
       } : {}),
       ...(entry.finalizing === true ? { finalizing: true } : {}),
+      ...(entry.ready === true ? { ready: true } : {}),
       ...(entry.targetMessageId === undefined ? {} : { targetMessageId: entry.targetMessageId }),
       ...(entry.startedAt === undefined ? {} : { startedAt: entry.startedAt }),
       ...(entry.finishedAt === undefined ? {} : { finishedAt: entry.finishedAt }),
@@ -1368,14 +1369,20 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const index = indexEvents(log.events)
     const messages = surfaceMessages(nodes, index)
     const agent = ctx.get('agents')?.get?.(sessionId)
-    const pendingGeneration = generations.get(sessionId)?.pending === true
-    const busy = agent?.status === 'running' || hasPendingInput(agent) || isBusyEvents(log.events) || pendingGeneration
+    const generation = generations.get(sessionId)
+    const pendingGeneration = generation?.pending === true
+    // A settled native branch view is usable before the host flush finishes.
+    // Keep exposing busy while the agent or another turn is active, but let
+    // ordinary UI actions run once the branch itself is ready.
+    const busy = agent?.status === 'running' || hasPendingInput(agent) || isBusyEvents(log.events)
+      || (pendingGeneration && generation?.ready !== true)
     const writable = log.header.origin === undefined
     const table = writable ? await getExchangeTable() : undefined
     const messageMap = {}
     const seenTurns = new Set()
 
-    if (writable && table !== undefined && !busy && pendingNativeOperations(log.events, sessionId).length === 0) {
+    if (writable && table !== undefined && !busy && !pendingGeneration
+      && pendingNativeOperations(log.events, sessionId).length === 0) {
       try {
         await withSessionLock(sessionId, () => ensureTreeLocked({ sessionId, table, index, messages }))
       } catch (error) {
@@ -2783,8 +2790,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         surfaceNodes: nodes,
         surfaceIndex: index,
       })
-      await appendNativeOperationSettlement(agent.session, entry.operationId, 'committed')
-      await flushNativeSettlement(agent.session, plan, 'The native regeneration could not be flushed.')
       const branch1 = activeBranch1Of(targetNext)
       entry.result = {
         messageId: targetNext.assistantMessageId,
@@ -2798,7 +2803,16 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         },
       }
       entry.targetMessageId = targetNext.assistantMessageId
+      // The branch table and the session projections now describe the new
+      // version. Let Chatlike's UI use that state while the host settles and
+      // flushes the operation journal; branch mutations queue behind the
+      // session lock until this finalizer returns.
+      entry.ready = true
+      await appendNativeOperationSettlement(agent.session, entry.operationId, 'committed')
+      await flushNativeSettlement(agent.session, plan, 'The native regeneration could not be flushed.')
       entry.phase = 'done'
+      entry.preserveWarning = undefined
+      finishGeneration(sessionId, entry, undefined)
   }
 
   async function finalizeNativeSuccess(sessionId, entry, outcome) {
@@ -3069,8 +3083,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       await waitForIdle(agent, entry.signal)
       entry.phase = 'finalizing'
       await finalizeNativeSuccess(sessionId, entry, outcome)
-      entry.preserveWarning = undefined
-      finishGeneration(sessionId, entry, undefined)
     } catch (error) {
       const finalizingWithoutMutation = entry.phase === 'finalizing' && entry.finalizeMutated !== true
       if (entry.phase !== 'rolling-back' && entry.phase !== 'done'
