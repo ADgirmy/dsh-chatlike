@@ -2602,89 +2602,79 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
 
   async function waitForNativeOutcome(sessionId, entry) {
     const deadline = Date.now() + IDLE_WAIT_MS
-    const wake = createWakeSignal()
-    const disposers = [
-      addWakeListener('session/event', (session, event) => (
-        session?.id === sessionId && event?.type === 'turn/end'
-      ), wake),
-    ]
-    try {
-      while (true) {
-        if (entry.signal?.aborted) {
-          throw nativeError('aborted', 'The native regeneration was cancelled.')
-        }
-        const log = await readLog(ctx, sessionId)
-        const events = [...log.events]
-        const promptEvent = findPromptEvent(events, entry.promptRequestId)
-        if (promptEvent !== undefined) {
-          const index = indexEvents(events)
-          const turn = index.turnOf.get(promptEvent.seq)
-          if (typeof turn === 'number') {
-            const end = findTurnEnd(events, turn, promptEvent.seq)
-            if (end !== undefined) {
-              const endKind = end.data?.reason?.kind
-              if (endKind !== 'completed' && endKind !== 'max-tokens') {
-                return {
-                  ok: false,
-                  unfinished: true,
-                  promptEvent,
-                  turn,
-                  end,
-                  error: nativeError(
-                    endKind === 'aborted' ? 'aborted' : 'regenerate-failed',
-                    `The official regeneration ended with ${endKind ?? 'an unknown reason'}.`,
-                  ),
-                }
-              }
-              const nodes = surfaceNodesFor(ctx, sessionId, events)
-              const currentIndex = indexEvents(events)
-              const messages = surfaceMessages(nodes, currentIndex)
-              const prompt = messages.find(item => (
-                item.role === 'user'
-                && item.messageId === promptEvent.data?.id
-                && item.seq === promptEvent.seq
-              ))
-              const closing = closingAssistantOfTurn(messages, turn)
-              if (prompt === undefined || closing === undefined) {
-                return {
-                  ok: false,
-                  promptEvent,
-                  error: nativeError('regenerate-failed', 'The regenerated reply was not left as a finalized answer.'),
-                }
-              }
-              const content = messageContentOf(closing)
-              const text = extractText(content)
-              if (textBlockCount(content) !== 1 || text.trim() === '') {
-                return {
-                  ok: false,
-                  promptEvent,
-                  error: nativeError('empty-answer', 'The regenerated reply does not have one usable body text block.'),
-                }
-              }
+    while (true) {
+      if (entry.signal?.aborted) {
+        throw nativeError('aborted', 'The native regeneration was cancelled.')
+      }
+      const log = await readLog(ctx, sessionId)
+      const events = [...log.events]
+      const promptEvent = findPromptEvent(events, entry.promptRequestId)
+      if (promptEvent !== undefined) {
+        const index = indexEvents(events)
+        const turn = index.turnOf.get(promptEvent.seq)
+        if (typeof turn === 'number') {
+          const end = findTurnEnd(events, turn, promptEvent.seq)
+          if (end !== undefined) {
+            const endKind = end.data?.reason?.kind
+            if (endKind !== 'completed' && endKind !== 'max-tokens') {
               return {
-                ok: true,
+                ok: false,
+                unfinished: true,
                 promptEvent,
-                prompt: { ...prompt, nativeText: text },
-                closing: { ...closing, nativeText: text },
-                closingText: text,
                 turn,
                 end,
+                error: nativeError(
+                  endKind === 'aborted' ? 'aborted' : 'regenerate-failed',
+                  `The official regeneration ended with ${endKind ?? 'an unknown reason'}.`,
+                ),
               }
+            }
+            const nodes = surfaceNodesFor(ctx, sessionId, events)
+            const currentIndex = indexEvents(events)
+            const messages = surfaceMessages(nodes, currentIndex)
+            const prompt = messages.find(item => (
+              item.role === 'user'
+              && item.messageId === promptEvent.data?.id
+              && item.seq === promptEvent.seq
+            ))
+            const closing = closingAssistantOfTurn(messages, turn)
+            if (prompt === undefined || closing === undefined) {
+              return {
+                ok: false,
+                promptEvent,
+                error: nativeError('regenerate-failed', 'The regenerated reply was not left as a finalized answer.'),
+              }
+            }
+            const content = messageContentOf(closing)
+            const text = extractText(content)
+            if (textBlockCount(content) !== 1 || text.trim() === '') {
+              return {
+                ok: false,
+                promptEvent,
+                error: nativeError('empty-answer', 'The regenerated reply does not have one usable body text block.'),
+              }
+            }
+            return {
+              ok: true,
+              promptEvent,
+              prompt: { ...prompt, nativeText: text },
+              closing: { ...closing, nativeText: text },
+              closingText: text,
+              turn,
+              end,
             }
           }
         }
-        if (Date.now() > deadline) {
-          return {
-            ok: false,
-            timedOut: true,
-            ...(promptEvent === undefined ? {} : { promptEvent }),
-            error: nativeError('regenerate-failed', 'The official regeneration did not finish in time.'),
-          }
-        }
-        await wake.wait(IDLE_POLL_MS)
       }
-    } finally {
-      disposeAll(disposers)
+      if (Date.now() > deadline) {
+        return {
+          ok: false,
+          timedOut: true,
+          ...(promptEvent === undefined ? {} : { promptEvent }),
+          error: nativeError('regenerate-failed', 'The official regeneration did not finish in time.'),
+        }
+      }
+      await wait(IDLE_POLL_MS)
     }
   }
 
@@ -3675,87 +3665,22 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return new Promise(resolve => setTimeout(resolve, ms))
   }
 
-  function createWakeSignal() {
-    let pending = false
-    let waiter = null
-    return {
-      notify() {
-        if (waiter === null) {
-          pending = true
-          return
-        }
-        const resolve = waiter
-        waiter = null
-        resolve()
-      },
-      async wait(ms) {
-        if (pending) {
-          pending = false
-          return
-        }
-        let resolveWaiter
-        const event = new Promise((resolve) => {
-          resolveWaiter = resolve
-          waiter = resolve
-        })
-        try {
-          await Promise.race([event, wait(ms)])
-        } finally {
-          if (waiter === resolveWaiter) waiter = null
-        }
-      },
-    }
-  }
-
-  function addWakeListener(eventName, matches, wake) {
-    if (typeof ctx?.on !== 'function') return () => {}
-    try {
-      const dispose = ctx.on(eventName, (...args) => {
-        if (matches(...args)) wake.notify()
-      }, { global: true })
-      return typeof dispose === 'function' ? dispose : () => {}
-    } catch {
-      return () => {}
-    }
-  }
-
-  function disposeAll(disposers) {
-    for (const dispose of disposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        // The host has already torn down this listener.
-      }
-    }
-  }
-
   async function waitForIdle(agent, signal) {
     const started = Date.now()
-    const wake = createWakeSignal()
-    const disposers = [
-      addWakeListener('agent/status', (payload) => payload?.agent?.id === agent.id, wake),
-      addWakeListener('session/event', (session, event) => (
-        session?.id === agent.id && event?.type === 'turn/end'
-      ), wake),
-    ]
-    try {
-      while (true) {
-        if (signal?.aborted) {
-          const error = new Error('The branch generation was cancelled.')
-          error.code = 'aborted'
-          throw error
-        }
-        const events = [...(await agent.session.readEvents())]
-        if (agent.status !== 'running' && !hasPendingInput(agent) && !isBusyEvents(events)) return events
-        if (Date.now() - started > IDLE_WAIT_MS) {
-          const error = new Error('The session did not become idle while applying the branch reply.')
-          error.code = 'idle-timeout'
-          throw error
-        }
-        await wake.wait(IDLE_POLL_MS)
+    while (true) {
+      if (signal?.aborted) {
+        const error = new Error('The branch generation was cancelled.')
+        error.code = 'aborted'
+        throw error
       }
-    } finally {
-      disposeAll(disposers)
+      const events = [...(await agent.session.readEvents())]
+      if (agent.status !== 'running' && !hasPendingInput(agent) && !isBusyEvents(events)) return events
+      if (Date.now() - started > IDLE_WAIT_MS) {
+        const error = new Error('The session did not become idle while applying the branch reply.')
+        error.code = 'idle-timeout'
+        throw error
+      }
+      await wait(IDLE_POLL_MS)
     }
   }
 
