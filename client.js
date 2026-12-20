@@ -2589,6 +2589,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
       enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
     })
+    const messageActionsRunning = createStore({})
+    function setMessageActionsRunning(sessionId, running) {
+      const current = messageActionsRunning.get() ?? {}
+      const value = running === true
+      if ((current[sessionId] === true) === value) return
+      const next = { ...current }
+      if (value) next[sessionId] = true
+      else delete next[sessionId]
+      messageActionsRunning.set(next)
+    }
     const DEFAULT_FIXED_SHORTCUTS = {
       send: { id: 'fixed.send', keys: ['Enter'], bindings: [{ code: 'Enter', modifiers: [] }] },
       newline: { id: 'fixed.newline', keys: ['Shift+Enter'], bindings: [{ code: 'Enter', modifiers: ['shift'] }] },
@@ -9407,6 +9417,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const state = useStore(controller)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const running = useSession(snapshot => snapshot.running)
+      useEffect(() => {
+        setMessageActionsRunning(sessionId, running === true)
+      }, [sessionId, running])
+      useEffect(() => () => {
+        setMessageActionsRunning(sessionId, false)
+      }, [sessionId])
       const historyOpenState = useSession(snapshot => snapshot.openState)
       const historyHasMore = useSession(snapshot => snapshot.hasMore)
       const historyLoadStatus = useSession(snapshot => snapshot.historyLoadStatus)
@@ -9974,7 +9990,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
      * (text, reference chips and attachment rail); Chatlike only supplies the
      * mode indicator and the pencil send action that replaces DSH's Send.
      */
-    function ComposerEditBar({
+    function ComposerEditBar(props) {
+      const editingState = useStore(props.editing)
+      if (editingState[props.sessionId] === undefined) return null
+      return h(ComposerEditBarActive, props)
+    }
+
+    function ComposerEditBarActive({
       sessionId, controller, notice, t, editing, setEditing, getConversation, getUiConversation,
       getEditDraft, setEditDraft, editStatus, setEditStatus, editActions, readCurrentDraftSnapshot,
       useInput, inputActions, useChat,
@@ -10249,7 +10271,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
      * the Todo, Goal, Queue, and Task cards. It is a normal in-flow dock item,
      * never an overlay on top of those cards or the composer.
      */
-    function ComposerEditDock({ sessionId, controller, editing, editStatus, editActions, useChat, t }) {
+    function ComposerEditDock(props) {
+      const editingState = useStore(props.editing)
+      if (editingState[props.sessionId] === undefined) return null
+      return h(ComposerEditDockActive, props)
+    }
+
+    function ComposerEditDockActive({ sessionId, controller, editing, editStatus, editActions, useChat, t }) {
       const editingState = useStore(editing)
       const state = useStore(controller ?? emptyEditingStore)
       const target = editingState[sessionId]
@@ -13361,6 +13389,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }, 'dsh-chatlike: fixed shortcut references')
       }
 
+      const gateMessageActions = Component => function GatedMessageActions(props) {
+        const running = useStore(messageActionsRunning)
+        if (running?.[props.sessionId] === true) return null
+        return h(Component, props)
+      }
+      const GatedUserMessageActions = gateMessageActions(UserMessageActions)
+      const GatedAssistantMessageActions = gateMessageActions(AssistantMessageActions)
+      const GatedUnfinishedTurnActions = gateMessageActions(UnfinishedTurnActions)
+
       const injectSession = sessionId => ({
         controller: controllerFor(sessionId),
         dialog: dialogStore,
@@ -13390,7 +13427,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           order: 30,
           locale: NS,
           inject: injectSession,
-        }, UserMessageActions),
+        }, GatedUserMessageActions),
       )
 
       ctx.slots.inject('conversation.chat.assistant-actions', () =>
@@ -13400,7 +13437,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           order: 30,
           locale: NS,
           inject: injectSession,
-        }, AssistantMessageActions),
+        }, GatedAssistantMessageActions),
       )
 
       ctx.slots.inject('conversation.chat.turnTail', () =>
@@ -13410,7 +13447,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           order: 30,
           locale: NS,
           inject: injectSession,
-        }, UnfinishedTurnActions),
+        }, GatedUnfinishedTurnActions),
       )
 
       ctx.slots.inject('conversation.input.overlay', () =>

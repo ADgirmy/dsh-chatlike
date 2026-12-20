@@ -8,6 +8,14 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const source = fs.readFileSync(path.join(here, '..', 'client.js'), 'utf8')
 
+function renderRegisteredComponent(component, props) {
+  const node = component(props)
+  if (node !== null && typeof node === 'object' && typeof node.type === 'function' && node.props) {
+    return node.type(node.props)
+  }
+  return node
+}
+
 function reactStub() {
   return {
     createElement: () => null,
@@ -959,7 +967,7 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
       if (typeof node.props?.label === 'string') found.push(node.props)
       if (node.children !== undefined) visit(node.children)
     }
-    visit(component({ ...props, ...extra }))
+    visit(renderRegisteredComponent(component, { ...props, ...extra }))
     return found
   }
   const byLabel = (list, label) => list.find(item => item.label === label)
@@ -1018,7 +1026,7 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
 
   const injected = registrations.find(item => item.key === 'conversation.chat.user-actions').value.options.inject('session-x')
   injected.setEditing('session-x', { messageId: 'u1', seeded: true })
-  const lockedUser = userActions({ ...props, messageId: 'u1', editing: injected.editing })
+  const lockedUser = renderRegisteredComponent(userActions, { ...props, messageId: 'u1', editing: injected.editing })
   const lockedAssistant = buttons(assistantActions, { messageId: 'a1', editing: injected.editing })
   const lockedTail = buttons(turnTail, { turn: { turn: 2 }, editing: injected.editing })
   assert.equal(byLabel(buttons(userActions, { messageId: 'u1', editing: injected.editing }), 'action.edit').disabled, true)
@@ -1032,7 +1040,7 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   const lockedTree = JSON.stringify(lockedUser)
   assert.ok(lockedTree.includes('dshcl-editing-badge'))
   assert.ok(lockedTree.includes('edit.mode.editing'))
-  assert.equal(JSON.stringify(userActions({ ...props, messageId: 'a1', editing: injected.editing })).includes('dshcl-editing-badge'), false)
+  assert.equal(JSON.stringify(renderRegisteredComponent(userActions, { ...props, messageId: 'a1', editing: injected.editing })).includes('dshcl-editing-badge'), false)
 
   injected.setEditing('session-x', null)
   snapshot.messages.u1.goalLocked = true
@@ -1099,7 +1107,7 @@ test('routine successful actions do not raise a notice', async () => {
   const notice = { get: () => notices.at(-1) ?? null, set: value => { notices.push(value) } }
   const assistantActions = registrations
     .find(item => item.key === 'conversation.chat.assistant-actions').value.component
-  const tree = assistantActions({
+  const tree = renderRegisteredComponent(assistantActions, {
     sessionId: 'session-x', messageId: 'a1', controller,
     dialog: { set() {} }, notice, t: key => key,
   })
@@ -1764,7 +1772,7 @@ test('turn-tail fallback finds the numeric turn and switches unfinished reply ve
       return { ok: true }
     },
   }
-  const call = turn => tail.component({
+  const call = turn => renderRegisteredComponent(tail.component, {
     sessionId: 'session-x',
     turn,
     controller,
@@ -4003,9 +4011,15 @@ test('chat-mode-only hides every Chatlike message action outside Chat preset and
     useProjection: key => key === 'agentPreset' ? agentPreset : undefined,
   }
   const component = key => registrations.find(item => item.key === key).value.component
-  const renderUser = () => component('conversation.chat.user-actions')({ ...baseProps, messageId: 'u1' })
-  const renderAssistant = () => component('conversation.chat.assistant-actions')({ ...baseProps, messageId: 'a1' })
-  const renderTail = () => component('conversation.chat.turnTail')({ ...baseProps, turn: { turn: 2 } })
+  const renderUser = () => renderRegisteredComponent(
+    component('conversation.chat.user-actions'), { ...baseProps, messageId: 'u1' },
+  )
+  const renderAssistant = () => renderRegisteredComponent(
+    component('conversation.chat.assistant-actions'), { ...baseProps, messageId: 'a1' },
+  )
+  const renderTail = () => renderRegisteredComponent(
+    component('conversation.chat.turnTail'), { ...baseProps, turn: { turn: 2 } },
+  )
   const rendered = () => [renderUser(), renderAssistant(), renderTail()]
 
   // The new option defaults off: even Standard mode has the normal Chatlike actions.
@@ -4148,8 +4162,12 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
     if (tree.type === 'button' && String(tree.props?.className ?? '').includes('dshcl-btn-primary')) return tree
     return tree.children === undefined ? undefined : primaryButton(tree.children)
   }
-  const assistant = component('conversation.chat.assistant-actions')
-  const tail = component('conversation.chat.turnTail')
+  const assistant = props => renderRegisteredComponent(
+    component('conversation.chat.assistant-actions'), props,
+  )
+  const tail = props => renderRegisteredComponent(
+    component('conversation.chat.turnTail'), props,
+  )
   const tick = () => new Promise(resolve => setImmediate(resolve))
 
   // Default off: the ordinary Regenerate action runs immediately, as before.
@@ -4771,7 +4789,7 @@ test('editing a user message can save an image-only composer draft through the p
     sessionId: 'session-x', messageId: 'u1', controller, notice, t,
     setEditing: injected.setEditing, useProjection: () => undefined,
   }
-  const editButton = findAll(userActions(userProps), node => node.props?.label === 'action.edit')[0]
+  const editButton = findAll(renderRegisteredComponent(userActions, userProps), node => node.props?.label === 'action.edit')[0]
   assert.equal(typeof editButton.props.onClick, 'function')
   editButton.props.onClick()
   assert.deepEqual(JSON.parse(JSON.stringify(injected.editing.get()['session-x'])), {
@@ -4787,7 +4805,7 @@ test('editing a user message can save an image-only composer draft through the p
     normalAttachmentIds: [],
   })
   const editDock = registration('conversation.input.dock').value.component
-  const dock = editDock({
+  const dock = renderRegisteredComponent(editDock, {
     sessionId: 'session-x', editing: injected.editing, editStatus: injected.editStatus,
     editActions: injected.editActions, t,
   })
@@ -4814,7 +4832,7 @@ test('editing a user message can save an image-only composer draft through the p
     },
     releaseDraftAttachment(id) { released.push(id) },
   }
-  const tree = composerEdit({
+  const tree = renderRegisteredComponent(composerEdit, {
     ...injected,
     sessionId: 'session-x', controller, notice, t,
     getConversation: () => conversation,
@@ -4957,7 +4975,7 @@ test('entering edit mode overrides the ordinary draft, keeps per-message drafts,
     resolveDraftAttachments(ids) { return ids.filter(id => liveAttachments.has(id)).map(id => ({ id })) },
     releaseDraftAttachment() {},
   }
-  const render = () => composerEdit({
+  const render = () => renderRegisteredComponent(composerEdit, {
     ...injected,
     sessionId: 'session-x', controller, notice, t,
     getConversation: () => conversation,
@@ -5153,7 +5171,7 @@ test('edit mode restores sent file and session mentions and quotes as structured
     }]]),
   }
   injected.setEditing('session-x', { messageId: 'u1', seeded: false, turn: 1, preview: text })
-  const tree = composerEdit({
+  const tree = renderRegisteredComponent(composerEdit, {
     ...injected,
     sessionId: 'session-x', controller, notice, t,
     getConversation: () => conversation,
@@ -5329,7 +5347,7 @@ test('the edit dock locate button scrolls the edited user row into view and has 
     if (node.children !== undefined) findAll(node.children, className, found)
     return found
   }
-  const render = (useChat) => dock({
+  const render = (useChat) => renderRegisteredComponent(dock, {
     sessionId: 'session-x', editing: injected.editing, editStatus: injected.editStatus,
     editActions: injected.editActions, t: key => key, useChat,
   })
@@ -5788,8 +5806,12 @@ test('the assistant pencil opens the in-place editor state and locks other messa
       register(options, component) { return { options, component } },
     },
   })
-  const assistantActions = registrations.find(item => item.key === 'conversation.chat.assistant-actions').value.component
-  const userActions = registrations.find(item => item.key === 'conversation.chat.user-actions').value.component
+  const assistantActions = props => renderRegisteredComponent(
+    registrations.find(item => item.key === 'conversation.chat.assistant-actions').value.component, props,
+  )
+  const userActions = props => renderRegisteredComponent(
+    registrations.find(item => item.key === 'conversation.chat.user-actions').value.component, props,
+  )
   const injected = registrations.find(item => item.key === 'conversation.chat.assistant-actions').value.options.inject('session-x')
   assert.equal(typeof injected.inlineEditing.get, 'function')
   assert.equal(typeof injected.setInlineEditing, 'function')
