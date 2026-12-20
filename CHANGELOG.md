@@ -1,14 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.4.6 — 2026-12-21
 
 ### 中文
+- **修复关闭流式动画后长会话在工具调用时出现长帧。** 流式文字动画引擎不再在用户设置加载前以默认开启状态启动一次；只有设置快照就绪后才创建，且在 `streamAnimation: false` 时保持未启动。引擎停止时立即释放全局 `<style>` 和 `CSS.highlights` 注册，重新启用时再创建，消除了约 1900 行会话在每次工具调用前后出现约 290ms 长帧的问题。
 - **流式跟随滚动的速度更平滑。** 跟随尾部时不再在每次内容增长时重置一段缓动曲线，而是在 `requestAnimationFrame` 中维护连续滚动速度：从静止按最大加速度（1800px/s²）平滑起步，速度变化受加速度上限约束；响应时间随最近的内容增长速度（240ms 窗口平滑）在 96–180ms 间自适应，峰值速度上限为 900–3000px/s。流式输出期间允许视口略微落后于真实底部（底部正文可能短暂溢出可见区域），短暂追平当前底部时也不会中途停住或重置速度；输出停止后会平滑减速到精确底部。滚轮、触摸等操作仍会立即取消跟随并让出控制，全程只写 `scrollTop`，不调用 `scrollTo`。
 - **生成结束后的收尾滚动更平滑。** 流式标记消失后不再立即卸载滚动跟随器；到达当前底部后会继续跟随，直到 DSH 的运行状态被本轮操作栏替换（下方 UI 加载完成），之后等待约 300ms 没有新的高度变化才恢复原生滚动。这样最后出现的内容、操作栏和 Chatlike 消息按钮带来的高度变化都会由同一个动画平滑接住。滚轮、触摸等用户操作仍会立即取消跟随。
 - **降低生成期间的每帧开销。** 普通消息操作栏和版本桥不再让每条消息在每次 DSH Chat 快照更新时都执行节点查询：普通消息不订阅 Chat 快照，只在需要替换版本正文、续写流或分享时按需解析节点；没有编辑目标时编辑栏也直接返回，不再构建 Chat 节点索引。流式文字淡入会跳过代码、公式、隐藏内容等不可淡入子树，移除逐帧重复的 Range 校验，并把短时间内的连续新文本合并到同一个淡入分组，减少 DOM 遍历和高亮范围迁移。滚动跟随器每帧只读取一次 `scrollTop`。
 - **降低工具调用时的帧开销。** 流式文字淡入的 mutation 处理跳过 tool-call／tool-result 等非 assistant-step 流程子树，不再扫描工具参数和结果 DOM 来找流式根；版本替换观察器也忽略这些流程行的更新，并在应用时只查询当前需要替换的节点键。没有隐藏轮次、模型隐藏或收尾切换时，TranscriptPatcher 在运行期间只更新运行状态条的可见性，不再每次结构变化都重建全部 reveal 端点和轮次／分组隐藏状态；隐藏与模型隐藏集合为空时也跳过对应扫描。
 
 ### English
+- **Fix long frames around tool calls in long sessions when streaming animation is off.** The streaming text animation engine is no longer started with its default-on preference before the user's settings load; it is created only after the settings snapshot is ready and stays inactive when `streamAnimation: false`. Stopping the engine now immediately releases its global `<style>` and `CSS.highlights` registrations and recreates them if the setting is enabled again, eliminating the roughly 290ms long frames previously observed around tool calls in a ~1900-row session.
 - **Smoother streaming follow-scroll velocity.** While following the tail, each content update no longer restarts an easing curve; the follower keeps a continuous scroll velocity in `requestAnimationFrame`. It accelerates from rest under a maximum acceleration (1800px/s²), and velocity changes are acceleration-limited. The response time adapts between 96ms and 180ms to the recent content-growth speed (smoothed over a 240ms window), with peak speed capped at 900–3000px/s. While output is streaming, the viewport may trail the true bottom slightly (bottom text can briefly overflow below the visible area); briefly catching the current bottom does not stop the follower or reset its velocity. Stopping output decelerates smoothly onto the exact bottom; wheel, touch, and other reader input still cancel following immediately and yield control, and the follower writes only `scrollTop` without calling `scrollTo`.
 - **Smoother post-generation settle.** When streaming ends, the scroll follower is no longer removed immediately. After reaching the current bottom it keeps following until DSH replaces its running status with the completed turn's actions row (the lower UI), then waits for about 300ms without further height growth before restoring native scrolling. Late content, action-row, and Chatlike message-button height changes are therefore picked up by the same animation. Wheel, touch, and other user input still cancel following immediately.
 - **Reduce per-frame overhead during generation.** Ordinary message action rows and variant bridges no longer make every message run a Chat node lookup on every DSH Chat snapshot update: ordinary messages do not subscribe to the Chat snapshot, and the node is resolved on demand only for variant text replacement, a continuation stream, or sharing; without an edit target the composer edit controls also return before building the Chat node index. Streaming text fades now skip non-fadeable subtrees such as code, math, and hidden content, stop re-validating ranges every frame, and merge rapid consecutive chunks into one fade bucket to reduce DOM walks and highlight range moves. The scroll follower reads `scrollTop` once per frame.
@@ -269,5 +271,105 @@
 - **Local file links.** The visual editor accepts DSH-style local links (relative, drive-letter and backslash paths, line suffixes, percent escapes, and space-containing angle-bracket destinations). The Tiptap link validator and link form share the same rules.
 - **Code-block and table presentation.** Edited code blocks show a language title from the fence info string plus a copy action; edited tables follow DSH Markdown’s type scale, separators, and wide-table scrolling while still round-tripping their language and alignment to Markdown.
 - Updated third-party notices and the full behavior reference. All 166 tests and 13 real-DSH contract checks pass.
+
+## 1.0.0 — 2026-12-17
+
+### 中文
+- 使用原生轮次导航，只隐藏真正被删除的轮次。
+- 将原生轮次轨道过滤到当前可见路径。
+- 刷新用户文档，并确定包名范围。
+- 保留现有的 `dsh-chatlike` 包名。
+
+### English
+- Use native turn navigation and hide only deleted turns.
+- Filter the native turn rail to the current visible path.
+- Refresh user docs and scope the package name.
+- Keep the existing `dsh-chatlike` package name.
+
+## 0.9.7 — 2026-12-17
+
+### 中文
+- 过滤轮次轨道，并加载更早的可见历史。
+
+### English
+- Filter the turn rail and load earlier visible history.
+
+## 0.9.6 — 2026-12-17
+
+### 中文
+- 只为真实可见的端点显示消息操作行。
+
+### English
+- Reveal action rows only for real visible endpoints.
+
+## 0.9.5 — 2026-12-17
+
+### 中文
+- 将其他被动的 next-step 上下文提示纳入忙碌状态判定。
+- 提升子交换记录时，保留已删除版本的槽位。
+
+### English
+- Cover other passive next-step context notices in busy audit.
+- Preserve deleted version slots when promoting child exchanges.
+
+## 0.9.4 — 2026-12-17
+
+### 中文
+- 修复权限变更提示导致会话卡在忙碌状态的问题。
+
+### English
+- Stop permission-change notices from wedging session busy state.
+
+## 0.9.3 — 2026-12-17
+
+### 中文
+- 原生重新生成期间允许使用 DSH 的忙碌输入框。
+
+### English
+- Allow DSH busy composer during native regeneration.
+
+## 0.9.2 — 2026-12-17
+
+### 中文
+- 在加载状态时修复被污染的分支重放。
+
+### English
+- Heal polluted branch replays on state load.
+
+## 0.9.1 — 2026-12-17
+
+### 中文
+- 修复隐藏版本的编辑操作，并恢复每个分支自己的模板。
+
+### English
+- Fix hidden edit actions and restore each branch's own template.
+
+## 0.9.0 — 2026-12-17
+
+### 中文
+- 首次公开发布。
+- 初始提交：Chatlike 0.9.0。
+- 精简界面标签与弹窗文案。
+- 完善删除选项，并稳定选项光标位置。
+- 将版本切换器放在前面，并允许无改动的编辑。
+- 修复 `TurnLocation` 所有者的未完成回合尾部控件。
+- 将分支版本物化为真实的 DSH 回合。
+- 修复分支切换后用户提问消失的问题。
+- 在 Chatlike 对话中隐藏 DSH 内置历史分页器。
+- 切换分支版本时隐藏被替换的后缀。
+- 插件卸载前导出每个叶子对话版本。
+
+### English
+- Initial public release.
+- Initial commit: Chatlike 0.9.0.
+- Simplify UI labels and dialog copy.
+- Refine delete options and stabilize option cursor.
+- Place version switcher first and allow unchanged edits.
+- Fix unfinished turn-tail controls for TurnLocation owners.
+- Materialize branch versions as real DSH turns.
+- Fix vanished user prompts after branch switches.
+- Hide DSH built-in history pager in Chatlike chats.
+- Hide replaced suffix while switching branch versions.
+- Export every leaf conversation version before plugin uninstall.
 
 [Full behavior and implementation reference](docs/REFERENCE.md)

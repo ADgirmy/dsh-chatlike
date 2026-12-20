@@ -115,7 +115,7 @@ dsh plugin --profile web add /绝对路径/dsh-chatlike
 - `/goal` 自动轮次会进入版本树但保持只读，以保证 DSH 的目标轮次重放规则。
 - Chatlike 依赖部分 DSH 内部接口，升级后可能需要适配；完整行为和已知限制见[详细行为参考](docs/REFERENCE.md)。
 
-欢迎在 [GitHub Issues](https://github.com/ADgirmy/dsh-chatlike/issues) 反馈问题。许可：[MIT](LICENSE)。
+更新日志见 [CHANGELOG.md](CHANGELOG.md)；欢迎在 [GitHub Issues](https://github.com/ADgirmy/dsh-chatlike/issues) 反馈问题。许可：[MIT](LICENSE)。
 
 ---
 
@@ -236,4 +236,4 @@ Change these on **Plugins → Installed plugins → Chatlike**, under **General 
 - `/goal` automatic rounds enter the version tree but stay read-only so DSH's goal-round replay rules remain intact.
 - Chatlike relies on some DSH internal interfaces and may need adaptation after an upgrade. See the [detailed behavior reference](docs/REFERENCE.md) for complete behavior and known limitations.
 
-Feedback is welcome in [GitHub Issues](https://github.com/ADgirmy/dsh-chatlike/issues). License: [MIT](LICENSE).
+See [CHANGELOG.md](CHANGELOG.md) for release history. Feedback is welcome in [GitHub Issues](https://github.com/ADgirmy/dsh-chatlike/issues). License: [MIT](LICENSE).
