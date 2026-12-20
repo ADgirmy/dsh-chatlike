@@ -3989,6 +3989,144 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
 })
 
+test('streaming animation waits for the first ready settings snapshot', () => {
+  let loaded
+  const highlights = new Map()
+  const observers = []
+  const createdStyles = []
+  class FakeHighlight {
+    constructor() { this.ranges = new Set() }
+  }
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback
+      this.observed = false
+      this.disconnected = false
+      observers.push(this)
+    }
+    observe() { this.observed = true }
+    disconnect() { this.disconnected = true }
+  }
+  const head = {
+    childNodes: [],
+    append(node) { this.childNodes.push(node) },
+  }
+  const documentElement = {
+    attrs: new Map(),
+    style: {},
+    setAttribute(name, value) { this.attrs.set(name, value) },
+    removeAttribute(name) { this.attrs.delete(name) },
+    getAttribute(name) { return this.attrs.get(name) ?? null },
+  }
+  const documentRef = {
+    head,
+    body: {},
+    documentElement,
+    visibilityState: 'visible',
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll() { return [] },
+    querySelector() { return null },
+    createTreeWalker() { return { nextNode() { return null } } },
+    createRange() { return { setStart() {}, setEnd() {}, toString() { return '' } } },
+    createElement(tagName) {
+      if (tagName !== 'style') return { nodeType: 1, childNodes: [] }
+      const style = {
+        attributes: new Map(),
+        textContent: '',
+        setAttribute(name, value) { this.attributes.set(name, value) },
+        remove() { this.removed = true },
+      }
+      createdStyles.push(style)
+      return style
+    },
+  }
+  const windowRef = {
+    __ModuleLoader__: { load(entry) { loaded = entry } },
+    CSS: { highlights, supports: () => true },
+    Highlight: FakeHighlight,
+    MutationObserver: FakeMutationObserver,
+    Element: class {},
+    getComputedStyle() { return {} },
+    performance: { now: () => 1000 },
+    matchMedia() {
+      return { matches: false, addEventListener() {}, removeEventListener() {} }
+    },
+    requestAnimationFrame() { return 1 },
+    cancelAnimationFrame() {},
+    setTimeout() { return 1 },
+    clearTimeout() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const sandbox = { window: windowRef, document: documentRef, setTimeout, clearTimeout }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  assert.ok(loaded)
+
+  let snapshot = { status: 'loading', writable: true, revision: 0 }
+  const listeners = new Set()
+  const configForm = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+  const configForms = {
+    get(namespace) {
+      assert.equal(namespace, 'dsh-chatlike')
+      return configForm
+    },
+    whileServed(namespaces, register) {
+      return register(new Set(namespaces))
+    },
+  }
+  const effects = []
+  const ctx = {
+    get(name) { return name === 'configForms' ? configForms : undefined },
+    effect(fn) {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') effects.push(cleanup)
+      return () => {}
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(_key, callback) { callback() },
+      register(_options, component) { return component },
+    },
+  }
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement: () => null,
+    useState: value => [value, () => {}],
+    useEffect: () => {},
+    useRef: value => ({ current: value }),
+  }
+  const plugin = loaded.factory(() => react)
+  plugin.apply(ctx)
+
+  assert.equal(createdStyles.length, 0, 'no style is created while settings are loading')
+  assert.equal(highlights.size, 0)
+  assert.equal(observers.length, 0)
+
+  snapshot = { status: 'ready', value: { streamAnimation: false }, writable: true, revision: 1 }
+  for (const listener of [...listeners]) listener()
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().streamAnimation, false)
+  assert.equal(createdStyles.length, 0, 'a resolved false preference never starts the animation')
+  assert.equal(highlights.size, 0)
+  assert.equal(observers.length, 0)
+
+  snapshot = { status: 'ready', value: { streamAnimation: true }, writable: true, revision: 2 }
+  for (const listener of [...listeners]) listener()
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().streamAnimation, true)
+  assert.equal(createdStyles.length, 1)
+  assert.equal(highlights.size, 32)
+  assert.equal(observers.length, 1)
+  assert.equal(observers[0].observed, true)
+
+  for (const cleanup of effects.reverse()) cleanup()
+})
+
 test('chat-mode-only hides every Chatlike message action outside Chat preset and restores it live', async () => {
   const react = {
     Fragment: Symbol('Fragment'),

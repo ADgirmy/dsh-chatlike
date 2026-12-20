@@ -13331,10 +13331,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         'dsh-chatlike: view switch animation',
       )
 
-      ctx.effect(
-        () => installStreamingTextAnimation(),
-        'dsh-chatlike: streaming text animation',
-      )
+      let streamingTextAnimationDispose = null
+      let streamingTextAnimationInstalled = false
+      let streamingTextAnimationDisposed = false
+      // Do not create the engine with the default preference before the first
+      // settings snapshot is ready. Install it only after the saved
+      // preferences have been applied, or immediately when there is no
+      // settings form to supply them.
+      const installStreamingAnimation = () => {
+        if (streamingTextAnimationInstalled || streamingTextAnimationDisposed) return
+        streamingTextAnimationInstalled = true
+        streamingTextAnimationDispose = installStreamingTextAnimation()
+      }
 
       if (uiWorkspace !== undefined && uiWorkspace !== null
         && typeof uiWorkspace.openSession === 'function') {
@@ -13398,6 +13406,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 enabledQuickButtons,
               })
             }
+            if (snapshot.status === 'ready') installStreamingAnimation()
           }
           applyUiPreferences()
           const unsubscribe = settingsForm.subscribe(applyUiPreferences)
@@ -13428,6 +13437,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           ), 'dsh-chatlike: plugin detail settings')
         }
       }
+
+      ctx.effect(() => () => {
+        streamingTextAnimationDisposed = true
+        streamingTextAnimationDispose?.()
+        streamingTextAnimationDispose = null
+      }, 'dsh-chatlike: streaming text animation')
+
+      if (settingsForm === null) installStreamingAnimation()
 
       const fixedCatalog = shortcuts?.fixedCatalog
       if (fixedCatalog !== undefined && fixedCatalog !== null
