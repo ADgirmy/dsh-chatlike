@@ -3180,8 +3180,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       '[data-dshcl-variant-content]', '[data-dshcl-inline-editor]', '[data-dshcl-hidden]',
     ].join(',')
     const STREAM_SCROLL_RESPONSE_MS = 500
-    const STREAM_SCROLL_MAX_STEP_SECONDS = 0.05
-    const STREAM_SCROLL_MAX_SPEED = 1200
+    const STREAM_SCROLL_MAX_STEP_SECONDS = 1 / 60
+    const STREAM_SCROLL_MAX_SPEED = 360
     const STREAM_SCROLL_FOLLOW_THRESHOLD = 25
     const STREAM_SCROLL_READER_COOLDOWN_MS = 180
     const STREAM_SCROLL_READER_SETTLE_MS = 550

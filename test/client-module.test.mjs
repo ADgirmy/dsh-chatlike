@@ -6818,13 +6818,21 @@ test('streaming scroll follows content smoothly and yields to reader scrolling',
   markerScroller.scrollTop = 900
   assert.equal(markerScroller.scrollTop, 300, 'DSH follow intent enables smooth capture')
   assert.ok(frames.size > 0)
+  let markerPrevious = markerScroller.scrollTop
+  let markerMaxStep = 0
   currentTime += 16
   runFrame(currentTime)
+  markerMaxStep = Math.max(markerMaxStep, markerScroller.scrollTop - markerPrevious)
+  markerPrevious = markerScroller.scrollTop
   assert.ok(markerScroller.scrollTop > 300 && markerScroller.scrollTop < 900)
   for (let index = 0; index < 240 && markerScroller.scrollTop < 899.5; index += 1) {
     currentTime += 16
     runFrame(currentTime)
+    markerMaxStep = Math.max(markerMaxStep, markerScroller.scrollTop - markerPrevious)
+    markerPrevious = markerScroller.scrollTop
   }
+  assert.ok(markerMaxStep > 0.5 && markerMaxStep <= 6.2,
+    'a large target gap still advances in small per-frame steps')
   for (let index = 0; index < 30 && frames.size > 0; index += 1) {
     currentTime += 16
     runFrame(currentTime)
