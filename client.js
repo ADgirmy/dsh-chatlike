@@ -3151,19 +3151,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     let streamingTextAnimationSerial = 0
-    // DeepSeek's streaming text fades new chunks from 20% to full opacity over
-    // 400ms. Keep the host Markdown DOM intact: the fade is painted with CSS
-    // Custom Highlight ranges, and block heights follow with a short transition.
+    // Streaming text fades new chunks from 20% to full opacity over a wide
+    // tail window so more recent output stays in transition at once. Keep the
+    // host Markdown DOM intact: the fade is painted with CSS Custom Highlight
+    // ranges, and block heights follow with an adaptive spring.
     // Static opacity buckets plus one inherited custom property avoid rewriting
     // highlight styles every frame, which would invalidate the whole document.
-    const STREAM_TEXT_FADE_MS = 400
+    const STREAM_TEXT_FADE_MS = 700
     const STREAM_TEXT_FADE_START = 0.2
     const STREAM_TEXT_FADE_MAX_LENGTH = 4000
-    const STREAM_FADE_LEVELS = 24
+    const STREAM_FADE_LEVELS = 32
     const STREAM_FADE_MAX_ACTIVE = 128
     const STREAM_BASE_PROPERTY = '--dshcl-stream-base'
-    const STREAM_HEIGHT_MS = 180
-    const STREAM_HEIGHT_TIMER_PAD_MS = 100
+    const STREAM_HEIGHT_RESPONSE_MS = 300
+    const STREAM_HEIGHT_MAX_STEP_SECONDS = 0.05
     // Expand horizontally so outside list markers stay visible while the
     // vertical height transitions.
     const STREAM_HEIGHT_CLIP = 'inset(0 -100px)'
@@ -3209,7 +3210,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const fadeMs = Number.isFinite(options.fadeMs) && options.fadeMs > 0
         ? options.fadeMs : STREAM_TEXT_FADE_MS
       const heightMs = Number.isFinite(options.heightMs) && options.heightMs > 0
-        ? options.heightMs : STREAM_HEIGHT_MS
+        ? options.heightMs : STREAM_HEIGHT_RESPONSE_MS
+      const heightOmega = 2 * 1000 / heightMs
 
       const instanceId = `dshcl-stream-${++streamingTextAnimationSerial}`
       let resources = null
@@ -3218,8 +3220,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const activeHeightStates = new Set()
       let knownRoots = new WeakSet()
       let blockStates = new WeakMap()
+      let blockFades = new WeakMap()
       let observer = null
       let frame = null
+      let heightFrame = null
       let active = false
       let disposed = false
       const perf = win.performance !== undefined && win.performance !== null
@@ -3267,6 +3271,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           for (const block of node.querySelectorAll(STREAM_BLOCK_SELECTOR)) blocks.push(block)
         }
         return blocks
+      }
+
+      function streamingBlocksInSubtree(target) {
+        const blocks = new Set()
+        if (closestOf(target, STREAM_ROOT_SELECTOR) !== null) {
+          for (const block of blocksInNode(target)) blocks.add(block)
+        }
+        if (typeof target.querySelectorAll === 'function') {
+          for (const root of target.querySelectorAll(STREAM_ROOT_SELECTOR)) {
+            for (const block of blocksInNode(root)) blocks.add(block)
+          }
+        }
+        return [...blocks]
       }
 
       function blockOfNode(node) {
@@ -3345,6 +3362,55 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         frame = win.requestAnimationFrame(renderFades)
       }
 
+      function releaseFadeParent(parent) {
+        const entry = baseParents.get(parent)
+        if (entry === undefined) return
+        entry.count -= 1
+        if (entry.count > 0) return
+        baseParents.delete(parent)
+        try {
+          parent.style?.removeProperty?.(STREAM_BASE_PROPERTY)
+        } catch {
+          // A detached parent may already have lost its style object.
+        }
+      }
+
+      function acquireFadeParent(fade, parent) {
+        if (fade.parentSet.has(parent)) return true
+        if (parent === null || parent === undefined
+          || parent.style === null || parent.style === undefined
+          || typeof parent.style.setProperty !== 'function') return false
+        let entry = baseParents.get(parent)
+        if (entry === undefined) {
+          let color
+          try {
+            color = win.getComputedStyle(parent).color
+          } catch {
+            return false
+          }
+          if (typeof color !== 'string' || color === ''
+            || color === 'transparent' || color === 'rgba(0, 0, 0, 0)') return false
+          try {
+            parent.style.setProperty(STREAM_BASE_PROPERTY, color)
+          } catch {
+            return false
+          }
+          entry = { count: 0, color }
+          baseParents.set(parent, entry)
+        } else if (typeof parent.style.getPropertyValue === 'function'
+          && parent.style.getPropertyValue(STREAM_BASE_PROPERTY) !== entry.color) {
+          try {
+            parent.style.setProperty(STREAM_BASE_PROPERTY, entry.color)
+          } catch {
+            return false
+          }
+        }
+        entry.count += 1
+        fade.parents.push(parent)
+        fade.parentSet.add(parent)
+        return true
+      }
+
       function releaseFade(fade) {
         if (!activeFades.has(fade)) return
         activeFades.delete(fade)
@@ -3352,23 +3418,27 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (highlight !== undefined && highlight !== null) {
           for (const item of fade.ranges) highlight.delete(item.range)
         }
-        for (const parent of fade.parents) {
-          const entry = baseParents.get(parent)
-          if (entry === undefined) continue
-          entry.count -= 1
-          if (entry.count <= 0) {
-            baseParents.delete(parent)
-            try {
-              parent.style?.removeProperty?.(STREAM_BASE_PROPERTY)
-            } catch {
-              // A detached parent may already have lost its style object.
-            }
-          }
+        const parents = fade.parents
+        fade.parents = []
+        fade.parentSet.clear()
+        for (const parent of parents) releaseFadeParent(parent)
+        const fades = blockFades.get(fade.block)
+        if (fades !== undefined) {
+          fades.delete(fade)
+          if (fades.size === 0) blockFades.delete(fade.block)
         }
+      }
+
+      function releaseFadesForBlock(block) {
+        const fades = blockFades.get(block)
+        if (fades === undefined) return
+        for (const fade of [...fades]) releaseFade(fade)
+        blockFades.delete(block)
       }
 
       function clearFades() {
         for (const fade of [...activeFades]) releaseFade(fade)
+        blockFades = new WeakMap()
         for (const parent of [...baseParents.keys()]) {
           try {
             parent.style?.removeProperty?.(STREAM_BASE_PROPERTY)
@@ -3446,104 +3516,127 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (activeFades.size > 0) scheduleFrame()
       }
 
-      function createFade(ranges, at) {
-        if (!active || resources === null || ranges.length === 0 || ranges.length > 256) {
-          return false
-        }
-        if (activeFades.size >= STREAM_FADE_MAX_ACTIVE) return false
-        const uniqueParents = new Set()
-        for (const item of ranges) {
-          const parent = item.parent
-          if (parent !== null && parent !== undefined
-            && parent.style !== null && parent.style !== undefined
-            && typeof parent.style.setProperty === 'function') {
-            uniqueParents.add(parent)
-          }
-        }
-        if (uniqueParents.size === 0) return false
-        const parents = []
-        for (const parent of uniqueParents) {
-          let entry = baseParents.get(parent)
-          if (entry === undefined) {
-            let color
-            try {
-              color = win.getComputedStyle(parent).color
-            } catch {
-              continue
-            }
-            if (typeof color !== 'string' || color === ''
-              || color === 'transparent' || color === 'rgba(0, 0, 0, 0)') continue
-            try {
-              parent.style.setProperty(STREAM_BASE_PROPERTY, color)
-            } catch {
-              continue
-            }
-            entry = { count: 0, color }
-            baseParents.set(parent, entry)
-          } else if (typeof parent.style.getPropertyValue === 'function'
-            && parent.style.getPropertyValue(STREAM_BASE_PROPERTY) !== entry.color) {
-            try {
-              parent.style.setProperty(STREAM_BASE_PROPERTY, entry.color)
-            } catch {
-              continue
-            }
-          }
-          entry.count += 1
-          parents.push(parent)
-        }
-        if (parents.length === 0) return false
-        const parentSet = new Set(parents)
-        const validRanges = ranges.filter(item => parentSet.has(item.parent))
-        if (validRanges.length === 0) {
-          for (const parent of parents) {
-            const entry = baseParents.get(parent)
-            if (entry === undefined) continue
-            entry.count -= 1
-            if (entry.count <= 0) {
-              baseParents.delete(parent)
-              try {
-                parent.style.removeProperty(STREAM_BASE_PROPERTY)
-              } catch {
-                // The parent may be leaving the document.
-              }
-            }
-          }
-          return false
-        }
-        const highlight = resources.highlights[0]
-        for (const item of validRanges) highlight.add(item.range)
-        activeFades.add({
-          ranges: validRanges,
-          parents,
-          start: at,
-          level: 0,
-        })
-        scheduleFrame()
-        return true
-      }
-
-      function fadeTextRange(entries, start, end) {
-        if (!active || start >= end || (end - start) > STREAM_TEXT_FADE_MAX_LENGTH) return
-        const ranges = []
+      function makeFadeItems(entries, start, end) {
+        const items = []
         for (const entry of entries) {
           const from = Math.max(start, entry.start)
           const to = Math.min(end, entry.end)
           if (from >= to) continue
-          const parent = entry.node.parentElement
+          const node = entry.node
+          const parent = node.parentElement
           if (parent === null || parent === undefined) continue
-          const range = doc.createRange()
           const localStart = from - entry.start
           const localEnd = to - entry.start
-          range.setStart(entry.node, localStart)
-          range.setEnd(entry.node, localEnd)
+          const range = doc.createRange()
+          range.setStart(node, localStart)
+          range.setEnd(node, localEnd)
           if (range.collapsed === true) continue
-          ranges.push({
+          items.push({
             range,
-            expected: entry.node.data.slice(localStart, localEnd),
+            expected: node.data.slice(localStart, localEnd),
+            node,
+            localStart,
+            localEnd,
             parent,
           })
+          if (items.length > 256) return []
         }
-        if (ranges.length > 0) createFade(ranges, nowMs())
+        return items
+      }
+
+      // DSH's streaming Markdown lets React replace a text node's whole data
+      // on every chunk. A live Range collapses to zero when its node's data is
+      // replaced, which would make older fade buckets pop to full color at
+      // once. Rebuild each fade from its block offsets after DOM updates:
+      // surviving text nodes only need their boundaries reset, while replaced
+      // nodes get fresh Ranges with their base-color parent reacquired.
+      function refreshFadeRanges(fade, entries, textLength) {
+        if (fade.endOffset > textLength || !activeFades.has(fade)) {
+          releaseFade(fade)
+          return false
+        }
+        let rebuild = false
+        for (const item of fade.ranges) {
+          const node = item.node
+          if (node === null || node === undefined || node.isConnected === false
+            || node.nodeType !== 3 || typeof node.data !== 'string'
+            || node.parentElement !== item.parent
+            || node.data.length < item.localEnd
+            || node.data.slice(item.localStart, item.localEnd) !== item.expected) {
+            rebuild = true
+            break
+          }
+          if (item.range.startContainer === node && item.range.startOffset === item.localStart
+            && item.range.endContainer === node && item.range.endOffset === item.localEnd) {
+            continue
+          }
+          try {
+            item.range.setStart(node, item.localStart)
+            item.range.setEnd(node, item.localEnd)
+          } catch {
+            rebuild = true
+            break
+          }
+        }
+        if (!rebuild) return true
+        const items = makeFadeItems(entries, fade.startOffset, fade.endOffset)
+        if (items.length === 0) {
+          releaseFade(fade)
+          return false
+        }
+        const valid = []
+        for (const item of items) {
+          if (acquireFadeParent(fade, item.parent)) valid.push(item)
+        }
+        if (valid.length === 0) {
+          releaseFade(fade)
+          return false
+        }
+        const highlight = resources?.highlights?.[fade.level]
+        if (highlight === undefined || highlight === null) {
+          releaseFade(fade)
+          return false
+        }
+        for (const item of fade.ranges) highlight.delete(item.range)
+        fade.ranges = valid
+        for (const item of valid) highlight.add(item.range)
+        return true
+      }
+
+      function createFade(block, entries, startOffset, endOffset, at) {
+        if (!active || resources === null || startOffset >= endOffset) return false
+        if ((endOffset - startOffset) > STREAM_TEXT_FADE_MAX_LENGTH) return false
+        if (activeFades.size >= STREAM_FADE_MAX_ACTIVE) return false
+        const items = makeFadeItems(entries, startOffset, endOffset)
+        if (items.length === 0) return false
+        const fade = {
+          block,
+          startOffset,
+          endOffset,
+          ranges: [],
+          parents: [],
+          parentSet: new Set(),
+          start: at,
+          level: 0,
+        }
+        for (const item of items) {
+          if (acquireFadeParent(fade, item.parent)) fade.ranges.push(item)
+        }
+        if (fade.ranges.length === 0) {
+          for (const parent of fade.parents) releaseFadeParent(parent)
+          return false
+        }
+        const highlight = resources.highlights[0]
+        for (const item of fade.ranges) highlight.add(item.range)
+        activeFades.add(fade)
+        let fades = blockFades.get(block)
+        if (fades === undefined) {
+          fades = new Set()
+          blockFades.set(block, fades)
+        }
+        fades.add(fade)
+        scheduleFrame()
+        return true
       }
 
       function styleNumber(value) {
@@ -3615,7 +3708,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const height = state.height
         const anim = height?.anim
         if (anim === null || anim === undefined) return
-        if (anim.timer !== null && anim.timer !== undefined) win.clearTimeout(anim.timer)
         activeHeightStates.delete(state)
         const block = state.block
         if (block?.style !== undefined && block.style !== null) {
@@ -3633,18 +3725,108 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       function clearHeightAnimations() {
         for (const state of [...activeHeightStates]) finishHeightAnimation(state)
         activeHeightStates.clear()
+        if (heightFrame !== null) {
+          win.cancelAnimationFrame(heightFrame)
+          heightFrame = null
+        }
       }
 
-      function armHeightTimer(state) {
-        const height = state.height
-        const anim = height?.anim
-        if (anim === null || anim === undefined) return
-        if (anim.timer !== null && anim.timer !== undefined) win.clearTimeout(anim.timer)
-        anim.timer = win.setTimeout(() => {
-          if (state.height?.anim !== anim) return
-          anim.timer = null
-          finishHeightAnimation(state)
-        }, heightMs + STREAM_HEIGHT_TIMER_PAD_MS)
+      function beginHeightAnimation(state, fromHeight, target, rect, metrics) {
+        const block = state.block
+        const original = {
+          height: block.style.height,
+          transition: block.style.transition,
+          clipPath: block.style.clipPath,
+          overflow: block.style.overflow,
+          overflowX: block.style.overflowX,
+          overflowY: block.style.overflowY,
+        }
+        block.style.transition = 'none'
+        block.style.height = `${fromHeight}px`
+        block.style.clipPath = STREAM_HEIGHT_CLIP
+        state.height = {
+          cssHeight: target,
+          width: rect.width,
+          metrics,
+          anim: {
+            x: fromHeight,
+            velocity: 0,
+            target,
+            last: nowMs(),
+            original,
+          },
+        }
+        activeHeightStates.add(state)
+        scheduleHeightFrame()
+      }
+
+      function animateNewBlockHeight(block, state) {
+        const metrics = heightMetricsFor(block)
+        if (metrics === null) {
+          state.height = null
+          return
+        }
+        const rect = block.getBoundingClientRect()
+        const target = cssHeightFromBorderBox(rect.height, metrics)
+        if (target < 1) {
+          state.height = {
+            cssHeight: target,
+            width: rect.width,
+            metrics,
+            anim: null,
+          }
+          return
+        }
+        beginHeightAnimation(state, 0, target, rect, metrics)
+      }
+
+      function scheduleHeightFrame() {
+        if (!active || heightFrame !== null || activeHeightStates.size === 0) return
+        heightFrame = win.requestAnimationFrame(renderHeights)
+      }
+
+      function renderHeights() {
+        heightFrame = null
+        if (!active || disposed) return
+        const at = nowMs()
+        for (const state of [...activeHeightStates]) {
+          const height = state.height
+          const anim = height?.anim
+          const block = state.block
+          if (anim === null || anim === undefined) {
+            activeHeightStates.delete(state)
+            continue
+          }
+          if (block === null || block === undefined || block.isConnected === false) {
+            finishHeightAnimation(state)
+            continue
+          }
+          const dt = Math.min(
+            STREAM_HEIGHT_MAX_STEP_SECONDS,
+            Math.max(0, (at - anim.last) / 1000),
+          )
+          anim.last = at
+          if (dt > 0) {
+            const displacement = anim.target - anim.x
+            const acceleration = heightOmega * heightOmega * displacement
+              - 2 * heightOmega * anim.velocity
+            anim.velocity += acceleration * dt
+            const next = anim.x + anim.velocity * dt
+            if ((displacement >= 0 && next >= anim.target)
+              || (displacement <= 0 && next <= anim.target)) {
+              anim.x = anim.target
+              anim.velocity = 0
+            } else {
+              anim.x = next
+            }
+          }
+          if (Math.abs(anim.target - anim.x) < 0.5) {
+            finishHeightAnimation(state)
+            continue
+          }
+          block.style.height = `${anim.x}px`
+        }
+        if (activeHeightStates.size > 0) scheduleHeightFrame()
       }
 
       function updateBlockHeight(block, state) {
@@ -3689,8 +3871,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (Math.abs(target - anim.target) > 0.5) {
             height.cssHeight = target
             anim.target = target
-            block.style.height = `${target}px`
-            armHeightTimer(state)
+            scheduleHeightFrame()
           }
           return
         }
@@ -3725,7 +3906,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           state.height.metrics = metrics
           return
         }
-        if (target < 1 || state.height.cssHeight < 1) {
+        if (target < 1) {
           state.height = {
             cssHeight: target,
             width: rect.width,
@@ -3734,30 +3915,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
           return
         }
-        const oldHeight = state.height.cssHeight
-        const original = {
-          height: block.style.height,
-          transition: block.style.transition,
-          clipPath: block.style.clipPath,
-          overflow: block.style.overflow,
-          overflowX: block.style.overflowX,
-          overflowY: block.style.overflowY,
-        }
-        block.style.transition = 'none'
-        block.style.height = `${oldHeight}px`
-        block.getBoundingClientRect()
-        block.style.transition = `height ${heightMs}ms ease-out`
-        block.style.height = `${target}px`
-        block.style.clipPath = STREAM_HEIGHT_CLIP
-        const anim = { target, timer: null, original }
-        state.height = {
-          cssHeight: target,
-          width: rect.width,
-          metrics,
-          anim,
-        }
-        activeHeightStates.add(state)
-        armHeightTimer(state)
+        beginHeightAnimation(state, state.height.cssHeight, target, rect, metrics)
       }
 
       function baselineBlock(block) {
@@ -3789,16 +3947,54 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           blockStates.set(block, state)
         }
         const previousText = state.text
-        state.text = nextText
         if (isNew) {
-          if (nextText.length > 0) fadeTextRange(collected.entries, 0, nextText.length)
-          setHeightBaseline(block, state)
+          state.text = nextText
+          if (nextText.length > 0) createFade(block, collected.entries, 0, nextText.length, nowMs())
+          animateNewBlockHeight(block, state)
           return
         }
+        const fades = blockFades.get(block)
+        if (fades !== undefined && fades.size > 0) {
+          if (!nextText.startsWith(previousText)) {
+            releaseFadesForBlock(block)
+          } else {
+            for (const fade of [...fades]) {
+              refreshFadeRanges(fade, collected.entries, nextText.length)
+            }
+          }
+        }
+        state.text = nextText
         if (nextText.length > previousText.length && nextText.startsWith(previousText)) {
-          fadeTextRange(collected.entries, previousText.length, nextText.length)
+          createFade(block, collected.entries, previousText.length, nextText.length, nowMs())
         }
         updateBlockHeight(block, state)
+      }
+
+      function maintainSettledBlock(block, forceHeight = false) {
+        if (block === null || block === undefined) return
+        const state = blockStates.get(block)
+        const fades = blockFades.get(block)
+        const hasFades = fades !== undefined && fades.size > 0
+        const activeHeight = state?.height?.anim !== null && state?.height?.anim !== undefined
+        if (block.isConnected === false || !blockUsable(block)) {
+          if (hasFades) releaseFadesForBlock(block)
+          if (state !== undefined) releaseBlockState(block)
+          return
+        }
+        if (!hasFades && !activeHeight && !(forceHeight && state !== undefined)) return
+        if (hasFades) {
+          const collected = collectBlockText(block)
+          const nextText = collected.text
+          if (state !== undefined && !nextText.startsWith(state.text)) {
+            releaseFadesForBlock(block)
+          } else {
+            for (const fade of [...fades]) {
+              refreshFadeRanges(fade, collected.entries, nextText.length)
+            }
+          }
+          if (state !== undefined) state.text = nextText
+        }
+        if (state !== undefined && (activeHeight || forceHeight)) updateBlockHeight(block, state)
       }
 
       function releaseBlockState(block) {
@@ -3811,12 +4007,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       function handleMutations(records) {
         if (!active || disposed) return
         const newRoots = new Set()
+        const settledRoots = new Set()
         const candidates = new Set()
         const removedBlocks = new Set()
+        const visibilityTargets = new Set()
         for (const record of records) {
           if (record.type === 'attributes') {
-            if (record.attributeName === 'data-streaming'
-              && matches(record.target, STREAM_ROOT_SELECTOR)) newRoots.add(record.target)
+            if (record.attributeName === 'data-streaming') {
+              if (matches(record.target, STREAM_ROOT_SELECTOR)) newRoots.add(record.target)
+              else if (knownRoots.has(record.target)) settledRoots.add(record.target)
+            } else if (record.attributeName === 'hidden'
+              || record.attributeName === 'data-dshcl-hidden') {
+              if (record.target?.nodeType === 1) visibilityTargets.add(record.target)
+            }
             continue
           }
           if (record.type === 'characterData') {
@@ -3838,21 +4041,53 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             for (const block of blocksInNode(node)) removedBlocks.add(block)
           }
         }
-        for (const block of removedBlocks) releaseBlockState(block)
+        for (const block of removedBlocks) {
+          releaseFadesForBlock(block)
+          releaseBlockState(block)
+        }
         for (const root of newRoots) {
           if (knownRoots.has(root)) continue
           baselineRoot(root)
         }
+        for (const target of visibilityTargets) {
+          const blocks = streamingBlocksInSubtree(target)
+          if (blocks.length === 0) continue
+          const hidden = typeof target.closest === 'function'
+            && target.closest('[hidden], [data-dshcl-hidden]') !== null
+          for (const block of blocks) {
+            if (hidden) {
+              if (blockFades.has(block)) releaseFadesForBlock(block)
+              releaseBlockState(block)
+            } else if (blockUsable(block)) {
+              releaseFadesForBlock(block)
+              releaseBlockState(block)
+              baselineBlock(block)
+            }
+          }
+        }
         for (const block of candidates) {
-          if (!blockUsable(block)) continue
+          if (!blockUsable(block)) {
+            if (blockFades.has(block)) releaseFadesForBlock(block)
+            releaseBlockState(block)
+            continue
+          }
           const root = closestOf(block, STREAM_ROOT_SELECTOR)
-          if (root === null) continue
+          if (root === null) {
+            maintainSettledBlock(block)
+            continue
+          }
           if (newRoots.has(root)) continue
           if (!knownRoots.has(root)) {
             baselineRoot(root)
             continue
           }
           processBlock(block)
+        }
+        for (const root of settledRoots) {
+          if (typeof root.querySelectorAll !== 'function') continue
+          for (const block of root.querySelectorAll(STREAM_BLOCK_SELECTOR)) {
+            maintainSettledBlock(block, true)
+          }
         }
       }
 
@@ -3869,7 +4104,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           subtree: true,
           characterData: true,
           attributes: true,
-          attributeFilter: ['data-streaming'],
+          attributeFilter: ['data-streaming', 'hidden', 'data-dshcl-hidden'],
         })
       }
 
@@ -4563,6 +4798,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         emit()
         if (snapshot.generation?.ready === true) drainWaiters()
         if (snapshot.generation?.pending === true) startGenerationPolling()
+        // A new turn can finish rendering before a state poll carries its
+        // turn into snapshot.messages. The hidden-row effect only rechecks
+        // the reveal when its own keys change, so state updates must also
+        // close that ordering gap; otherwise the swap (and its list fade)
+        // waits for generation end and looks like a whole-message flash.
+        if (snapshot.branchSwitchPending === true && snapshot.generation?.pending === true) {
+          finishBranchReveal()
+        }
       }
 
       function load(force = false) {

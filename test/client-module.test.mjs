@@ -2049,10 +2049,12 @@ test('a native regeneration reveal fades the message list when the new turn rend
       a3: { role: 'assistant', turn: 3, text: 'new partial answer' },
     },
   }
+  let serverState = initial
   const json = value => ({ ok: true, status: 200, async json() { return value } })
   sandbox.fetch = async (url, init) => {
-    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(serverState)
     if (url === '/dsh-chatlike/regenerate' && init?.method === 'POST') {
+      serverState = pending
       return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
     }
     throw new Error(`unexpected fetch: ${url}`)
@@ -2072,13 +2074,12 @@ test('a native regeneration reveal fades the message list when the new turn rend
   for (let attempt = 0; attempt < 100 && controller.get().generation?.pending !== true; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 2))
   }
-  assert.equal(controller.get().branchSwitchPending, true)
-  assert.equal(controller.finishBranchReveal(), true)
   for (let attempt = 0; attempt < 100 && fadeStates.length < 3; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 5))
   }
   assert.deepEqual(fadeStates, ['out', 'in', null])
   assert.equal(controller.get().branchSwitchPending, false)
+  assert.equal(controller.get().generation?.pending, true)
   assert.equal(controller.get().messages.a3.text, 'new partial answer')
   controller.dispose()
   await regeneration
@@ -2133,17 +2134,21 @@ test('an edit-triggered regeneration keeps the early fade until the new path rev
       a3: { role: 'assistant', turn: 3, text: 'new partial answer' },
     },
   }
+  let serverState = initial
   const json = value => ({ ok: true, status: 200, async json() { return value } })
   let releaseEdit
   sandbox.fetch = async (url, init) => {
-    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(serverState)
     if (url === '/dsh-chatlike/edit' && init?.method === 'POST') {
       return await new Promise(resolve => {
-        releaseEdit = () => resolve(json({
-          ok: true, kind: 'branch1', index: 2, total: 2,
-          autoRegenerate: { requested: true, started: true, pending: true, native: true },
-          state: pending,
-        }))
+        releaseEdit = () => {
+          serverState = pending
+          resolve(json({
+            ok: true, kind: 'branch1', index: 2, total: 2,
+            autoRegenerate: { requested: true, started: true, pending: true, native: true },
+            state: pending,
+          }))
+        }
       })
     }
     throw new Error(`unexpected fetch: ${url}`)
@@ -2162,18 +2167,108 @@ test('an edit-triggered regeneration keeps the early fade until the new path rev
   assert.deepEqual(fadeStates, ['out'])
   releaseEdit()
   await editing
-  assert.deepEqual(fadeStates, ['out'])
   assert.equal(controller.get().pending, null)
-  assert.equal(controller.get().branchSwitchPending, true)
   assert.equal(controller.get().generation.pending, true)
-  assert.equal(controller.finishBranchReveal(), true)
   for (let attempt = 0; attempt < 100 && fadeStates.length < 3; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 5))
   }
   assert.deepEqual(fadeStates, ['out', 'in', null])
   assert.equal(controller.get().branchSwitchPending, false)
+  assert.equal(controller.get().generation.pending, true)
   assert.equal(controller.get().messages.u3.text, 'edited prompt')
   controller.dispose()
+})
+
+test('a regeneration reveal retries when the shown turn arrives after its row', async () => {
+  let loaded
+  const fadeStates = []
+  const fadeTarget = {
+    setAttribute(name, value) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(value)
+    },
+    removeAttribute(name) {
+      if (name === 'data-dshcl-switch-fade') fadeStates.push(null)
+    },
+  }
+  const root = {
+    getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
+    querySelector(selector) {
+      if (selector === '[data-chat-flow]') return fadeTarget
+      if (selector === '[data-chat-turn="3"]:not([data-chat-group-key])') return {}
+      return null
+    },
+    querySelectorAll() { return [] },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      body: { nodeType: 1 },
+      visibilityState: 'visible',
+      querySelectorAll(selector) { return selector === '[data-conversation-session]' ? [root] : [] },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [], generation: null,
+    messages: {
+      a2: { role: 'assistant', turn: 2, text: 'old answer' },
+    },
+  }
+  const pendingWithoutTurn = {
+    ok: true, writable: true, busy: true, hiddenTurns: [], supersededTurns: [],
+    generation: { pending: true, mode: 'native', targetMessageId: 'a2' },
+    messages: {
+      a2: { role: 'assistant', turn: 2, text: 'old answer' },
+    },
+  }
+  const pendingWithTurn = {
+    ...pendingWithoutTurn,
+    messages: {
+      a2: { role: 'assistant', turn: 2, text: 'old answer' },
+      a3: { role: 'assistant', turn: 3, text: 'new partial answer' },
+    },
+  }
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  let regenerateStarted = false
+  let pollsAfterRegenerate = 0
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') {
+      if (!regenerateStarted) return json(initial)
+      pollsAfterRegenerate += 1
+      return json(pollsAfterRegenerate >= 2 ? pendingWithTurn : pendingWithoutTurn)
+    }
+    if (url === '/dsh-chatlike/regenerate' && init?.method === 'POST') {
+      regenerateStarted = true
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pendingWithoutTurn })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const regeneration = controller.regenerate('a2')
+  assert.deepEqual(fadeStates, ['out'])
+  for (let attempt = 0; attempt < 200 && fadeStates.length < 3; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.deepEqual(fadeStates, ['out', 'in', null])
+  assert.equal(controller.get().branchSwitchPending, false)
+  assert.equal(controller.get().generation?.pending, true)
+  assert.equal(controller.get().messages.a3.text, 'new partial answer')
+  controller.dispose()
+  await regeneration
 })
 
 test('client controller sends a continuation abort request only while continuation is pending', async () => {
@@ -5997,6 +6092,9 @@ test('streaming text fades only new chunks and animates paragraph height changes
     setAttribute(name, value) {
       this.attributes.set(name, String(value))
     }
+    removeAttribute(name) {
+      this.attributes.delete(name)
+    }
     hasAttribute(name) {
       return this.attributes.has(name)
     }
@@ -6207,24 +6305,41 @@ test('streaming text fades only new chunks and animates paragraph height changes
   root.append(markdown)
   body.append(root)
 
-  const engine = createStreamingTextAnimation(documentRef, window, preferences, {
-    fadeMs: 400,
-    heightMs: 180,
-  })
+  const engine = createStreamingTextAnimation(documentRef, window, preferences)
   assert.notEqual(engine, null)
   const activeEntries = () => [...registry.entries()]
     .filter(([, highlight]) => highlight.size > 0)
   const activeRangeCount = () => activeEntries()
     .reduce((total, [, highlight]) => total + highlight.size, 0)
+  const activeTexts = () => [...registry.values()]
+    .flatMap(highlight => Array.from(highlight.ranges, range => range.toString()))
+  const collapseRangesFor = (node) => {
+    for (const highlight of registry.values()) {
+      for (const range of highlight.ranges) {
+        if (range.startContainer === node || range.endContainer === node) {
+          range.setStart(node, 0)
+          range.setEnd(node, 0)
+        }
+      }
+    }
+  }
+  const drainFrames = (limit = 240) => {
+    for (let index = 0; index < limit && frames.size > 0; index += 1) {
+      currentTime += 16
+      runFrame(currentTime)
+    }
+  }
   const styleElement = head.childNodes.find(node => node.tagName === 'STYLE')
   assert.ok(styleElement)
-  assert.equal((styleElement.textContent.match(/::highlight\(/g) ?? []).length, 24)
+  assert.equal((styleElement.textContent.match(/::highlight\(/g) ?? []).length, 32)
   assert.equal(styleElement.textContent.includes('--dshcl-stream-base'), true)
-  assert.equal(registry.size, 24)
+  assert.equal(registry.size, 32)
   assert.equal(activeEntries().length, 0, 'existing streamed text is not replayed')
   assert.equal(paragraph.style.height, '')
   assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), '')
   assert.equal(observers.length, 1)
+  assert.ok(observers[0].options.attributeFilter.includes('hidden'))
+  assert.ok(observers[0].options.attributeFilter.includes('data-dshcl-hidden'))
 
   paragraph.rect.height = 48
   const added = new FakeText(' world')
@@ -6238,20 +6353,22 @@ test('streaming text fades only new chunks and animates paragraph height changes
   assert.match(firstActive[0][0], /-0$/)
   assert.deepEqual(Array.from(firstActive[0][1].ranges, range => range.toString()), [' world'])
   assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), 'rgb(17, 17, 17)')
-  assert.equal(paragraph.style.height, '48px')
-  assert.equal(paragraph.style.transition, 'height 180ms ease-out')
+  assert.equal(paragraph.style.height, '24px')
+  assert.equal(paragraph.style.transition, 'none')
   assert.equal(paragraph.style.clipPath, 'inset(0 -100px)')
   assert.equal(paragraph.style.overflow, '')
 
-  runFrame(1200)
+  runFrame(1400)
   const midActive = activeEntries()
   assert.equal(midActive.length, 1)
-  assert.match(midActive[0][0], /-12$/)
+  assert.match(midActive[0][0], /-18$/)
   assert.deepEqual(Array.from(midActive[0][1].ranges, range => range.toString()), [' world'])
-  runFrame(1400)
-  assert.equal(activeEntries().length, 0, 'the fade ends after 400ms')
+  const midHeight = Number.parseFloat(paragraph.style.height)
+  assert.ok(midHeight > 24 && midHeight < 48, 'height follows the spring instead of jumping')
+  runFrame(1700)
+  assert.equal(activeEntries().length, 0, 'the fade ends after 700ms')
   assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), '')
-  runTimers()
+  drainFrames()
   assert.equal(paragraph.style.height, '')
   assert.equal(paragraph.style.transition, '')
   assert.equal(paragraph.style.overflow, '')
@@ -6282,14 +6399,156 @@ test('streaming text fades only new chunks and animates paragraph height changes
     [' Next chunk.'],
   )
 
+  const spawned = new FakeElement('p')
+  spawned.rect.height = 72
+  spawned.append(new FakeText('New paragraph.'))
+  markdown.append(spawned)
+  observers[0].callback([{
+    type: 'childList', target: markdown, addedNodes: [spawned], removedNodes: [],
+  }])
+  assert.equal(spawned.style.height, '0px')
+  assert.equal(spawned.style.transition, 'none')
+  assert.equal(spawned.style.clipPath, 'inset(0 -100px)')
+  assert.ok([...activeEntries().flatMap(([, highlight]) => Array.from(highlight.ranges))]
+    .some(range => range.toString() === 'New paragraph.'))
+  currentTime += 16
+  runFrame(currentTime)
+  const spawnedHeight = Number.parseFloat(spawned.style.height)
+  assert.ok(spawnedHeight > 0 && spawnedHeight < 72, 'new paragraphs grow from zero smoothly')
+  drainFrames()
+  assert.equal(spawned.style.height, '')
+  assert.equal(spawned.style.clipPath, '')
+
   paragraph.rect.height = 72
   const another = new FakeText(' more')
   paragraph.append(another)
   observers[0].callback([{
     type: 'childList', target: paragraph, addedNodes: [another], removedNodes: [],
   }])
-  assert.equal(activeRangeCount(), 2)
+  assert.equal(activeRangeCount(), 1)
   assert.equal(paragraph.style.clipPath, 'inset(0 -100px)')
+
+  paragraph.rect.height = 96
+  root.removeAttribute('data-streaming')
+  observers[0].callback([{
+    type: 'attributes', target: root, attributeName: 'data-streaming',
+  }])
+  let retargeted = false
+  for (let index = 0; index < 120; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+    const height = Number.parseFloat(paragraph.style.height)
+    if (Number.isFinite(height) && height > 72.5) {
+      retargeted = true
+      break
+    }
+    if (paragraph.style.height === '') break
+  }
+  assert.equal(retargeted, true, 'settling retargets an active height animation')
+
+  const liveRoot = new FakeElement('div')
+  liveRoot.setAttribute('data-streaming', 'true')
+  const liveMarkdown = new FakeElement('div')
+  liveMarkdown.setAttribute('class', 'GRA1Wq_markdown')
+  const liveParagraph = new FakeElement('p')
+  const liveText = new FakeText('Alpha')
+  liveParagraph.append(liveText)
+  liveMarkdown.append(liveParagraph)
+  liveRoot.append(liveMarkdown)
+  body.append(liveRoot)
+  observers[0].callback([{
+    type: 'childList', target: body, addedNodes: [liveRoot], removedNodes: [],
+  }])
+  liveText.data = 'Alpha beta'
+  observers[0].callback([{
+    type: 'characterData', target: liveText,
+  }])
+  assert.ok(activeTexts().includes(' beta'))
+  liveText.data = 'Alpha beta gamma'
+  collapseRangesFor(liveText)
+  observers[0].callback([{
+    type: 'characterData', target: liveText,
+  }])
+  assert.ok(activeTexts().includes(' beta'), 'older fade ranges survive in-place text replacement')
+  assert.ok(activeTexts().includes(' gamma'), 'the new suffix still fades after replacement')
+  liveRoot.removeAttribute('data-streaming')
+  liveText.data = 'Alpha beta gamma delta'
+  collapseRangesFor(liveText)
+  observers[0].callback([
+    { type: 'attributes', target: liveRoot, attributeName: 'data-streaming' },
+    { type: 'characterData', target: liveText },
+  ])
+  assert.ok(activeTexts().includes(' beta'), 'settling keeps existing fades alive')
+  assert.ok(activeTexts().includes(' gamma'))
+  assert.equal(activeTexts().includes(' delta'), false, 'settling does not replay the whole block')
+
+  const hiddenRow = new FakeElement('div')
+  hiddenRow.setAttribute('hidden', '')
+  hiddenRow.setAttribute('data-dshcl-hidden', '1')
+  const hiddenRoot = new FakeElement('div')
+  hiddenRoot.setAttribute('data-streaming', 'true')
+  const hiddenMarkdown = new FakeElement('div')
+  hiddenMarkdown.setAttribute('class', 'GRA1Wq_markdown')
+  const hiddenParagraph = new FakeElement('p')
+  hiddenParagraph.rect.height = 48
+  const hiddenText = new FakeText('Accumulated while hidden.')
+  hiddenParagraph.append(hiddenText)
+  hiddenMarkdown.append(hiddenParagraph)
+  hiddenRoot.append(hiddenMarkdown)
+  hiddenRow.append(hiddenRoot)
+  body.append(hiddenRow)
+  observers[0].callback([{
+    type: 'childList', target: body, addedNodes: [hiddenRow], removedNodes: [],
+  }])
+  assert.equal(activeTexts().includes('Accumulated while hidden.'), false)
+  hiddenRow.removeAttribute('hidden')
+  hiddenRow.removeAttribute('data-dshcl-hidden')
+  observers[0].callback([
+    { type: 'attributes', target: hiddenRow, attributeName: 'hidden' },
+    { type: 'attributes', target: hiddenRow, attributeName: 'data-dshcl-hidden' },
+  ])
+  assert.equal(activeTexts().includes('Accumulated while hidden.'), false)
+  assert.equal(hiddenParagraph.style.height, '')
+  hiddenParagraph.rect.height = 60
+  const hiddenAdded = new FakeText(' Next.')
+  hiddenParagraph.append(hiddenAdded)
+  observers[0].callback([{
+    type: 'childList', target: hiddenParagraph, addedNodes: [hiddenAdded], removedNodes: [],
+  }])
+  assert.equal(activeTexts().includes('Accumulated while hidden. Next.'), false,
+    'a revealed block is baselined instead of replaying its accumulated text')
+  assert.ok(activeTexts().includes(' Next.'))
+  assert.equal(hiddenParagraph.style.height, '48px',
+    'a revealed block grows from its visible baseline')
+
+  const settleRoot = new FakeElement('div')
+  settleRoot.setAttribute('data-streaming', 'true')
+  const settleMarkdown = new FakeElement('div')
+  settleMarkdown.setAttribute('class', 'GRA1Wq_markdown')
+  const settleParagraph = new FakeElement('p')
+  settleParagraph.append(new FakeText('Math finalizes.'))
+  settleMarkdown.append(settleParagraph)
+  settleRoot.append(settleMarkdown)
+  body.append(settleRoot)
+  observers[0].callback([{
+    type: 'childList', target: body, addedNodes: [settleRoot], removedNodes: [],
+  }])
+  settleParagraph.rect.height = 48
+  settleRoot.removeAttribute('data-streaming')
+  observers[0].callback([{
+    type: 'attributes', target: settleRoot, attributeName: 'data-streaming',
+  }])
+  assert.equal(settleParagraph.style.height, '24px',
+    'settling animates blocks whose springs already finished')
+  assert.equal(settleParagraph.style.clipPath, 'inset(0 -100px)')
+  currentTime += 16
+  runFrame(currentTime)
+  const settleHeight = Number.parseFloat(settleParagraph.style.height)
+  assert.ok(settleHeight > 24 && settleHeight < 48)
+  drainFrames()
+  assert.equal(settleParagraph.style.height, '')
+  assert.equal(settleParagraph.style.clipPath, '')
+
   preferencesValue = { streamAnimation: false }
   preferenceListener()
   assert.equal(activeEntries().length, 0)
