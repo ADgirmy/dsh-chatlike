@@ -9413,7 +9413,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       useLayoutEffect(() => {
         if (typeof document === 'undefined') return undefined
         if (state.hiddenTurns.length === 0 && branchSwitchKeepTurns === null
-          && modelHiddenTurns.length === 0 && !nativeSettling) return undefined
+          && modelHiddenTurns.length === 0 && !nativeSettling && running !== true) return undefined
         const hidden = new Set(state.hiddenTurns)
         const modelHidden = new Set(modelHiddenTurns)
         const isHiddenTurn = branchSwitchKeepTurns !== null
@@ -9449,9 +9449,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 row.removeAttribute('data-dshcl-model-hidden')
               }
             }
-            for (const running of root.querySelectorAll('[data-chat-running]')) {
-              markElement(running, branchSwitchKeepTurns !== null)
-            }
             for (const group of root.querySelectorAll('[data-chat-group-key]')) {
               const leaves = group.querySelectorAll('[data-chat-turn]:not([data-chat-group-key])')
               let hasLeaf = false
@@ -9482,6 +9479,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               item.closest('[hidden]') === null
               && item.getAttribute('data-chat-flow-kind') !== null
             ))
+            let latestTurn = null
+            for (const item of visible) {
+              const turn = Number(item.getAttribute('data-chat-turn'))
+              if (!Number.isFinite(turn)) continue
+              if (latestTurn === null || turn > latestTurn) latestTurn = turn
+            }
+            const hasVisibleReply = latestTurn !== null && visible.some((item) => (
+              item.getAttribute('data-chat-group-part') === 'response'
+              && item.getAttribute('data-chat-flow-kind') === 'assistant-step'
+              && Number(item.getAttribute('data-chat-turn')) === latestTurn
+            ))
+            for (const running of root.querySelectorAll('[data-chat-running]')) {
+              markElement(running, branchSwitchKeepTurns !== null || hasVisibleReply)
+            }
             if (visible.length === 0) continue
             visible[visible.length - 1].setAttribute('data-dshcl-reveal', '1')
             for (let index = visible.length - 1; index >= 0; index -= 1) {
@@ -9556,7 +9567,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }
           }
         }
-      }, [sessionId, hiddenKey, modelHiddenKey, nativeSettling])
+      }, [sessionId, hiddenKey, modelHiddenKey, nativeSettling, running])
 
       useLayoutEffect(() => {
         const hidden = new Set(Array.isArray(state.hiddenTurns) ? state.hiddenTurns : [])

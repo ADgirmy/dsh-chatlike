@@ -1418,6 +1418,191 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-model-hidden')), false)
 })
 
+test('the running status hides once the current turn has a visible assistant response', () => {
+  class FakeElement {
+    constructor(attrs) {
+      this.attrs = { ...attrs }
+      this.hidden = false
+      this.parent = null
+    }
+
+    getAttribute(name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null }
+    hasAttribute(name) { return Object.hasOwn(this.attrs, name) }
+    setAttribute(name, value) { this.attrs[name] = String(value) }
+    removeAttribute(name) { delete this.attrs[name] }
+    closest(selector) {
+      assert.equal(selector, '[hidden]')
+      for (let current = this; current !== null; current = current.parent) {
+        if (current.hidden === true) return current
+      }
+      return null
+    }
+  }
+  const observers = []
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback
+      observers.push(this)
+    }
+    observe() {}
+    disconnect() {}
+  }
+  const visibleSelector = '[data-chat-flow-key]:not([data-chat-group-key]):not([data-chat-flow-kind="turn-process"])'
+  const root = {
+    attrs: { 'data-conversation-session': 'session-running' },
+    children: [],
+    hidden: false,
+    parent: null,
+    getAttribute(name) { return this.attrs[name] ?? null },
+    querySelectorAll(selector) {
+      if (selector === '[data-chat-turn]') {
+        return this.children.filter(child => child.getAttribute('data-chat-turn') !== null)
+      }
+      if (selector === visibleSelector) {
+        return this.children.filter(child => (
+          child.getAttribute('data-chat-flow-key') !== null
+          && child.getAttribute('data-chat-group-key') === null
+          && child.getAttribute('data-chat-flow-kind') !== 'turn-process'
+        ))
+      }
+      if (selector === '[data-chat-group-key]') return []
+      if (selector === '[data-chat-running]') {
+        return this.children.filter(child => child.hasAttribute('data-chat-running'))
+      }
+      if (selector === '[data-dshcl-reveal]') {
+        return this.children.filter(child => child.hasAttribute('data-dshcl-reveal'))
+      }
+      if (selector === '[data-dshcl-hidden]') {
+        return this.children.filter(child => child.hasAttribute('data-dshcl-hidden'))
+      }
+      throw new Error(`unexpected selector: ${selector}`)
+    },
+  }
+  const addRow = (turn, kind, extra = {}) => {
+    const item = new FakeElement({
+      'data-chat-turn': String(turn),
+      'data-chat-flow-key': `${turn}-${kind}`,
+      'data-chat-flow-kind': kind,
+      ...extra,
+    })
+    item.parent = root
+    root.children.push(item)
+    return item
+  }
+  addRow(1, 'user')
+  const runningStatus = new FakeElement({ 'data-chat-running': '' })
+  runningStatus.parent = root
+  root.children.push(runningStatus)
+  const frames = []
+  const requestAnimationFrame = (callback) => {
+    frames.push(callback)
+    return frames.length
+  }
+  const document = {
+    documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+    body: { nodeType: 1 },
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-conversation-session]')
+      return [root]
+    },
+  }
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const cleanups = []
+  react.useEffect = (callback) => {
+    const cleanup = callback()
+    if (typeof cleanup === 'function') cleanups.push(cleanup)
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document,
+    MutationObserver: FakeMutationObserver,
+    requestAnimationFrame,
+    cancelAnimationFrame() {},
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const patcher = registrations.find(item => item.key === 'conversation.input.overlay').value.component
+  const state = {
+    writable: true, busy: false, pending: null, generation: null, error: null,
+    hiddenTurns: [],
+    messages: {
+      u1: { role: 'user', turn: 1, text: 'prompt' },
+      a1: { role: 'assistant', turn: 1, text: 'answer' },
+    },
+  }
+  const controller = {
+    get: () => state,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    async load() {},
+  }
+  const snapshot = { running: true, openState: 'open', hasMore: false, historyLoadStatus: 'idle' }
+  const session = {
+    getSnapshot: () => snapshot,
+    projections: {
+      faceOf: key => key === 'turnOutline'
+        ? { getSnapshot: () => [{ turn: 1, seq: 101 }] }
+        : { getSnapshot: () => undefined },
+    },
+    loadThrough() { return Promise.resolve() },
+  }
+  patcher({
+    sessionId: 'session-running',
+    controller,
+    notice: { get: () => null, set() {} },
+    t: key => key,
+    useSession: selector => selector(snapshot),
+    getComposerBlocks: undefined,
+    getSessionBinding: id => id === 'session-running' ? { session } : undefined,
+  })
+  assert.equal(runningStatus.hidden, false,
+    'the running status stays visible while the current turn only has its prompt')
+  const response = addRow(1, 'assistant-step', { 'data-chat-group-part': 'response' })
+  for (const observer of observers) {
+    observer.callback([{
+      type: 'attributes', target: response, attributeName: 'data-chat-group-part',
+    }])
+  }
+  while (frames.length > 0) {
+    const callbacks = frames.splice(0)
+    for (const callback of callbacks) callback(0)
+  }
+  assert.equal(runningStatus.hidden, true,
+    'the running status hides once the current turn has a visible assistant response')
+  addRow(2, 'user')
+  for (const observer of observers) {
+    observer.callback([{
+      type: 'attributes', target: root, attributeName: 'data-chat-turn',
+    }])
+  }
+  while (frames.length > 0) {
+    const callbacks = frames.splice(0)
+    for (const callback of callbacks) callback(0)
+  }
+  assert.equal(runningStatus.hidden, false,
+    'a new turn without a response brings the running status back')
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
 test('native prompt admission masks native pending input until the turn starts', async () => {
   const react = {
     Fragment: Symbol('Fragment'),
