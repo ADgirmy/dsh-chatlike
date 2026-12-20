@@ -3151,15 +3151,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     // DeepSeek's streaming text fades new chunks from 20% to full opacity over
     // 400ms. Keep the host Markdown DOM intact: the fade is painted with CSS
     // Custom Highlight ranges, and block heights follow with a short transition.
+    // Static opacity buckets plus one inherited custom property avoid rewriting
+    // highlight styles every frame, which would invalidate the whole document.
     const STREAM_TEXT_FADE_MS = 400
     const STREAM_TEXT_FADE_START = 0.2
     const STREAM_TEXT_FADE_MAX_LENGTH = 4000
+    const STREAM_FADE_LEVELS = 24
+    const STREAM_FADE_MAX_ACTIVE = 128
+    const STREAM_BASE_PROPERTY = '--dshcl-stream-base'
     const STREAM_HEIGHT_MS = 180
     const STREAM_HEIGHT_TIMER_PAD_MS = 100
     // Expand horizontally so outside list markers stay visible while the
     // vertical height transitions.
     const STREAM_HEIGHT_CLIP = 'inset(0 -100px)'
-    const STREAM_MAX_FADES = 64
     const STREAM_ROOT_SELECTOR = '[data-streaming="true"]'
     const STREAM_MARKDOWN_SELECTOR = '[class*="markdown"],[data-markdown-variant="compact"]'
     const STREAM_BLOCK_SELECTOR = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th'
@@ -3177,23 +3181,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       '[data-dshcl-variant-content]', '[data-dshcl-inline-editor]', '[data-dshcl-hidden]',
     ].join(',')
 
-    function parseStreamColor(value) {
-      if (typeof value !== 'string') return null
-      const match = /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,\s/]+([0-9.]+))?\s*\)$/i.exec(value)
-      if (match === null) return null
-      const r = Number(match[1])
-      const g = Number(match[2])
-      const b = Number(match[3])
-      const a = match[4] === undefined ? 1 : Number(match[4])
-      if (![r, g, b, a].every(Number.isFinite)) return null
-      return {
-        r: Math.max(0, Math.min(255, Math.round(r))),
-        g: Math.max(0, Math.min(255, Math.round(g))),
-        b: Math.max(0, Math.min(255, Math.round(b))),
-        a: Math.max(0, Math.min(1, a)),
-      }
-    }
-
     function createStreamingTextAnimation(doc, win, preferences, options = {}) {
       if (doc === undefined || doc === null || win === undefined || win === null) return null
       const registry = win.CSS?.highlights
@@ -3206,6 +3193,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         || typeof win.cancelAnimationFrame !== 'function'
         || typeof win.setTimeout !== 'function'
         || typeof win.clearTimeout !== 'function'
+        || (typeof win.CSS?.supports === 'function'
+          && !win.CSS.supports('color', 'color-mix(in srgb, red 20%, transparent)'))
         || typeof doc.createTreeWalker !== 'function'
         || typeof doc.createRange !== 'function'
         || typeof doc.createElement !== 'function'
@@ -3219,30 +3208,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const heightMs = Number.isFinite(options.heightMs) && options.heightMs > 0
         ? options.heightMs : STREAM_HEIGHT_MS
 
-      const style = doc.createElement('style')
-      style.setAttribute?.('data-dshcl-stream-animation', '')
-      doc.head.append(style)
-      const sheet = style.sheet
-      if (sheet === null || sheet === undefined || typeof sheet.insertRule !== 'function') {
-        style.remove?.()
-        return null
-      }
       const instanceId = `dshcl-stream-${++streamingTextAnimationSerial}`
-      const slotNames = []
-      const slotRules = []
-      try {
-        for (let index = 0; index < STREAM_MAX_FADES; index += 1) {
-          const name = `${instanceId}-${index}`
-          const sheetIndex = sheet.insertRule(`::highlight(${name}){color:transparent}`, sheet.cssRules.length)
-          slotNames.push(name)
-          slotRules.push(sheet.cssRules[sheetIndex])
-        }
-      } catch {
-        style.remove?.()
-        return null
-      }
-
-      const slotUsed = new Array(STREAM_MAX_FADES).fill(false)
+      let resources = null
+      let baseParents = new Map()
       const activeFades = new Set()
       const activeHeightStates = new Set()
       let knownRoots = new WeakSet()
@@ -3330,135 +3298,249 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return { text, entries }
       }
 
+      function ensureResources() {
+        if (resources !== null) return true
+        let style = null
+        const names = []
+        const highlights = []
+        try {
+          style = doc.createElement('style')
+          style.setAttribute?.('data-dshcl-stream-animation', '')
+          const rules = []
+          for (let level = 0; level < STREAM_FADE_LEVELS; level += 1) {
+            const progress = level / (STREAM_FADE_LEVELS - 1)
+            const eased = 1 - (1 - progress) ** 3
+            const strength = (STREAM_TEXT_FADE_START
+              + (1 - STREAM_TEXT_FADE_START) * eased) * 100
+            const name = `${instanceId}-${level}`
+            names.push(name)
+            rules.push(`::highlight(${name}){color:color-mix(in srgb,var(${STREAM_BASE_PROPERTY}, #000) ${strength.toFixed(2)}%,transparent)}`)
+            highlights.push(new win.Highlight())
+          }
+          style.textContent = rules.join('')
+          doc.head.append(style)
+          for (let index = 0; index < names.length; index += 1) {
+            registry.set(names[index], highlights[index])
+          }
+          resources = { style, names, highlights }
+          return true
+        } catch {
+          for (const name of names) {
+            try {
+              registry.delete(name)
+            } catch {
+              // Ignore a partially registered highlight.
+            }
+          }
+          style?.remove?.()
+          return false
+        }
+      }
+
       function scheduleFrame() {
         if (!active || frame !== null || activeFades.size === 0) return
         frame = win.requestAnimationFrame(renderFades)
       }
 
-      function setFadeColor(fade, at) {
-        const progress = Math.min(1, Math.max(0, (at - fade.start) / fadeMs))
-        const eased = 1 - (1 - progress) ** 3
-        const alpha = fade.base.a
-          * (STREAM_TEXT_FADE_START + (1 - STREAM_TEXT_FADE_START) * eased)
-        const color = `rgba(${fade.base.r},${fade.base.g},${fade.base.b},${alpha})`
-        if (fade.color === color) return
-        fade.color = color
-        slotRules[fade.slot].style.color = color
-      }
-
       function releaseFade(fade) {
         if (!activeFades.has(fade)) return
         activeFades.delete(fade)
-        slotUsed[fade.slot] = false
-        fade.highlight.clear?.()
-        registry.delete(fade.name)
+        const highlight = resources?.highlights?.[fade.level]
+        if (highlight !== undefined && highlight !== null) {
+          for (const item of fade.ranges) highlight.delete(item.range)
+        }
+        for (const parent of fade.parents) {
+          const entry = baseParents.get(parent)
+          if (entry === undefined) continue
+          entry.count -= 1
+          if (entry.count <= 0) {
+            baseParents.delete(parent)
+            try {
+              parent.style?.removeProperty?.(STREAM_BASE_PROPERTY)
+            } catch {
+              // A detached parent may already have lost its style object.
+            }
+          }
+        }
       }
 
       function clearFades() {
         for (const fade of [...activeFades]) releaseFade(fade)
+        for (const parent of [...baseParents.keys()]) {
+          try {
+            parent.style?.removeProperty?.(STREAM_BASE_PROPERTY)
+          } catch {
+            // Ignore detached parents during teardown.
+          }
+        }
+        baseParents.clear()
         if (frame !== null) {
           win.cancelAnimationFrame(frame)
           frame = null
         }
       }
 
+      function validFadeRanges(ranges) {
+        const valid = []
+        for (const item of ranges) {
+          const range = item.range
+          if (range.collapsed === true) continue
+          if (range.startContainer === null || range.startContainer === undefined
+            || range.startContainer.nodeType !== 3) continue
+          if (range.startContainer !== range.endContainer) continue
+          if (range.startContainer.isConnected === false) continue
+          let current
+          try {
+            current = range.toString()
+          } catch {
+            continue
+          }
+          if (current !== item.expected) continue
+          valid.push(item)
+        }
+        return valid
+      }
+
       function renderFades() {
         frame = null
-        if (!active || disposed) return
+        if (!active || disposed || resources === null) return
         const at = nowMs()
         for (const fade of [...activeFades]) {
-          const valid = []
-          for (const item of fade.ranges) {
-            const range = item.range
-            if (range.collapsed === true) continue
-            if (range.startContainer === null || range.startContainer === undefined
-              || range.startContainer.nodeType !== 3) continue
-            if (range.startContainer !== range.endContainer) continue
-            if (range.startContainer.isConnected === false) continue
-            let current
-            try {
-              current = range.toString()
-            } catch {
-              continue
-            }
-            if (current !== item.expected) continue
-            valid.push(item)
+          const progress = Math.min(1, Math.max(0, (at - fade.start) / fadeMs))
+          if (progress >= 1) {
+            releaseFade(fade)
+            continue
           }
+          const nextLevel = Math.min(
+            STREAM_FADE_LEVELS - 1,
+            Math.floor(progress * STREAM_FADE_LEVELS),
+          )
+          if (nextLevel === fade.level) continue
+          const valid = validFadeRanges(fade.ranges)
+          const from = resources.highlights[fade.level]
+          for (const item of fade.ranges) from.delete(item.range)
           if (valid.length === 0) {
             releaseFade(fade)
             continue
           }
-          if (valid.length !== fade.ranges.length) {
-            fade.ranges = valid
-            fade.highlight.clear?.()
-            for (const item of valid) fade.highlight.add(item.range)
+          const to = resources.highlights[nextLevel]
+          for (const item of valid) to.add(item.range)
+          fade.ranges = valid
+          fade.level = nextLevel
+          for (const parent of fade.parents) {
+            const entry = baseParents.get(parent)
+            if (entry === undefined) continue
+            if (typeof parent.style?.getPropertyValue === 'function'
+              && parent.style.getPropertyValue(STREAM_BASE_PROPERTY) !== entry.color) {
+              try {
+                parent.style.setProperty(STREAM_BASE_PROPERTY, entry.color)
+              } catch {
+                // The parent may be leaving the document.
+              }
+            }
           }
-          setFadeColor(fade, at)
-          if ((at - fade.start) >= fadeMs) releaseFade(fade)
         }
         if (activeFades.size > 0) scheduleFrame()
       }
 
-      function createFade(ranges, base, at) {
-        if (!active || ranges.length === 0 || ranges.length > 256) return false
-        const slot = slotUsed.indexOf(false)
-        if (slot < 0) return false
-        const highlight = new win.Highlight()
-        for (const item of ranges) highlight.add(item.range)
-        const fade = {
-          slot,
-          name: slotNames[slot],
-          highlight,
-          ranges,
-          base,
-          start: at,
-          color: '',
+      function createFade(ranges, at) {
+        if (!active || resources === null || ranges.length === 0 || ranges.length > 256) {
+          return false
         }
-        slotUsed[slot] = true
-        setFadeColor(fade, at)
-        registry.set(fade.name, highlight)
-        activeFades.add(fade)
+        if (activeFades.size >= STREAM_FADE_MAX_ACTIVE) return false
+        const uniqueParents = new Set()
+        for (const item of ranges) {
+          const parent = item.parent
+          if (parent !== null && parent !== undefined
+            && parent.style !== null && parent.style !== undefined
+            && typeof parent.style.setProperty === 'function') {
+            uniqueParents.add(parent)
+          }
+        }
+        if (uniqueParents.size === 0) return false
+        const parents = []
+        for (const parent of uniqueParents) {
+          let entry = baseParents.get(parent)
+          if (entry === undefined) {
+            let color
+            try {
+              color = win.getComputedStyle(parent).color
+            } catch {
+              continue
+            }
+            if (typeof color !== 'string' || color === ''
+              || color === 'transparent' || color === 'rgba(0, 0, 0, 0)') continue
+            try {
+              parent.style.setProperty(STREAM_BASE_PROPERTY, color)
+            } catch {
+              continue
+            }
+            entry = { count: 0, color }
+            baseParents.set(parent, entry)
+          } else if (typeof parent.style.getPropertyValue === 'function'
+            && parent.style.getPropertyValue(STREAM_BASE_PROPERTY) !== entry.color) {
+            try {
+              parent.style.setProperty(STREAM_BASE_PROPERTY, entry.color)
+            } catch {
+              continue
+            }
+          }
+          entry.count += 1
+          parents.push(parent)
+        }
+        if (parents.length === 0) return false
+        const parentSet = new Set(parents)
+        const validRanges = ranges.filter(item => parentSet.has(item.parent))
+        if (validRanges.length === 0) {
+          for (const parent of parents) {
+            const entry = baseParents.get(parent)
+            if (entry === undefined) continue
+            entry.count -= 1
+            if (entry.count <= 0) {
+              baseParents.delete(parent)
+              try {
+                parent.style.removeProperty(STREAM_BASE_PROPERTY)
+              } catch {
+                // The parent may be leaving the document.
+              }
+            }
+          }
+          return false
+        }
+        const highlight = resources.highlights[0]
+        for (const item of validRanges) highlight.add(item.range)
+        activeFades.add({
+          ranges: validRanges,
+          parents,
+          start: at,
+          level: 0,
+        })
         scheduleFrame()
         return true
       }
 
       function fadeTextRange(entries, start, end) {
         if (!active || start >= end || (end - start) > STREAM_TEXT_FADE_MAX_LENGTH) return
-        const groups = new Map()
-        const colors = new Map()
+        const ranges = []
         for (const entry of entries) {
           const from = Math.max(start, entry.start)
           const to = Math.min(end, entry.end)
           if (from >= to) continue
           const parent = entry.node.parentElement
           if (parent === null || parent === undefined) continue
-          let color = colors.get(parent)
-          if (color === undefined) {
-            color = parseStreamColor(win.getComputedStyle(parent).color)
-            colors.set(parent, color)
-          }
-          if (color === null || color.a <= 0) continue
-          const key = `${color.r},${color.g},${color.b},${color.a}`
-          let group = groups.get(key)
-          if (group === undefined) {
-            group = { base: color, ranges: [] }
-            groups.set(key, group)
-          }
           const range = doc.createRange()
           const localStart = from - entry.start
           const localEnd = to - entry.start
           range.setStart(entry.node, localStart)
           range.setEnd(entry.node, localEnd)
           if (range.collapsed === true) continue
-          group.ranges.push({
+          ranges.push({
             range,
             expected: entry.node.data.slice(localStart, localEnd),
+            parent,
           })
         }
-        const at = nowMs()
-        for (const group of groups.values()) {
-          if (!createFade(group.ranges, group.base, at)) break
-        }
+        if (ranges.length > 0) createFade(ranges, nowMs())
       }
 
       function styleNumber(value) {
@@ -3773,6 +3855,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function start() {
         if (active || disposed) return
+        if (!ensureResources()) return
         active = true
         knownRoots = new WeakSet()
         blockStates = new WeakMap()
@@ -3841,7 +3924,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         } else if (typeof mediaQuery?.removeListener === 'function') {
           mediaQuery.removeListener(onMediaChange)
         }
-        style.remove?.()
+        if (resources !== null) {
+          for (const name of resources.names) {
+            try {
+              registry.delete(name)
+            } catch {
+              // Ignore a registry entry that is already gone.
+            }
+          }
+          resources.style.remove?.()
+          resources = null
+        }
       }
 
       sync()

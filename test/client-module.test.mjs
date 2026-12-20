@@ -5964,6 +5964,9 @@ test('streaming text fades only new chunks and animates paragraph height changes
       this.style = {
         height: '', minHeight: '', maxHeight: '',
         transition: '', overflow: '', overflowX: '', overflowY: '', clipPath: '',
+        setProperty(name, value) { this[name] = String(value) },
+        getPropertyValue(name) { return Object.hasOwn(this, name) ? String(this[name]) : '' },
+        removeProperty(name) { delete this[name] },
       }
       this.computed = {
         color: 'rgb(17, 17, 17)', boxSizing: 'content-box',
@@ -6046,6 +6049,9 @@ test('streaming text fades only new chunks and animates paragraph height changes
     }
     add(range) {
       this.ranges.add(range)
+    }
+    delete(range) {
+      this.ranges.delete(range)
     }
     clear() {
       this.ranges.clear()
@@ -6205,8 +6211,18 @@ test('streaming text fades only new chunks and animates paragraph height changes
     heightMs: 180,
   })
   assert.notEqual(engine, null)
-  assert.equal(registry.size, 0, 'existing streamed text is not replayed')
+  const activeEntries = () => [...registry.entries()]
+    .filter(([, highlight]) => highlight.size > 0)
+  const activeRangeCount = () => activeEntries()
+    .reduce((total, [, highlight]) => total + highlight.size, 0)
+  const styleElement = head.childNodes.find(node => node.tagName === 'STYLE')
+  assert.ok(styleElement)
+  assert.equal((styleElement.textContent.match(/::highlight\(/g) ?? []).length, 24)
+  assert.equal(styleElement.textContent.includes('--dshcl-stream-base'), true)
+  assert.equal(registry.size, 24)
+  assert.equal(activeEntries().length, 0, 'existing streamed text is not replayed')
   assert.equal(paragraph.style.height, '')
+  assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), '')
   assert.equal(observers.length, 1)
 
   paragraph.rect.height = 48
@@ -6216,22 +6232,24 @@ test('streaming text fades only new chunks and animates paragraph height changes
     type: 'childList', target: paragraph, addedNodes: [added], removedNodes: [],
   }])
 
-  assert.equal(registry.size, 1)
-  const firstHighlight = [...registry.values()][0]
-  assert.deepEqual(Array.from(firstHighlight.ranges, range => range.toString()), [' world'])
-  const styleElement = head.childNodes.find(node => node.tagName === 'STYLE')
-  assert.equal(styleElement.sheet.cssRules.length, 64)
-  assert.equal(styleElement.sheet.cssRules[0].style.color, 'rgba(17,17,17,0.2)')
+  const firstActive = activeEntries()
+  assert.equal(firstActive.length, 1)
+  assert.match(firstActive[0][0], /-0$/)
+  assert.deepEqual(Array.from(firstActive[0][1].ranges, range => range.toString()), [' world'])
+  assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), 'rgb(17, 17, 17)')
   assert.equal(paragraph.style.height, '48px')
   assert.equal(paragraph.style.transition, 'height 180ms ease-out')
   assert.equal(paragraph.style.clipPath, 'inset(0 -100px)')
   assert.equal(paragraph.style.overflow, '')
 
   runFrame(1200)
-  const midFade = styleElement.sheet.cssRules[0].style.color
-  assert.ok(Math.abs(Number(midFade.slice(midFade.lastIndexOf(',') + 1, -1)) - 0.9) < 1e-9)
+  const midActive = activeEntries()
+  assert.equal(midActive.length, 1)
+  assert.match(midActive[0][0], /-12$/)
+  assert.deepEqual(Array.from(midActive[0][1].ranges, range => range.toString()), [' world'])
   runFrame(1400)
-  assert.equal(registry.size, 0, 'the fade ends after 400ms')
+  assert.equal(activeEntries().length, 0, 'the fade ends after 400ms')
+  assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), '')
   runTimers()
   assert.equal(paragraph.style.height, '')
   assert.equal(paragraph.style.transition, '')
@@ -6250,16 +6268,16 @@ test('streaming text fades only new chunks and animates paragraph height changes
   observers[0].callback([{
     type: 'childList', target: body, addedNodes: [lateRoot], removedNodes: [],
   }])
-  assert.equal(registry.size, 0, 'a new streaming root starts from its current text')
+  assert.equal(activeEntries().length, 0, 'a new streaming root starts from its current text')
 
   const lateAdded = new FakeText(' Next chunk.')
   lateParagraph.append(lateAdded)
   observers[0].callback([{
     type: 'childList', target: lateParagraph, addedNodes: [lateAdded], removedNodes: [],
   }])
-  assert.equal(registry.size, 1)
+  assert.equal(activeEntries().length, 1)
   assert.deepEqual(
-    Array.from([...registry.values()][0].ranges, range => range.toString()),
+    Array.from(activeEntries()[0][1].ranges, range => range.toString()),
     [' Next chunk.'],
   )
 
@@ -6269,16 +6287,19 @@ test('streaming text fades only new chunks and animates paragraph height changes
   observers[0].callback([{
     type: 'childList', target: paragraph, addedNodes: [another], removedNodes: [],
   }])
-  assert.equal(registry.size, 2)
+  assert.equal(activeRangeCount(), 2)
   assert.equal(paragraph.style.clipPath, 'inset(0 -100px)')
   preferencesValue = { streamAnimation: false }
   preferenceListener()
-  assert.equal(registry.size, 0)
+  assert.equal(activeEntries().length, 0)
   assert.equal(paragraph.style.height, '')
   assert.equal(paragraph.style.transition, '')
   assert.equal(paragraph.style.clipPath, '')
+  assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), '')
+  assert.equal(lateParagraph.style.getPropertyValue('--dshcl-stream-base'), '')
   assert.equal(observers[0].disconnected, true)
 
   engine.dispose()
   assert.equal(head.childNodes.includes(styleElement), false)
+  assert.equal(registry.size, 0)
 })
