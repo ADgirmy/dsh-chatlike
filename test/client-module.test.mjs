@@ -6800,12 +6800,18 @@ test('streaming scroll follows content smoothly and yields to reader scrolling',
     'the deferred follow resumes after the reader cooldown')
   assert.ok(markerScroller.scrollTop < markerFloor,
     'the deferred follow starts smoothly instead of snapping')
-  const stoppedTop = markerScroller.scrollTop
   markerPresent = false
-  currentTime += 16
-  runFrame(currentTime)
+  for (let index = 0; index < 24; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.equal(frames.size, 0, 'losing DSH follow intent cancels the frame loop')
+  const stoppedTop = markerScroller.scrollTop
+  for (let index = 0; index < 8; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
   assert.equal(markerScroller.scrollTop, stoppedTop,
     'losing DSH follow intent stops the active follower')
-  assert.equal(frames.size, 0)
   markerController.dispose()
 })

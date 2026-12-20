@@ -3163,6 +3163,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const STREAM_TEXT_FADE_MAX_LENGTH = 4000
     const STREAM_FADE_LEVELS = 32
     const STREAM_FADE_MAX_ACTIVE = 128
+    const STREAM_FADE_BASE_REPAIR_MS = 500
     const STREAM_BASE_PROPERTY = '--dshcl-stream-base'
     const STREAM_ROOT_SELECTOR = '[data-streaming="true"]'
     const STREAM_MARKDOWN_SELECTOR = '[class*="markdown"],[data-markdown-variant="compact"]'
@@ -3185,6 +3186,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const STREAM_SCROLL_READER_COOLDOWN_MS = 180
     const STREAM_SCROLL_READER_SETTLE_MS = 550
     const STREAM_SCROLL_SETTLE_GRACE_MS = 180
+    const STREAM_SCROLL_GUARD_INTERVAL_MS = 180
+    const STREAM_SCROLL_TARGET_FALLBACK_MS = 100
+    const STREAM_SCROLL_HOST_TARGET_GRACE_MS = 32
     const STREAM_SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
     const streamingScrollDirect = new WeakMap()
     const streamingScrollFollowing = new WeakMap()
@@ -3265,11 +3269,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let deferredBaseline = 0
       let retryUntil = 0
       let readerIntentCooldown = false
+      let targetFloor = 0
+      let lastMeasureAt = 0
+      let lastHostTargetAt = -Infinity
+      let lastGuardCheckAt = -Infinity
+      let measureOnWake = false
       let disposed = false
       const initialTop = nativeGet()
       const initialFloor = floorNow()
       x = initialTop
       lastWrittenTop = initialTop
+      targetFloor = initialFloor
+      lastMeasureAt = nowMs()
       following = active && shouldFollow(initialTop, initialFloor)
       lastTime = nowMs()
       const followingState = () => following
@@ -3337,6 +3348,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (!active) finish()
       }
 
+      function refreshTargetFloor() {
+        const floor = floorNow()
+        targetFloor = floor
+        if (x > floor) x = floor
+        lastMeasureAt = nowMs()
+        return floor
+      }
+
       function onSetScrollTop(value) {
         if (disposed) {
           nativeSet(value)
@@ -3347,7 +3366,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           nativeSet(value)
           return
         }
-        const floor = floorNow()
+        lastHostTargetAt = nowMs()
+        const floor = refreshTargetFloor()
         const current = nativeGet()
         const bottomDirected = Math.abs(target - floor) <= 1.5
         if (foldActive()) {
@@ -3430,17 +3450,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const time = Number.isFinite(at) ? at : nowMs()
         if (!following) {
           if (!deferredBottom) return
+          if (time < retryUntil) {
+            scheduleFrame()
+            return
+          }
           if (foldActive()) {
             clearDeferred()
             if (!active) finish()
             return
           }
-          if (time < retryUntil) {
-            scheduleFrame()
-            return
-          }
           const current = nativeGet()
-          const floor = floorNow()
+          const floor = refreshTargetFloor()
           const unchanged = Math.abs(current - deferredBaseline) <= 1.5
           clearDeferred()
           if (unchanged && (shouldFollow(current, floor) || nearBottom(current, floor))) {
@@ -3456,27 +3476,38 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (!active) finish()
           return
         }
-        if (followIntent() === false) {
-          stopFollowing()
-          return
+
+        // Reader gestures and host writes already stop or retarget the follower.
+        // Revalidate the host intent and layout at a low cadence so the animation
+        // loop does not force layout or query the transcript on every frame.
+        if (active && time - lastGuardCheckAt >= STREAM_SCROLL_GUARD_INTERVAL_MS) {
+          lastGuardCheckAt = time
+          const actual = nativeGet()
+          if (Math.abs(actual - lastWrittenTop) > 1.5) {
+            beginCooldown(false)
+            stopFollowing()
+            return
+          }
+          if (followIntent() === false || foldActive()) {
+            stopFollowing()
+            return
+          }
         }
-        if (foldActive()) {
-          stopFollowing()
-          return
+
+        if (!active) {
+          refreshTargetFloor()
+        } else if ((measureOnWake && time - lastHostTargetAt > STREAM_SCROLL_HOST_TARGET_GRACE_MS)
+          || time - lastMeasureAt >= STREAM_SCROLL_TARGET_FALLBACK_MS) {
+          refreshTargetFloor()
         }
-        const actual = nativeGet()
-        if (Math.abs(actual - lastWrittenTop) > 1.5) {
-          beginCooldown(false)
-          stopFollowing()
-          return
-        }
-        const floor = floorNow()
+        measureOnWake = false
+
         let dt = (time - lastTime) / 1000
         if (!Number.isFinite(dt) || dt < 0) dt = 0
         dt = Math.min(STREAM_SCROLL_MAX_STEP_SECONDS, dt)
         lastTime = time
         if (dt > 0) {
-          const displacement = floor - x
+          const displacement = targetFloor - x
           const acceleration = omega * omega * displacement - 2 * omega * velocity
           velocity += acceleration * dt
           if (velocity > STREAM_SCROLL_MAX_SPEED) velocity = STREAM_SCROLL_MAX_SPEED
@@ -3486,19 +3517,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             next = 0
             if (velocity < 0) velocity = 0
           }
-          if (next > floor) {
-            next = floor
+          if (next > targetFloor) {
+            next = targetFloor
             if (velocity > 0) velocity = 0
           }
           x = next
         }
-        if (Math.abs(x - actual) > 0.01) {
+        if (Math.abs(x - lastWrittenTop) > 0.01) {
           nativeSet(x)
-          x = nativeGet()
           lastWrittenTop = x
         }
-        const currentTop = nativeGet()
-        const gap = Math.abs(floor - currentTop)
+        const gap = Math.abs(targetFloor - x)
         const settled = gap <= 0.5 && Math.abs(velocity) <= 1
         if (!active) {
           if (settled) {
@@ -3548,16 +3577,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         active = next
         if (active) {
           settleSince = null
+          lastGuardCheckAt = -Infinity
+          const top = nativeGet()
+          const floor = refreshTargetFloor()
           if (!following && nowMs() >= readerCooldownUntil
-            && shouldFollow(nativeGet(), floorNow())) {
+            && shouldFollow(top, floor)) {
             clearDeferred()
             following = true
-            x = nativeGet()
+            x = top
             lastWrittenTop = x
             velocity = 0
             lastTime = nowMs()
           }
-          if (following && Math.abs(nativeGet() - floorNow()) > 0.5) scheduleFrame()
+          if (following && Math.abs(targetFloor - x) > 0.5) scheduleFrame()
           else if (deferredBottom) scheduleFrame()
         } else if (immediate) {
           finish()
@@ -3571,6 +3603,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function wake() {
         if (disposed || !following) return
+        measureOnWake = true
         scheduleFrame()
       }
 
@@ -3620,6 +3653,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const scrollFollowers = new Map()
       let observer = null
       let frame = null
+      let lastBaseRepairAt = 0
       let active = false
       let disposed = false
       const perf = win.performance !== undefined && win.performance !== null
@@ -3854,17 +3888,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         for (const item of ranges) {
           const range = item.range
           if (range.collapsed === true) continue
-          if (range.startContainer === null || range.startContainer === undefined
-            || range.startContainer.nodeType !== 3) continue
-          if (range.startContainer !== range.endContainer) continue
-          if (range.startContainer.isConnected === false) continue
-          let current
-          try {
-            current = range.toString()
-          } catch {
-            continue
-          }
-          if (current !== item.expected) continue
+          if (item.node === null || item.node === undefined
+            || item.node.nodeType !== 3 || item.node.isConnected === false) continue
+          if (range.startContainer !== item.node || range.endContainer !== item.node) continue
+          if (range.startOffset !== item.localStart || range.endOffset !== item.localEnd) continue
+          const data = item.node.data
+          if (typeof data !== 'string' || data.length < item.localEnd) continue
+          if (data.slice(item.localStart, item.localEnd) !== item.expected) continue
           valid.push(item)
         }
         return valid
@@ -3874,7 +3904,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         frame = null
         if (!active || disposed || resources === null) return
         const at = nowMs()
-        for (const fade of [...activeFades]) {
+        if (at - lastBaseRepairAt >= STREAM_FADE_BASE_REPAIR_MS) {
+          lastBaseRepairAt = at
+          for (const [parent, entry] of baseParents) {
+            if (typeof parent.style?.getPropertyValue === 'function'
+              && parent.style.getPropertyValue(STREAM_BASE_PROPERTY) !== entry.color) {
+              try {
+                parent.style.setProperty(STREAM_BASE_PROPERTY, entry.color)
+              } catch {
+                // The parent may be leaving the document.
+              }
+            }
+          }
+        }
+        for (const fade of activeFades) {
           const progress = Math.min(1, Math.max(0, (at - fade.start) / fadeMs))
           if (progress >= 1) {
             releaseFade(fade)
@@ -3896,18 +3939,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           for (const item of valid) to.add(item.range)
           fade.ranges = valid
           fade.level = nextLevel
-          for (const parent of fade.parents) {
-            const entry = baseParents.get(parent)
-            if (entry === undefined) continue
-            if (typeof parent.style?.getPropertyValue === 'function'
-              && parent.style.getPropertyValue(STREAM_BASE_PROPERTY) !== entry.color) {
-              try {
-                parent.style.setProperty(STREAM_BASE_PROPERTY, entry.color)
-              } catch {
-                // The parent may be leaving the document.
-              }
-            }
-          }
         }
         if (activeFades.size > 0) scheduleFrame()
       }
