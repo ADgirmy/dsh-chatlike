@@ -93,7 +93,7 @@ dsh plugin --profile web add /绝对路径/dsh-chatlike
 在 **插件 → 已安装插件 → Chatlike** 详情页修改，分为「通用设置」「动画」和「实验性功能」。
 
 - 通用设置：加粗图标（默认开）、仅聊天模式（默认关）、重新生成前确认（默认关）、续写前确认（默认开）、编辑模型消息时覆盖（默认关）、续写消息时覆盖（默认关）、快捷按钮启用（默认全选）。
-- 动画：切换动画（默认开），在版本切换、重新生成、编辑保存和删除时让消息列表淡出再淡入，并在对话／树／轨迹标签切换和普通会话切换时淡出再淡入当前内容；流式动画（默认开）让普通回答、原生重新生成和续写中新流出的文字在更宽的尾部范围内柔和淡入，并在视口跟随输出时用连续的 rAF 平滑跟随：从静止开始按最大加速度平滑起步，响应时间随最近的内容增长速度在约 48–110ms 间自适应，速度变化受加速度上限约束，峰值速度上限为 900–3000px/s；只写 `scrollTop`，不调用 `scrollTo`；滚轮或触摸滚动会立即取消跟随并让出控制。
+- 动画：切换动画（默认开），在版本切换、重新生成、编辑保存和删除时让消息列表淡出再淡入，并在对话／树／轨迹标签切换和普通会话切换时淡出再淡入当前内容；流式动画（默认开）让普通回答、原生重新生成和续写中新流出的文字在更宽的尾部范围内柔和淡入，并在视口跟随输出时用连续的 rAF `easeOutCubic` 缓动追到底，缓动时长随最近的内容增长速度在 140–320ms 间自适应（输出越快越紧凑），大距离追赶受峰值速度上限约束；只写 `scrollTop`，不调用 `scrollTo`；滚轮或触摸滚动会立即取消动画并让出控制。
 - 实验性功能：允许模型消息中插入图片（默认关，可能损坏消息）；开启后显示逐图文本映射（默认开）。
 - 「恢复默认设置」清除上述设置，不改变对话内容或分支历史。
 
@@ -214,7 +214,7 @@ The Share action on a reply exports a PNG, optionally including the prompt, conv
 Change these on **Plugins → Installed plugins → Chatlike**, under **General settings**, **Animation**, and **Experimental features**.
 
 - General: bold icons (on), show Chatlike only in Chat mode (off), confirm before regenerating (off), confirm before continuing (on), overwrite model messages when editing (off), overwrite messages when continuing (off), enable quick buttons (all on).
-- Animation: Switch animation (on) fades the message list out and back in for version switches, regeneration, edit saves, and deletion, and applies the same fade to conversation/tree/trajectory tab switches and ordinary session switches. Streaming animation (on) fades newly streamed text in softly over a wider tail for ordinary replies, native regeneration, and continuation, and while the conversation is following the output, follows with continuous rAF velocity: it accelerates from rest under a maximum acceleration, the response time adapts between roughly 48ms and 110ms to the recent content-growth speed, velocity changes stay acceleration-limited, and peak speed is capped at 900–3000px/s; the follower only writes `scrollTop` and never calls `scrollTo`. Wheel or touch scrolling cancels the follower and yields control immediately.
+- Animation: Switch animation (on) fades the message list out and back in for version switches, regeneration, edit saves, and deletion, and applies the same fade to conversation/tree/trajectory tab switches and ordinary session switches. Streaming animation (on) fades newly streamed text in softly over a wider tail for ordinary replies, native regeneration, and continuation, and while the conversation is following the output, advances continuously with rAF `easeOutCubic` easing whose duration adapts from 140ms to 320ms to the recent content-growth speed (faster output follows more tightly) and whose long catch-ups stay under a peak-speed cap; the follower only writes `scrollTop` and never calls `scrollTo`. Wheel or touch scrolling cancels the in-flight animation and yields control immediately.
 - Experimental: allow inserting images in model messages (off; may corrupt messages). When enabled, per-image text mapping appears (on by default).
 - Restore default settings clears these overrides without changing conversation content or branch history.
 
