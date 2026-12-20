@@ -7024,7 +7024,7 @@ test('streaming scroll follows content with smooth bounded acceleration and yiel
   const firstEasedTop = scroller.scrollTop
   assert.ok(firstEasedTop > 500 && firstEasedTop < 512,
     'the position advances instead of jumping')
-  assert.ok(firstEasedTop - 500 < 1.5,
+  assert.ok(firstEasedTop - 500 < 0.6,
     'the follower starts from rest with a bounded first acceleration step')
   const midAnimation = dispatchScroll()
   assert.equal(midAnimation.stopped, true, 'the follower hides its own animated scroll events')
@@ -7071,7 +7071,15 @@ test('streaming scroll follows content with smooth bounded acceleration and yiel
   const fastLagFrames = followRate(6, 60)
   assert.ok(fastLagFrames < slowLagFrames,
     'faster streaming shortens the adaptive response and reduces the lag in frames')
-  assert.ok(maxMotionStepChange < 1.1,
+  const liveFloor = scroller.scrollHeight - scroller.clientHeight
+  assert.ok(scroller.scrollTop < liveFloor,
+    'the follower may trail the true bottom slightly while content is still streaming')
+  assert.ok(liveFloor - scroller.scrollTop < 80,
+    'the intentional trailing during streaming stays small')
+  followRate(1, 30)
+  assert.equal(frames.size, 1,
+    'output slowing below the follower speed does not settle it mid-stream')
+  assert.ok(maxMotionStepChange < 0.6,
     'frame-to-frame velocity changes stay bounded while content streams')
 
   // A sudden content burst must not turn into a velocity spike.
@@ -7087,7 +7095,7 @@ test('streaming scroll follows content with smooth bounded acceleration and yiel
     maxMotionStepChange = Math.max(maxMotionStepChange, Math.abs(burstStep - previousMotionStep))
   }
   previousMotionStep = burstStep
-  assert.ok(maxMotionStepChange < 1.1,
+  assert.ok(maxMotionStepChange < 0.6,
     'a content burst also respects the acceleration limit')
 
   const streamedFloor = scroller.scrollHeight - scroller.clientHeight

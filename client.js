@@ -3182,10 +3182,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     ].join(',')
     // Follow streaming output with a continuous rAF velocity whose response time
     // adapts to how fast the content bottom is growing; acceleration is capped so
-    // the start and mid-stream speed changes stay smooth.
-    const STREAM_SCROLL_RESPONSE_MIN_MS = 48
-    const STREAM_SCROLL_RESPONSE_MAX_MS = 110
-    const STREAM_SCROLL_MAX_ACCELERATION = 3600
+    // the start and mid-stream speed changes stay smooth. The viewport is allowed
+    // to trail the true bottom slightly while content streams.
+    const STREAM_SCROLL_RESPONSE_MIN_MS = 96
+    const STREAM_SCROLL_RESPONSE_MAX_MS = 180
+    const STREAM_SCROLL_MAX_ACCELERATION = 1800
     const STREAM_SCROLL_MAX_FRAME_MS = 50
     const STREAM_SCROLL_BASE_SPEED = 160
     const STREAM_SCROLL_SPEED_WINDOW_MS = 240
@@ -3429,11 +3430,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           return
         }
         const time = Number.isFinite(at) ? at : nowMs()
+        let targetGrew = false
         if (targetDirty) {
           targetDirty = false
           const floor = measureTarget(time)
           const current = nativeGet()
           if (floor - current > STREAM_SCROLL_TARGET_EPSILON) {
+            targetGrew = true
             if (scrollAnimation === null) {
               lastRequestedTop = current
               lastStepAt = time
@@ -3488,7 +3491,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (gap > 0) {
           if (next >= target) {
             next = target
-            scrollVelocity = 0
+            // While content is still growing, do not collapse the velocity on
+            // a transient catch-up; let the next target update continue from it.
+            scrollVelocity = targetGrew ? nextVelocity : 0
           } else {
             scrollVelocity = nextVelocity
           }
@@ -3506,6 +3511,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (Math.abs(target - next) <= STREAM_SCROLL_TARGET_EPSILON) {
           nativeSet(target)
           lastRequestedTop = nativeGet()
+          if (targetGrew) {
+            // The follower may briefly reach the current bottom while content
+            // is still streaming. Keeping the loop and velocity here lets the
+            // next growth continue smoothly instead of restarting from rest.
+            scrollFrame = win.requestAnimationFrame(step)
+            return
+          }
           scrollAnimation = null
           scrollVelocity = 0
           if (finishing) maybeFinalize()
