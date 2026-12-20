@@ -3179,16 +3179,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       '[hidden]', '[aria-hidden="true"]', '[data-dshcl-variant-hidden]',
       '[data-dshcl-variant-content]', '[data-dshcl-inline-editor]', '[data-dshcl-hidden]',
     ].join(',')
-    const STREAM_SCROLL_RESPONSE_MS = 500
-    const STREAM_SCROLL_MAX_STEP_SECONDS = 1 / 60
-    const STREAM_SCROLL_MAX_SPEED = 360
+    // Trigger one native smooth scrollTo after roughly three lines of new content.
+    const STREAM_SCROLL_CHUNK_PX = 72
     const STREAM_SCROLL_FOLLOW_THRESHOLD = 25
     const STREAM_SCROLL_READER_COOLDOWN_MS = 180
     const STREAM_SCROLL_READER_SETTLE_MS = 550
-    const STREAM_SCROLL_SETTLE_GRACE_MS = 180
-    const STREAM_SCROLL_GUARD_INTERVAL_MS = 180
-    const STREAM_SCROLL_TARGET_FALLBACK_MS = 100
-    const STREAM_SCROLL_HOST_TARGET_GRACE_MS = 32
     const STREAM_SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
     const streamingScrollDirect = new WeakMap()
     const streamingScrollFollowing = new WeakMap()
@@ -3216,6 +3211,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         || typeof win.cancelAnimationFrame !== 'function') return null
       let accessor = null
       let originalOwn = null
+      let scrollToMethod = null
       try {
         originalOwn = Object.getOwnPropertyDescriptor(scroller, 'scrollTop')
         const prototype = win.Element?.prototype ?? win.HTMLElement?.prototype
@@ -3224,8 +3220,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const candidate = originalOwn ?? inherited
         if (candidate !== undefined && typeof candidate.get === 'function'
           && typeof candidate.set === 'function') accessor = candidate
+        if (prototype !== undefined && typeof prototype.scrollTo === 'function') {
+          scrollToMethod = prototype.scrollTo
+        }
       } catch {
         accessor = null
+        scrollToMethod = null
       }
       if (accessor === null) return null
       const nativeGet = () => accessor.get.call(scroller)
@@ -3233,9 +3233,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const perf = win.performance !== undefined && win.performance !== null
         && typeof win.performance.now === 'function' ? win.performance : null
       const nowMs = () => perf !== null ? perf.now() : Date.now()
-      const responseMs = Number.isFinite(options.responseMs) && options.responseMs > 0
-        ? options.responseMs : STREAM_SCROLL_RESPONSE_MS
-      const omega = 2 * 1000 / responseMs
       const floorNow = () => Math.max(
         0, Number(scroller.scrollHeight ?? 0) - Number(scroller.clientHeight ?? 0),
       )
@@ -3259,30 +3256,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let active = options.active !== false
       let following = false
       let frame = null
-      let x = 0
-      let velocity = 0
-      let lastTime = 0
-      let lastWrittenTop = 0
+      let lastRequestedTop = 0
+      let selfSmooth = false
+      let finishing = false
       let readerCooldownUntil = 0
-      let settleSince = null
       let deferredBottom = false
       let deferredBaseline = 0
       let retryUntil = 0
       let readerIntentCooldown = false
-      let targetFloor = 0
-      let lastMeasureAt = 0
-      let lastHostTargetAt = -Infinity
-      let lastGuardCheckAt = -Infinity
-      let measureOnWake = false
       let disposed = false
       const initialTop = nativeGet()
       const initialFloor = floorNow()
-      x = initialTop
-      lastWrittenTop = initialTop
-      targetFloor = initialFloor
-      lastMeasureAt = nowMs()
+      lastRequestedTop = initialTop
       following = active && shouldFollow(initialTop, initialFloor)
-      lastTime = nowMs()
       const followingState = () => following
 
       const directWrite = (top) => {
@@ -3293,10 +3279,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         clearDeferred()
         cancelFrame()
         if (following) stopFollowing()
+        else cancelSmoothScroll()
+        finishing = false
         nativeSet(top)
-        x = nativeGet()
-        lastWrittenTop = x
-        velocity = 0
+        lastRequestedTop = nativeGet()
         if (!active) finish()
       }
       try {
@@ -3314,7 +3300,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function scheduleFrame() {
         if (disposed || frame !== null) return
-        if (!following && !deferredBottom) return
+        if (following || !deferredBottom) return
         frame = win.requestAnimationFrame(render)
       }
 
@@ -3338,22 +3324,80 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         readerCooldownUntil = nowMs() + STREAM_SCROLL_READER_COOLDOWN_MS
       }
 
+      function cancelSmoothScroll() {
+        if (!selfSmooth) return
+        const top = nativeGet()
+        selfSmooth = false
+        lastRequestedTop = top
+        if (scrollToMethod === null) {
+          nativeSet(top)
+          return
+        }
+        try {
+          scrollToMethod.call(scroller, { top, behavior: 'instant' })
+        } catch {
+          nativeSet(top)
+        }
+      }
+
       function stopFollowing() {
         if (!following) return
         following = false
-        velocity = 0
-        x = nativeGet()
-        settleSince = null
+        finishing = false
+        cancelSmoothScroll()
         cancelFrame()
         if (!active) finish()
       }
 
-      function refreshTargetFloor() {
+      function requestScrollTo(top) {
+        if (scrollToMethod === null) {
+          selfSmooth = false
+          nativeSet(top)
+          lastRequestedTop = nativeGet()
+          return
+        }
+        selfSmooth = true
+        lastRequestedTop = top
+        try {
+          scrollToMethod.call(scroller, { top, behavior: 'smooth' })
+        } catch {
+          selfSmooth = false
+          nativeSet(top)
+          lastRequestedTop = nativeGet()
+        }
+      }
+
+      function maybeScroll() {
+        if (disposed || !following || selfSmooth) return
+        if (foldActive() || followIntent() === false) {
+          stopFollowing()
+          return
+        }
         const floor = floorNow()
-        targetFloor = floor
-        if (x > floor) x = floor
-        lastMeasureAt = nowMs()
-        return floor
+        if (lastRequestedTop > floor) lastRequestedTop = floor
+        if (floor - lastRequestedTop < STREAM_SCROLL_CHUNK_PX) return
+        requestScrollTo(floor)
+      }
+
+      function maybeFinalize() {
+        if (disposed) return
+        if (!following) {
+          finish()
+          return
+        }
+        if (selfSmooth) return
+        if (foldActive() || followIntent() === false) {
+          stopFollowing()
+          return
+        }
+        const floor = floorNow()
+        if (lastRequestedTop > floor) lastRequestedTop = floor
+        if (floor - lastRequestedTop > 0.5) {
+          requestScrollTo(floor)
+          if (!selfSmooth) finish()
+          return
+        }
+        finish()
       }
 
       function onSetScrollTop(value) {
@@ -3366,8 +3410,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           nativeSet(value)
           return
         }
-        lastHostTargetAt = nowMs()
-        const floor = refreshTargetFloor()
+        const floor = floorNow()
         const current = nativeGet()
         const bottomDirected = Math.abs(target - floor) <= 1.5
         if (foldActive()) {
@@ -3384,7 +3427,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const until = readerIntentCooldown
               ? readerCooldownUntil : nowMs() + STREAM_SCROLL_READER_SETTLE_MS
             if (until > retryUntil) retryUntil = until
-            scheduleFrame()
+            if (active) scheduleFrame()
             return
           }
           clearDeferred()
@@ -3393,25 +3436,33 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           nativeSet(value)
           return
         }
-        if (bottomDirected && (following
-          || (active && (shouldFollow(current, floor) || nearBottom(current, floor))))) {
+        if (following && followIntent() === false) {
           clearDeferred()
-          if (!following) {
-            following = true
-            x = current
-            lastWrittenTop = current
-            velocity = 0
-            lastTime = nowMs()
-            settleSince = null
-          }
-          scheduleFrame()
+          stopFollowing()
+          nativeSet(value)
           return
         }
-        if (!bottomDirected && following && followIntent() === true) {
-          // While DSH still reports follow intent, an intermediate non-bottom
-          // write is a layout adjustment (for example closing rows). Keep
-          // owning the smooth position instead of flashing that snapshot.
-          scheduleFrame()
+        if (bottomDirected) {
+          if (finishing) {
+            maybeFinalize()
+            return
+          }
+          if (following) {
+            maybeScroll()
+            return
+          }
+          if (active && (shouldFollow(current, floor) || nearBottom(current, floor))) {
+            clearDeferred()
+            following = true
+            finishing = false
+            selfSmooth = false
+            lastRequestedTop = current
+            maybeScroll()
+            return
+          }
+        } else if (following && followIntent() === true) {
+          // A DSH layout adjustment while it still reports following must not
+          // flash the viewport backward; wait for the next follow update.
           return
         }
         clearDeferred()
@@ -3437,14 +3488,33 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function onScrollEvent(event) {
         if (disposed || event.target !== scroller || !following) return
-        const actual = nativeGet()
-        if (Math.abs(actual - lastWrittenTop) <= 1.5) {
+        if (selfSmooth) {
           event.stopImmediatePropagation?.()
           return
         }
+        const actual = nativeGet()
+        if (Math.abs(actual - lastRequestedTop) <= 1.5) {
+          event.stopImmediatePropagation?.()
+          return
+        }
+        if (followIntent() !== false) {
+          const floor = floorNow()
+          if (Math.abs(actual - floor) <= 1.5) {
+            lastRequestedTop = actual
+            event.stopImmediatePropagation?.()
+            return
+          }
+        }
         beginCooldown(false)
         stopFollowing()
-        if (!active) finish()
+      }
+
+      function onScrollEnd(event) {
+        if (disposed || event.target !== scroller || !selfSmooth) return
+        selfSmooth = false
+        lastRequestedTop = nativeGet()
+        if (finishing) maybeFinalize()
+        else if (following && active) maybeScroll()
       }
 
       function render(at) {
@@ -3454,106 +3524,38 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           finish()
           return
         }
+        if (following || !deferredBottom) return
         const time = Number.isFinite(at) ? at : nowMs()
-        if (!following) {
-          if (!deferredBottom) return
-          if (time < retryUntil) {
-            scheduleFrame()
-            return
-          }
-          if (foldActive()) {
-            clearDeferred()
-            if (!active) finish()
-            return
-          }
-          const current = nativeGet()
-          const floor = refreshTargetFloor()
-          const unchanged = Math.abs(current - deferredBaseline) <= 1.5
-          clearDeferred()
-          if (unchanged && (shouldFollow(current, floor) || nearBottom(current, floor))) {
-            following = true
-            x = current
-            lastWrittenTop = current
-            velocity = 0
-            lastTime = time
-            settleSince = null
-            scheduleFrame()
-            return
-          }
-          if (!active) finish()
-          return
-        }
-
-        // Reader gestures and host writes already stop or retarget the follower.
-        // Revalidate the host intent and layout at a low cadence so the animation
-        // loop does not force layout or query the transcript on every frame.
-        if (active && time - lastGuardCheckAt >= STREAM_SCROLL_GUARD_INTERVAL_MS) {
-          lastGuardCheckAt = time
-          const actual = nativeGet()
-          if (Math.abs(actual - lastWrittenTop) > 1.5) {
-            beginCooldown(false)
-            stopFollowing()
-            return
-          }
-          if (followIntent() === false || foldActive()) {
-            stopFollowing()
-            return
-          }
-        }
-
-        if (!active) {
-          refreshTargetFloor()
-        } else if ((measureOnWake && time - lastHostTargetAt > STREAM_SCROLL_HOST_TARGET_GRACE_MS)
-          || time - lastMeasureAt >= STREAM_SCROLL_TARGET_FALLBACK_MS) {
-          refreshTargetFloor()
-        }
-        measureOnWake = false
-
-        let dt = (time - lastTime) / 1000
-        if (!Number.isFinite(dt) || dt < 0) dt = 0
-        dt = Math.min(STREAM_SCROLL_MAX_STEP_SECONDS, dt)
-        lastTime = time
-        if (dt > 0) {
-          const displacement = targetFloor - x
-          const acceleration = omega * omega * displacement - 2 * omega * velocity
-          velocity += acceleration * dt
-          if (velocity > STREAM_SCROLL_MAX_SPEED) velocity = STREAM_SCROLL_MAX_SPEED
-          else if (velocity < -STREAM_SCROLL_MAX_SPEED) velocity = -STREAM_SCROLL_MAX_SPEED
-          let next = x + velocity * dt
-          if (next < 0) {
-            next = 0
-            if (velocity < 0) velocity = 0
-          }
-          if (next > targetFloor) {
-            next = targetFloor
-            if (velocity > 0) velocity = 0
-          }
-          x = next
-        }
-        if (Math.abs(x - lastWrittenTop) > 0.01) {
-          nativeSet(x)
-          lastWrittenTop = x
-        }
-        const gap = Math.abs(targetFloor - x)
-        const settled = gap <= 0.5 && Math.abs(velocity) <= 1
-        if (!active) {
-          if (settled) {
-            if (settleSince === null) settleSince = time
-            else if (time - settleSince >= STREAM_SCROLL_SETTLE_GRACE_MS) {
-              finish()
-              return
-            }
-          } else settleSince = null
+        if (time < retryUntil) {
           scheduleFrame()
           return
         }
-        settleSince = null
-        if (!settled) scheduleFrame()
+        if (foldActive()) {
+          clearDeferred()
+          if (!active) finish()
+          return
+        }
+        const current = nativeGet()
+        const floor = floorNow()
+        const unchanged = Math.abs(current - deferredBaseline) <= 1.5
+        clearDeferred()
+        if (unchanged && (shouldFollow(current, floor) || nearBottom(current, floor))) {
+          following = true
+          finishing = false
+          selfSmooth = false
+          lastRequestedTop = current
+          maybeScroll()
+          return
+        }
+        if (!active) finish()
       }
 
       function finish() {
         if (disposed) return
         disposed = true
+        cancelSmoothScroll()
+        selfSmooth = false
+        finishing = false
         clearDeferred()
         cancelFrame()
         for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
@@ -3561,6 +3563,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         if (typeof win.removeEventListener === 'function') {
           win.removeEventListener('scroll', onScrollEvent, true)
+          win.removeEventListener('scrollend', onScrollEnd, true)
         }
         if (streamingScrollDirect.get(scroller) === directWrite) {
           streamingScrollDirect.delete(scroller)
@@ -3583,26 +3586,25 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (next === active) return
         active = next
         if (active) {
-          settleSince = null
-          lastGuardCheckAt = -Infinity
+          finishing = false
           const top = nativeGet()
-          const floor = refreshTargetFloor()
+          const floor = floorNow()
           if (!following && nowMs() >= readerCooldownUntil
             && shouldFollow(top, floor)) {
             clearDeferred()
             following = true
-            x = top
-            lastWrittenTop = x
-            velocity = 0
-            lastTime = nowMs()
+            selfSmooth = false
+            lastRequestedTop = top
+            maybeScroll()
+          } else if (following) {
+            maybeScroll()
           }
-          if (following && Math.abs(targetFloor - x) > 0.5) scheduleFrame()
-          else if (deferredBottom) scheduleFrame()
+          if (deferredBottom) scheduleFrame()
         } else if (immediate) {
           finish()
-        } else if (following || deferredBottom) {
-          settleSince = null
-          scheduleFrame()
+        } else if (following) {
+          finishing = true
+          maybeFinalize()
         } else {
           finish()
         }
@@ -3610,8 +3612,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function wake() {
         if (disposed || !following) return
-        measureOnWake = true
-        scheduleFrame()
+        if (finishing) {
+          maybeFinalize()
+          return
+        }
+        if (!active) return
+        maybeScroll()
       }
 
       for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
@@ -3619,8 +3625,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
       if (typeof win.addEventListener === 'function') {
         win.addEventListener('scroll', onScrollEvent, true)
+        win.addEventListener('scrollend', onScrollEnd, true)
       }
-      if (following && Math.abs(initialTop - initialFloor) > 0.5) scheduleFrame()
+      if (following) maybeScroll()
 
       return { setActive, wake, dispose: finish }
     }
