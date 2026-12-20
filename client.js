@@ -1211,8 +1211,11 @@ window.__ModuleLoader__.load({
 @keyframes dshcl-surface-fade-in{from{opacity:0}to{opacity:1}}
 [data-dshcl-surface-fade="out"]{opacity:0;transition:opacity 80ms ease}
 [data-dshcl-surface-fade="in"]{opacity:1;animation:dshcl-surface-fade-in 140ms ease both}
-/* DSH's built-in history pager can leave a materialized Chatlike path half reloaded. */
-html:not([data-dshcl-ui-visible="0"]) [data-chat-history]{display:none!important}
+/* DSH's built-in history pager can leave a materialized Chatlike path half reloaded.
+   Keep it rendered but far outside the viewport while Chatlike is active: DSH's
+   automatic paging probe measures this node's geometry, and display:none collapses
+   it to the scrollport top so upward scrolling would keep paging in hidden history. */
+html:not([data-dshcl-ui-visible="0"]) [data-chat-history]{display:block!important;position:fixed!important;top:-100000px!important;left:-100000px!important;right:auto!important;bottom:auto!important;width:0!important;height:0!important;margin:0!important;padding:0!important;border:0!important;overflow:hidden!important;visibility:hidden!important;pointer-events:none!important;transform:none!important}
 html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] .dshcl-notice{display:none!important}
 [class*="_actions"]:has(.dshcl-branch-group){opacity:1!important}
 [class*="_actions"]:has(.dshcl-hidden-tag){opacity:1!important}
