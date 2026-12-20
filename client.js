@@ -4076,6 +4076,22 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
+      // The highlight style and registry entries are document-global. Release
+      // them whenever the engine stops so a disabled animation leaves no
+      // document-wide style or CSS Highlight registrations behind.
+      function releaseResources() {
+        if (resources === null) return
+        for (const name of resources.names) {
+          try {
+            registry.delete(name)
+          } catch {
+            // Ignore a registry entry that is already gone.
+          }
+        }
+        resources.style.remove?.()
+        resources = null
+      }
+
       function scheduleFrame() {
         if (!active || frame !== null || activeFades.size === 0) return
         frame = win.requestAnimationFrame(renderFades)
@@ -4637,6 +4653,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         disposeScrollFollowers()
         knownRoots = new WeakSet()
         blockStates = new WeakMap()
+        releaseResources()
       }
 
       function allowed() {
@@ -4682,17 +4699,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         } else if (typeof mediaQuery?.removeListener === 'function') {
           mediaQuery.removeListener(onMediaChange)
         }
-        if (resources !== null) {
-          for (const name of resources.names) {
-            try {
-              registry.delete(name)
-            } catch {
-              // Ignore a registry entry that is already gone.
-            }
-          }
-          resources.style.remove?.()
-          resources = null
-        }
+        releaseResources()
       }
 
       sync()

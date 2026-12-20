@@ -6881,6 +6881,19 @@ test('streaming text fades only new chunks and leaves text heights untouched', (
   assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), '')
   assert.equal(lateParagraph.style.getPropertyValue('--dshcl-stream-base'), '')
   assert.equal(observers[0].disconnected, true)
+  assert.equal(head.childNodes.includes(styleElement), false,
+    'stopping the stream animation releases its global style')
+  assert.equal(registry.size, 0,
+    'stopping the stream animation unregisters its CSS highlights')
+  preferencesValue = { streamAnimation: true }
+  preferenceListener()
+  const restartedStyle = head.childNodes.find(node => node.tagName === 'STYLE')
+  assert.notEqual(restartedStyle, undefined)
+  assert.equal(registry.size, 32)
+  preferencesValue = { streamAnimation: false }
+  preferenceListener()
+  assert.equal(head.childNodes.includes(restartedStyle), false)
+  assert.equal(registry.size, 0)
 
   engine.dispose()
   assert.equal(head.childNodes.includes(styleElement), false)
