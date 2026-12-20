@@ -3165,19 +3165,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const STREAM_FADE_MAX_ACTIVE = 128
     const STREAM_FADE_BASE_REPAIR_MS = 500
     const STREAM_BASE_PROPERTY = '--dshcl-stream-base'
-    const STREAM_ROOT_SELECTOR = '[data-streaming="true"]'
+    const STREAM_ROOT_SELECTOR = '[data-streaming="true"], [data-dshcl-streaming="1"]'
+    const STREAM_VARIANT_CONTENT_SELECTOR = '[data-dshcl-variant-content]'
     const STREAM_MARKDOWN_SELECTOR = '[class*="markdown"],[data-markdown-variant="compact"]'
     const STREAM_BLOCK_SELECTOR = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th'
     const STREAM_TEXT_SKIP_SELECTOR = [
       '[hidden]', '[aria-hidden="true"]', 'button', 'textarea', 'select', 'input', 'script', 'style',
       'svg', 'img', 'canvas', 'video', 'pre', 'code', 'kbd', 'samp', 'math', 'mjx-container',
       '[class*="katex"]', '[data-code-block-banner]', '[data-text-interaction-exclude]',
-      '[data-dshcl-variant-hidden]', '[data-dshcl-variant-content]', '[data-dshcl-inline-editor]',
+      '[data-dshcl-variant-hidden]', '[data-dshcl-inline-editor]',
       '[data-dshcl-hidden]',
     ].join(',')
     const STREAM_BLOCK_SKIP_SELECTOR = [
       '[hidden]', '[aria-hidden="true"]', '[data-dshcl-variant-hidden]',
-      '[data-dshcl-variant-content]', '[data-dshcl-inline-editor]', '[data-dshcl-hidden]',
+      '[data-dshcl-inline-editor]', '[data-dshcl-hidden]',
     ].join(',')
     // Trigger one native smooth scrollTo after roughly three lines of new content.
     const STREAM_SCROLL_CHUNK_PX = 72
@@ -3734,11 +3735,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return closestOf(node, STREAM_BLOCK_SELECTOR)
       }
 
+      function allowsVariantContent(node) {
+        return closestOf(node, STREAM_VARIANT_CONTENT_SELECTOR) === null
+          || closestOf(node, '[data-dshcl-streaming="1"]') !== null
+      }
+
       function blockUsable(block) {
         return block !== null && block !== undefined
           && block.isConnected !== false
           && closestOf(block, STREAM_MARKDOWN_SELECTOR) !== null
           && closestOf(block, STREAM_BLOCK_SKIP_SELECTOR) === null
+          && allowsVariantContent(block)
       }
 
       function collectBlockText(block) {
@@ -3750,6 +3757,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const parent = node.parentElement
           if (parent !== null && parent !== undefined
             && parent.closest?.(STREAM_TEXT_SKIP_SELECTOR) === null
+            && allowsVariantContent(parent)
             && parent.closest?.(STREAM_BLOCK_SELECTOR) === block) {
             const value = node.data
             if (typeof value === 'string' && value.length > 0) {
@@ -4219,7 +4227,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         let streamContentChanged = false
         for (const record of records) {
           if (record.type === 'attributes') {
-            if (record.attributeName === 'data-streaming') {
+            if (record.attributeName === 'data-streaming'
+              || record.attributeName === 'data-dshcl-streaming') {
               if (matches(record.target, STREAM_ROOT_SELECTOR)) newRoots.add(record.target)
               else if (knownRoots.has(record.target)) settledRoots.add(record.target)
             } else if (record.attributeName === 'hidden'
@@ -4317,7 +4326,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           subtree: true,
           characterData: true,
           attributes: true,
-          attributeFilter: ['data-streaming', 'hidden', 'data-dshcl-hidden', 'data-dshcl-variant-hidden'],
+          attributeFilter: [
+            'data-streaming', 'data-dshcl-streaming', 'hidden',
+            'data-dshcl-hidden', 'data-dshcl-variant-hidden',
+          ],
         })
         syncScrollFollowers()
       }
@@ -5731,21 +5743,89 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return { clone, textRoot: undefined }
     }
 
+    function setContinuationStreamingMarker(clone, streaming) {
+      const current = clone.getAttribute('data-dshcl-streaming')
+      if (streaming) {
+        if (current !== '1') clone.setAttribute('data-dshcl-streaming', '1')
+      } else if (current !== null) {
+        clone.removeAttribute('data-dshcl-streaming')
+      }
+    }
+
+    function syncContinuationAttributes(current, next) {
+      for (const attribute of [...current.attributes]) {
+        if (attribute.name === 'style') continue
+        if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name)
+      }
+      for (const attribute of [...next.attributes]) {
+        if (attribute.name === 'style') continue
+        if (current.getAttribute(attribute.name) !== attribute.value) {
+          current.setAttribute(attribute.name, attribute.value)
+        }
+      }
+    }
+
+    function reconcileContinuationChildren(container, source) {
+      const currentChildren = [...container.childNodes]
+      const nextChildren = [...source.childNodes]
+      const count = Math.max(currentChildren.length, nextChildren.length)
+      for (let index = 0; index < count; index += 1) {
+        const current = currentChildren[index]
+        const next = nextChildren[index]
+        if (current === undefined) {
+          container.appendChild(next)
+          continue
+        }
+        if (next === undefined) {
+          container.removeChild(current)
+          continue
+        }
+        if (current.nodeType !== next.nodeType
+          || (next.nodeType === 1 && current.tagName !== next.tagName)) {
+          container.replaceChild(next, current)
+          continue
+        }
+        if (next.nodeType === 3 || next.nodeType === 8) {
+          if (current.data !== next.data) current.data = next.data
+          continue
+        }
+        if (next.nodeType !== 1) continue
+        syncContinuationAttributes(current, next)
+        reconcileContinuationChildren(current, next)
+      }
+    }
+
+    function setContinuationPlainText(container, text) {
+      if (text === '') {
+        if (container.firstChild !== null) container.textContent = ''
+        return
+      }
+      const only = container.firstChild
+      if (only !== null && container.childNodes.length === 1 && only.nodeType === 3) {
+        if (only.data !== text) only.data = text
+        return
+      }
+      container.textContent = ''
+      container.appendChild(document.createTextNode(text))
+    }
+
     function paintContinuationMarkdown(state, text) {
       if (state.markdownText === text) return
       const parsed = markdownToEditorHtml(text)
       if (parsed !== null && parsed.ok === true) {
-        state.clone.innerHTML = parsed.html
-        state.clone.style.whiteSpace = ''
-        for (const node of state.clone.querySelectorAll(
+        const next = document.createElement('div')
+        next.innerHTML = parsed.html
+        for (const node of next.querySelectorAll(
           '[data-type="inline-math"], [data-type="block-math"]',
         )) {
           const latex = node.getAttribute('data-latex') ?? ''
           node.textContent = node.getAttribute('data-type') === 'inline-math'
             ? `$${latex}$` : `$$${latex}$$`
         }
+        reconcileContinuationChildren(state.clone, next)
+        state.clone.style.whiteSpace = ''
       } else {
-        state.clone.textContent = text
+        setContinuationPlainText(state.clone, text)
         state.clone.style.whiteSpace = 'pre-wrap'
       }
       state.markdownText = text
@@ -5796,6 +5876,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const created = mode === 'variant'
           ? createVariantClone(descriptor, original)
           : createContinuationClone(descriptor, original)
+        if (mode === 'stream') setContinuationStreamingMarker(created.clone, streamActive)
         const priorHidden = original.hidden === true
         if (appendNew) parent.appendChild(created.clone)
         else parent.insertBefore(created.clone, original)
@@ -5828,6 +5909,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const created = state.mode === 'variant'
           ? createVariantClone(descriptor, original)
           : createContinuationClone(descriptor, original)
+        if (state.mode === 'stream') setContinuationStreamingMarker(created.clone, streamActive)
         if (state.appendNew === true) parent.appendChild(created.clone)
         else parent.insertBefore(created.clone, original)
         state.clone = created.clone
@@ -5835,6 +5917,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         state.streamText = undefined
         state.markdownText = undefined
       }
+      if (state.mode === 'stream') setContinuationStreamingMarker(state.clone, streamActive)
       if (state.appendNew !== true) {
         if (original.hidden !== true) original.hidden = true
         if (original.getAttribute('data-dshcl-variant-hidden') !== '1') {
@@ -13028,6 +13111,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         findChatNodeKey, findChatUserNode,
         createStreamingTextAnimation,
         createStreamingScrollFollower,
+        reconcileContinuationChildren,
         uiPreferences,
       },
       __chatlikeShare: {

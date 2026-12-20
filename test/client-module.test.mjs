@@ -5687,7 +5687,10 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes("clone.setAttribute('data-dshcl-continuation-content', '1')"), true)
   assert.equal(source.includes('function paintContinuationMarkdown'), true)
   assert.equal(source.includes('const parsed = markdownToEditorHtml(text)'), true)
-  assert.equal(source.includes('state.clone.innerHTML = parsed.html'), true)
+  assert.equal(source.includes('reconcileContinuationChildren(state.clone, next)'), true)
+  assert.equal(source.includes("setContinuationStreamingMarker(created.clone, streamActive)"), true)
+  assert.equal(source.includes("setContinuationStreamingMarker(state.clone, streamActive)"), true)
+  assert.equal(source.includes("clone.setAttribute('data-dshcl-streaming', '1')"), true)
   assert.equal(source.includes('paintContinuationMarkdown(next, streamActive ? streamText : descriptor.activeText)'), true)
   assert.equal(source.includes('function findContinuationTextTarget'), true)
   assert.equal(source.includes('if (appendNew) parent.appendChild(created.clone)'), true)
@@ -6360,6 +6363,7 @@ test('streaming text fades only new chunks and leaves text heights untouched', (
   assert.equal(observers.length, 1)
   assert.ok(observers[0].options.attributeFilter.includes('hidden'))
   assert.ok(observers[0].options.attributeFilter.includes('data-dshcl-hidden'))
+  assert.ok(observers[0].options.attributeFilter.includes('data-dshcl-streaming'))
 
   paragraph.rect.height = 48
   const added = new FakeText(' world')
@@ -6500,6 +6504,34 @@ test('streaming text fades only new chunks and leaves text heights untouched', (
   assert.ok(activeTexts().includes(' Next.'))
   assert.equal(hiddenParagraph.style.height, '')
 
+  const continuationRoot = new FakeElement('div')
+  continuationRoot.setAttribute('data-dshcl-variant-content', '1')
+  continuationRoot.setAttribute('data-dshcl-streaming', '1')
+  continuationRoot.setAttribute('class', 'GRA1Wq_markdown')
+  const continuationParagraph = new FakeElement('p')
+  const continuationText = new FakeText('Continuation base')
+  continuationParagraph.append(continuationText)
+  continuationRoot.append(continuationParagraph)
+  body.append(continuationRoot)
+  observers[0].callback([{
+    type: 'childList', target: body, addedNodes: [continuationRoot], removedNodes: [],
+  }])
+  assert.equal(activeTexts().includes('Continuation base'), false,
+    'a new continuation stream starts from its existing text')
+  continuationText.data = 'Continuation base plus'
+  collapseRangesFor(continuationText)
+  observers[0].callback([{ type: 'characterData', target: continuationText }])
+  assert.ok(activeTexts().includes(' plus'), 'new continuation stream text fades in')
+  continuationRoot.removeAttribute('data-dshcl-streaming')
+  continuationText.data = 'Continuation base plus later'
+  collapseRangesFor(continuationText)
+  observers[0].callback([
+    { type: 'attributes', target: continuationRoot, attributeName: 'data-dshcl-streaming' },
+    { type: 'characterData', target: continuationText },
+  ])
+  assert.equal(activeTexts().includes(' later'), false,
+    'removing the continuation stream marker settles the root')
+
   const scrollScroller = new FakeElement('div')
   scrollScroller.setAttribute('data-conversation-scroll', '')
   scrollScroller.scrollHeightValue = 1000
@@ -6546,6 +6578,112 @@ test('streaming text fades only new chunks and leaves text heights untouched', (
   engine.dispose()
   assert.equal(head.childNodes.includes(styleElement), false)
   assert.equal(registry.size, 0)
+})
+
+test('continuation DOM reconciliation preserves existing nodes', () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const reconcile = plugin.__chatlikeEditor.reconcileContinuationChildren
+  assert.equal(typeof reconcile, 'function')
+
+  class FakeNode {
+    constructor(nodeType) {
+      this.nodeType = nodeType
+      this.parentNode = null
+      this.childNodes = []
+    }
+    appendChild(node) {
+      if (node.parentNode !== null) node.parentNode.removeChild(node)
+      node.parentNode = this
+      this.childNodes.push(node)
+      return node
+    }
+    removeChild(node) {
+      const index = this.childNodes.indexOf(node)
+      if (index < 0) throw new Error('not a child')
+      this.childNodes.splice(index, 1)
+      node.parentNode = null
+      return node
+    }
+    replaceChild(node, replaced) {
+      const index = this.childNodes.indexOf(replaced)
+      if (index < 0) throw new Error('not a child')
+      if (node.parentNode !== null) node.parentNode.removeChild(node)
+      node.parentNode = this
+      replaced.parentNode = null
+      this.childNodes[index] = node
+      return replaced
+    }
+  }
+  class FakeText extends FakeNode {
+    constructor(data) {
+      super(3)
+      this.data = data
+    }
+  }
+  class FakeElement extends FakeNode {
+    constructor(tagName) {
+      super(1)
+      this.tagName = tagName.toUpperCase()
+      this.attributeMap = new Map()
+    }
+    get attributes() {
+      return [...this.attributeMap].map(([name, value]) => ({ name, value }))
+    }
+    hasAttribute(name) { return this.attributeMap.has(name) }
+    getAttribute(name) { return this.attributeMap.get(name) ?? null }
+    setAttribute(name, value) { this.attributeMap.set(name, String(value)) }
+    removeAttribute(name) { this.attributeMap.delete(name) }
+  }
+
+  const container = new FakeElement('div')
+  const paragraph = new FakeElement('p')
+  paragraph.setAttribute('class', 'lead')
+  paragraph.setAttribute('style', '--dshcl-stream-base: red')
+  const base = new FakeText('Base ')
+  const strong = new FakeElement('strong')
+  const strongText = new FakeText('bold')
+  strong.appendChild(strongText)
+  const tail = new FakeText(' old')
+  paragraph.appendChild(base)
+  paragraph.appendChild(strong)
+  paragraph.appendChild(tail)
+  const extra = new FakeElement('span')
+  container.appendChild(paragraph)
+  container.appendChild(extra)
+
+  const nextRoot = new FakeElement('div')
+  const nextParagraph = new FakeElement('p')
+  nextParagraph.setAttribute('class', 'lead active')
+  nextParagraph.appendChild(new FakeText('Base '))
+  const nextStrong = new FakeElement('strong')
+  nextStrong.appendChild(new FakeText('bold plus'))
+  nextParagraph.appendChild(nextStrong)
+  const added = new FakeElement('em')
+  added.appendChild(new FakeText('new'))
+  nextParagraph.appendChild(added)
+  nextRoot.appendChild(nextParagraph)
+
+  reconcile(container, nextRoot)
+  assert.equal(container.childNodes.length, 1)
+  assert.equal(container.childNodes[0], paragraph)
+  assert.equal(paragraph.childNodes.length, 3)
+  assert.equal(paragraph.childNodes[0], base)
+  assert.equal(paragraph.childNodes[1], strong)
+  assert.equal(paragraph.childNodes[2], added)
+  assert.equal(strong.childNodes[0], strongText)
+  assert.equal(strongText.data, 'bold plus')
+  assert.equal(paragraph.getAttribute('class'), 'lead active')
+  assert.equal(paragraph.getAttribute('style'), '--dshcl-stream-base: red',
+    'the fade base property survives continuation DOM updates')
+  assert.equal(tail.parentNode, null)
+  assert.equal(extra.parentNode, null)
 })
 
 test('streaming scroll advances in line chunks with native smooth scrollTo and yields to the reader', () => {
