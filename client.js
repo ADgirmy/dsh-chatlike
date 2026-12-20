@@ -442,6 +442,7 @@ window.__ModuleLoader__.load({
     const EDIT_MODEL_OVERWRITE_FIELD = 'editModelOverwrite'
     const CONTINUE_OVERWRITE_FIELD = 'continueOverwrite'
     const SWITCH_ANIMATION_FIELD = 'switchAnimation'
+    const STREAM_ANIMATION_FIELD = 'streamAnimation'
     const QUICK_BUTTONS_FIELD = 'quickButtons'
     const DEFAULT_ENABLED_QUICK_BUTTONS = [
       'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
@@ -452,6 +453,7 @@ window.__ModuleLoader__.load({
       BOLD_UI_FIELD, CHAT_MODE_ONLY_FIELD, CONFIRM_REGENERATE_FIELD, CONFIRM_CONTINUE_FIELD,
       EDIT_MODEL_OVERWRITE_FIELD, CONTINUE_OVERWRITE_FIELD,
       SWITCH_ANIMATION_FIELD,
+      STREAM_ANIMATION_FIELD,
       QUICK_BUTTONS_FIELD,
       ASSISTANT_IMAGE_INSERTION_ENABLED_FIELD,
       ASSISTANT_IMAGE_TEXT_ENABLED_FIELD,
@@ -679,6 +681,10 @@ window.__ModuleLoader__.load({
       'settings.switchAnimation.description': 'Add a fade-in and fade-out effect when messages switch.',
       'settings.switchAnimation.error': 'Could not save this setting. Try again.',
       'settings.switchAnimation.readOnly': 'This setting is read-only in this DSH deployment.',
+      'settings.streamAnimation.title': 'Streaming animation',
+      'settings.streamAnimation.description': 'Fade newly streamed text in softly and smooth height changes caused by line wrapping.',
+      'settings.streamAnimation.error': 'Could not save this setting. Try again.',
+      'settings.streamAnimation.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.quickButtons.title': 'Enable quick buttons',
       'settings.quickButtons.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.quickButtons.error': 'Could not save this setting. Try again.',
@@ -1038,6 +1044,10 @@ window.__ModuleLoader__.load({
       'settings.switchAnimation.description': '在消息切换时增加淡入淡出的效果。',
       'settings.switchAnimation.error': '无法保存这个设置，请重试。',
       'settings.switchAnimation.readOnly': '当前 DSH 部署将此设置设为只读。',
+      'settings.streamAnimation.title': '流式动画',
+      'settings.streamAnimation.description': '在模型流式输出时，让新出现的文字柔和淡入，并让换行导致的高度变化平滑过渡。',
+      'settings.streamAnimation.error': '无法保存这个设置，请重试。',
+      'settings.streamAnimation.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.quickButtons.title': '快捷按钮启用',
       'settings.quickButtons.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.quickButtons.error': '无法保存这个设置，请重试。',
@@ -2572,7 +2582,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const uiPreferences = createStore({
       chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
       editModelOverwrite: false, continueOverwrite: false,
-      switchAnimation: true,
+      switchAnimation: true, streamAnimation: true,
       assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
       enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
     })
@@ -3135,6 +3145,713 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
         }
       }
+    }
+
+    let streamingTextAnimationSerial = 0
+    // DeepSeek's streaming text fades new chunks from 20% to full opacity over
+    // 400ms. Keep the host Markdown DOM intact: the fade is painted with CSS
+    // Custom Highlight ranges, and block heights follow with a short transition.
+    const STREAM_TEXT_FADE_MS = 400
+    const STREAM_TEXT_FADE_START = 0.2
+    const STREAM_TEXT_FADE_MAX_LENGTH = 4000
+    const STREAM_HEIGHT_MS = 180
+    const STREAM_HEIGHT_TIMER_PAD_MS = 100
+    // Expand horizontally so outside list markers stay visible while the
+    // vertical height transitions.
+    const STREAM_HEIGHT_CLIP = 'inset(0 -100px)'
+    const STREAM_MAX_FADES = 64
+    const STREAM_ROOT_SELECTOR = '[data-streaming="true"]'
+    const STREAM_MARKDOWN_SELECTOR = '[class*="markdown"],[data-markdown-variant="compact"]'
+    const STREAM_BLOCK_SELECTOR = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th'
+    const STREAM_HEIGHT_BLOCK_SELECTOR = 'p,h1,h2,h3,h4,h5,h6,li'
+    const STREAM_NESTED_BLOCK_SELECTOR = 'ul,ol,pre,table,blockquote,div,figure,section,hr,p,h1,h2,h3,h4,h5,h6,li'
+    const STREAM_TEXT_SKIP_SELECTOR = [
+      '[hidden]', '[aria-hidden="true"]', 'button', 'textarea', 'select', 'input', 'script', 'style',
+      'svg', 'img', 'canvas', 'video', 'pre', 'code', 'kbd', 'samp', 'math', 'mjx-container',
+      '[class*="katex"]', '[data-code-block-banner]', '[data-text-interaction-exclude]',
+      '[data-dshcl-variant-hidden]', '[data-dshcl-variant-content]', '[data-dshcl-inline-editor]',
+      '[data-dshcl-hidden]',
+    ].join(',')
+    const STREAM_BLOCK_SKIP_SELECTOR = [
+      '[hidden]', '[aria-hidden="true"]', '[data-dshcl-variant-hidden]',
+      '[data-dshcl-variant-content]', '[data-dshcl-inline-editor]', '[data-dshcl-hidden]',
+    ].join(',')
+
+    function parseStreamColor(value) {
+      if (typeof value !== 'string') return null
+      const match = /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,\s/]+([0-9.]+))?\s*\)$/i.exec(value)
+      if (match === null) return null
+      const r = Number(match[1])
+      const g = Number(match[2])
+      const b = Number(match[3])
+      const a = match[4] === undefined ? 1 : Number(match[4])
+      if (![r, g, b, a].every(Number.isFinite)) return null
+      return {
+        r: Math.max(0, Math.min(255, Math.round(r))),
+        g: Math.max(0, Math.min(255, Math.round(g))),
+        b: Math.max(0, Math.min(255, Math.round(b))),
+        a: Math.max(0, Math.min(1, a)),
+      }
+    }
+
+    function createStreamingTextAnimation(doc, win, preferences, options = {}) {
+      if (doc === undefined || doc === null || win === undefined || win === null) return null
+      const registry = win.CSS?.highlights
+      if (registry === undefined || registry === null
+        || typeof registry.set !== 'function' || typeof registry.delete !== 'function'
+        || typeof win.Highlight !== 'function'
+        || typeof win.MutationObserver !== 'function'
+        || typeof win.getComputedStyle !== 'function'
+        || typeof win.requestAnimationFrame !== 'function'
+        || typeof win.cancelAnimationFrame !== 'function'
+        || typeof win.setTimeout !== 'function'
+        || typeof win.clearTimeout !== 'function'
+        || typeof doc.createTreeWalker !== 'function'
+        || typeof doc.createRange !== 'function'
+        || typeof doc.createElement !== 'function'
+        || typeof doc.querySelectorAll !== 'function'
+        || doc.head === undefined || doc.head === null
+        || typeof doc.head.append !== 'function') return null
+      const body = doc.body ?? doc.documentElement
+      if (body === undefined || body === null) return null
+      const fadeMs = Number.isFinite(options.fadeMs) && options.fadeMs > 0
+        ? options.fadeMs : STREAM_TEXT_FADE_MS
+      const heightMs = Number.isFinite(options.heightMs) && options.heightMs > 0
+        ? options.heightMs : STREAM_HEIGHT_MS
+
+      const style = doc.createElement('style')
+      style.setAttribute?.('data-dshcl-stream-animation', '')
+      doc.head.append(style)
+      const sheet = style.sheet
+      if (sheet === null || sheet === undefined || typeof sheet.insertRule !== 'function') {
+        style.remove?.()
+        return null
+      }
+      const instanceId = `dshcl-stream-${++streamingTextAnimationSerial}`
+      const slotNames = []
+      const slotRules = []
+      try {
+        for (let index = 0; index < STREAM_MAX_FADES; index += 1) {
+          const name = `${instanceId}-${index}`
+          const sheetIndex = sheet.insertRule(`::highlight(${name}){color:transparent}`, sheet.cssRules.length)
+          slotNames.push(name)
+          slotRules.push(sheet.cssRules[sheetIndex])
+        }
+      } catch {
+        style.remove?.()
+        return null
+      }
+
+      const slotUsed = new Array(STREAM_MAX_FADES).fill(false)
+      const activeFades = new Set()
+      const activeHeightStates = new Set()
+      let knownRoots = new WeakSet()
+      let blockStates = new WeakMap()
+      let observer = null
+      let frame = null
+      let active = false
+      let disposed = false
+      const perf = win.performance !== undefined && win.performance !== null
+        && typeof win.performance.now === 'function' ? win.performance : null
+      const nowMs = () => perf !== null ? perf.now() : Date.now()
+
+      let mediaQuery = null
+      try {
+        if (typeof win.matchMedia === 'function') {
+          mediaQuery = win.matchMedia('(prefers-reduced-motion: reduce)')
+        }
+      } catch {
+        mediaQuery = null
+      }
+
+      function matches(element, selector) {
+        return element !== null && element !== undefined
+          && element.nodeType === 1 && typeof element.matches === 'function'
+          && element.matches(selector)
+      }
+
+      function closestOf(node, selector) {
+        if (node === null || node === undefined) return null
+        const element = node.nodeType === 3 ? node.parentElement : node
+        if (element === null || element === undefined || element.nodeType !== 1
+          || typeof element.closest !== 'function') return null
+        return element.closest(selector)
+      }
+
+      function rootsInNode(node) {
+        const roots = []
+        if (node === null || node === undefined || node.nodeType !== 1) return roots
+        if (matches(node, STREAM_ROOT_SELECTOR)) roots.push(node)
+        if (typeof node.querySelectorAll === 'function') {
+          for (const root of node.querySelectorAll(STREAM_ROOT_SELECTOR)) roots.push(root)
+        }
+        return roots
+      }
+
+      function blocksInNode(node) {
+        const blocks = []
+        if (node === null || node === undefined || node.nodeType !== 1) return blocks
+        if (matches(node, STREAM_BLOCK_SELECTOR)) blocks.push(node)
+        if (typeof node.querySelectorAll === 'function') {
+          for (const block of node.querySelectorAll(STREAM_BLOCK_SELECTOR)) blocks.push(block)
+        }
+        return blocks
+      }
+
+      function blockOfNode(node) {
+        return closestOf(node, STREAM_BLOCK_SELECTOR)
+      }
+
+      function blockUsable(block) {
+        return block !== null && block !== undefined
+          && block.isConnected !== false
+          && closestOf(block, STREAM_MARKDOWN_SELECTOR) !== null
+          && closestOf(block, STREAM_BLOCK_SKIP_SELECTOR) === null
+      }
+
+      function collectBlockText(block) {
+        const entries = []
+        let text = ''
+        const walker = doc.createTreeWalker(block, 4)
+        let node = walker.nextNode()
+        while (node !== null) {
+          const parent = node.parentElement
+          if (parent !== null && parent !== undefined
+            && parent.closest?.(STREAM_TEXT_SKIP_SELECTOR) === null
+            && parent.closest?.(STREAM_BLOCK_SELECTOR) === block) {
+            const value = node.data
+            if (typeof value === 'string' && value.length > 0) {
+              entries.push({ node, start: text.length, end: text.length + value.length })
+              text += value
+            }
+          }
+          node = walker.nextNode()
+        }
+        return { text, entries }
+      }
+
+      function scheduleFrame() {
+        if (!active || frame !== null || activeFades.size === 0) return
+        frame = win.requestAnimationFrame(renderFades)
+      }
+
+      function setFadeColor(fade, at) {
+        const progress = Math.min(1, Math.max(0, (at - fade.start) / fadeMs))
+        const eased = 1 - (1 - progress) ** 3
+        const alpha = fade.base.a
+          * (STREAM_TEXT_FADE_START + (1 - STREAM_TEXT_FADE_START) * eased)
+        const color = `rgba(${fade.base.r},${fade.base.g},${fade.base.b},${alpha})`
+        if (fade.color === color) return
+        fade.color = color
+        slotRules[fade.slot].style.color = color
+      }
+
+      function releaseFade(fade) {
+        if (!activeFades.has(fade)) return
+        activeFades.delete(fade)
+        slotUsed[fade.slot] = false
+        fade.highlight.clear?.()
+        registry.delete(fade.name)
+      }
+
+      function clearFades() {
+        for (const fade of [...activeFades]) releaseFade(fade)
+        if (frame !== null) {
+          win.cancelAnimationFrame(frame)
+          frame = null
+        }
+      }
+
+      function renderFades() {
+        frame = null
+        if (!active || disposed) return
+        const at = nowMs()
+        for (const fade of [...activeFades]) {
+          const valid = []
+          for (const item of fade.ranges) {
+            const range = item.range
+            if (range.collapsed === true) continue
+            if (range.startContainer === null || range.startContainer === undefined
+              || range.startContainer.nodeType !== 3) continue
+            if (range.startContainer !== range.endContainer) continue
+            if (range.startContainer.isConnected === false) continue
+            let current
+            try {
+              current = range.toString()
+            } catch {
+              continue
+            }
+            if (current !== item.expected) continue
+            valid.push(item)
+          }
+          if (valid.length === 0) {
+            releaseFade(fade)
+            continue
+          }
+          if (valid.length !== fade.ranges.length) {
+            fade.ranges = valid
+            fade.highlight.clear?.()
+            for (const item of valid) fade.highlight.add(item.range)
+          }
+          setFadeColor(fade, at)
+          if ((at - fade.start) >= fadeMs) releaseFade(fade)
+        }
+        if (activeFades.size > 0) scheduleFrame()
+      }
+
+      function createFade(ranges, base, at) {
+        if (!active || ranges.length === 0 || ranges.length > 256) return false
+        const slot = slotUsed.indexOf(false)
+        if (slot < 0) return false
+        const highlight = new win.Highlight()
+        for (const item of ranges) highlight.add(item.range)
+        const fade = {
+          slot,
+          name: slotNames[slot],
+          highlight,
+          ranges,
+          base,
+          start: at,
+          color: '',
+        }
+        slotUsed[slot] = true
+        setFadeColor(fade, at)
+        registry.set(fade.name, highlight)
+        activeFades.add(fade)
+        scheduleFrame()
+        return true
+      }
+
+      function fadeTextRange(entries, start, end) {
+        if (!active || start >= end || (end - start) > STREAM_TEXT_FADE_MAX_LENGTH) return
+        const groups = new Map()
+        const colors = new Map()
+        for (const entry of entries) {
+          const from = Math.max(start, entry.start)
+          const to = Math.min(end, entry.end)
+          if (from >= to) continue
+          const parent = entry.node.parentElement
+          if (parent === null || parent === undefined) continue
+          let color = colors.get(parent)
+          if (color === undefined) {
+            color = parseStreamColor(win.getComputedStyle(parent).color)
+            colors.set(parent, color)
+          }
+          if (color === null || color.a <= 0) continue
+          const key = `${color.r},${color.g},${color.b},${color.a}`
+          let group = groups.get(key)
+          if (group === undefined) {
+            group = { base: color, ranges: [] }
+            groups.set(key, group)
+          }
+          const range = doc.createRange()
+          const localStart = from - entry.start
+          const localEnd = to - entry.start
+          range.setStart(entry.node, localStart)
+          range.setEnd(entry.node, localEnd)
+          if (range.collapsed === true) continue
+          group.ranges.push({
+            range,
+            expected: entry.node.data.slice(localStart, localEnd),
+          })
+        }
+        const at = nowMs()
+        for (const group of groups.values()) {
+          if (!createFade(group.ranges, group.base, at)) break
+        }
+      }
+
+      function styleNumber(value) {
+        const number = Number.parseFloat(value)
+        return Number.isFinite(number) ? number : 0
+      }
+
+      function boxMetrics(block) {
+        const computed = win.getComputedStyle(block)
+        return {
+          boxSizing: computed.boxSizing === 'border-box' ? 'border-box' : 'content-box',
+          paddingTop: styleNumber(computed.paddingTop),
+          paddingBottom: styleNumber(computed.paddingBottom),
+          borderTop: styleNumber(computed.borderTopWidth),
+          borderBottom: styleNumber(computed.borderBottomWidth),
+          display: computed.display,
+          visibility: computed.visibility,
+          overflowX: computed.overflowX ?? computed.overflow,
+          overflowY: computed.overflowY ?? computed.overflow,
+          clipPath: computed.clipPath ?? 'none',
+        }
+      }
+
+      function cssHeightFromBorderBox(borderBox, metrics) {
+        if (metrics.boxSizing === 'border-box') return borderBox
+        return borderBox - metrics.paddingTop - metrics.paddingBottom
+          - metrics.borderTop - metrics.borderBottom
+      }
+
+      function cssHeightFromScrollHeight(scrollHeight, metrics) {
+        if (metrics.boxSizing === 'border-box') {
+          return scrollHeight + metrics.borderTop + metrics.borderBottom
+        }
+        return scrollHeight - metrics.paddingTop - metrics.paddingBottom
+      }
+
+      function heightMetricsFor(block) {
+        if (block.style === undefined || block.style === null) return null
+        if (typeof block.matches !== 'function' || !block.matches(STREAM_HEIGHT_BLOCK_SELECTOR)) return null
+        if (block.style.height !== '' || block.style.minHeight !== '' || block.style.maxHeight !== '') {
+          return null
+        }
+        if (block.style.clipPath !== '') return null
+        if (typeof block.querySelector === 'function'
+          && block.querySelector(STREAM_NESTED_BLOCK_SELECTOR) !== null) return null
+        const metrics = boxMetrics(block)
+        if (metrics.display === 'none' || metrics.visibility === 'hidden') return null
+        if (metrics.overflowX !== 'visible' || metrics.overflowY !== 'visible') return null
+        if (metrics.clipPath !== 'none') return null
+        return metrics
+      }
+
+      function setHeightBaseline(block, state) {
+        const metrics = heightMetricsFor(block)
+        if (metrics === null) {
+          state.height = null
+          return
+        }
+        const rect = block.getBoundingClientRect()
+        state.height = {
+          cssHeight: cssHeightFromBorderBox(rect.height, metrics),
+          width: rect.width,
+          metrics,
+          anim: null,
+        }
+      }
+
+      function finishHeightAnimation(state) {
+        const height = state.height
+        const anim = height?.anim
+        if (anim === null || anim === undefined) return
+        if (anim.timer !== null && anim.timer !== undefined) win.clearTimeout(anim.timer)
+        activeHeightStates.delete(state)
+        const block = state.block
+        if (block?.style !== undefined && block.style !== null) {
+          block.style.transition = 'none'
+          block.style.height = anim.original.height
+          block.style.clipPath = anim.original.clipPath
+          block.style.overflow = anim.original.overflow
+          block.style.overflowX = anim.original.overflowX
+          block.style.overflowY = anim.original.overflowY
+          block.style.transition = anim.original.transition
+        }
+        height.anim = null
+      }
+
+      function clearHeightAnimations() {
+        for (const state of [...activeHeightStates]) finishHeightAnimation(state)
+        activeHeightStates.clear()
+      }
+
+      function armHeightTimer(state) {
+        const height = state.height
+        const anim = height?.anim
+        if (anim === null || anim === undefined) return
+        if (anim.timer !== null && anim.timer !== undefined) win.clearTimeout(anim.timer)
+        anim.timer = win.setTimeout(() => {
+          if (state.height?.anim !== anim) return
+          anim.timer = null
+          finishHeightAnimation(state)
+        }, heightMs + STREAM_HEIGHT_TIMER_PAD_MS)
+      }
+
+      function updateBlockHeight(block, state) {
+        const height = state.height
+        if (height?.anim !== null && height?.anim !== undefined) {
+          if (typeof block.querySelector === 'function'
+            && block.querySelector(STREAM_NESTED_BLOCK_SELECTOR) !== null) {
+            finishHeightAnimation(state)
+            state.height = null
+            return
+          }
+          const anim = height.anim
+          const overflow = block.style.overflow
+          const overflowX = block.style.overflowX
+          const overflowY = block.style.overflowY
+          block.style.overflow = 'hidden'
+          const rect = block.getBoundingClientRect()
+          const target = Math.max(0, cssHeightFromScrollHeight(block.scrollHeight, height.metrics))
+          block.style.overflow = overflow
+          block.style.overflowX = overflowX
+          block.style.overflowY = overflowY
+          if (Math.abs(rect.width - height.width) > 0.5) {
+            finishHeightAnimation(state)
+            state.height = {
+              cssHeight: target,
+              width: rect.width,
+              metrics: height.metrics,
+              anim: null,
+            }
+            return
+          }
+          if (target < 1) {
+            finishHeightAnimation(state)
+            state.height = {
+              cssHeight: target,
+              width: rect.width,
+              metrics: height.metrics,
+              anim: null,
+            }
+            return
+          }
+          if (Math.abs(target - anim.target) > 0.5) {
+            height.cssHeight = target
+            anim.target = target
+            block.style.height = `${target}px`
+            armHeightTimer(state)
+          }
+          return
+        }
+        const metrics = heightMetricsFor(block)
+        if (metrics === null) {
+          state.height = null
+          return
+        }
+        const rect = block.getBoundingClientRect()
+        const target = cssHeightFromBorderBox(rect.height, metrics)
+        if (state.height === null || state.height === undefined) {
+          state.height = {
+            cssHeight: target,
+            width: rect.width,
+            metrics,
+            anim: null,
+          }
+          return
+        }
+        if (Math.abs(rect.width - state.height.width) > 0.5) {
+          state.height = {
+            cssHeight: target,
+            width: rect.width,
+            metrics,
+            anim: null,
+          }
+          return
+        }
+        if (Math.abs(target - state.height.cssHeight) <= 0.5) {
+          state.height.cssHeight = target
+          state.height.width = rect.width
+          state.height.metrics = metrics
+          return
+        }
+        if (target < 1 || state.height.cssHeight < 1) {
+          state.height = {
+            cssHeight: target,
+            width: rect.width,
+            metrics,
+            anim: null,
+          }
+          return
+        }
+        const oldHeight = state.height.cssHeight
+        const original = {
+          height: block.style.height,
+          transition: block.style.transition,
+          clipPath: block.style.clipPath,
+          overflow: block.style.overflow,
+          overflowX: block.style.overflowX,
+          overflowY: block.style.overflowY,
+        }
+        block.style.transition = 'none'
+        block.style.height = `${oldHeight}px`
+        block.getBoundingClientRect()
+        block.style.transition = `height ${heightMs}ms ease-out`
+        block.style.height = `${target}px`
+        block.style.clipPath = STREAM_HEIGHT_CLIP
+        const anim = { target, timer: null, original }
+        state.height = {
+          cssHeight: target,
+          width: rect.width,
+          metrics,
+          anim,
+        }
+        activeHeightStates.add(state)
+        armHeightTimer(state)
+      }
+
+      function baselineBlock(block) {
+        if (!blockUsable(block)) return
+        const collected = collectBlockText(block)
+        const state = { block, text: collected.text, height: null }
+        setHeightBaseline(block, state)
+        blockStates.set(block, state)
+      }
+
+      function baselineRoot(root) {
+        if (root === null || root === undefined || root.isConnected === false) return
+        knownRoots.add(root)
+        if (typeof root.matches === 'function' && root.matches(STREAM_BLOCK_SELECTOR)) baselineBlock(root)
+        if (typeof root.querySelectorAll === 'function') {
+          for (const block of root.querySelectorAll(STREAM_BLOCK_SELECTOR)) baselineBlock(block)
+        }
+      }
+
+      function processBlock(block) {
+        if (!blockUsable(block)) return
+        const collected = collectBlockText(block)
+        const nextText = collected.text
+        let state = blockStates.get(block)
+        let isNew = false
+        if (state === undefined) {
+          isNew = true
+          state = { block, text: '', height: null }
+          blockStates.set(block, state)
+        }
+        const previousText = state.text
+        state.text = nextText
+        if (isNew) {
+          if (nextText.length > 0) fadeTextRange(collected.entries, 0, nextText.length)
+          setHeightBaseline(block, state)
+          return
+        }
+        if (nextText.length > previousText.length && nextText.startsWith(previousText)) {
+          fadeTextRange(collected.entries, previousText.length, nextText.length)
+        }
+        updateBlockHeight(block, state)
+      }
+
+      function releaseBlockState(block) {
+        const state = blockStates.get(block)
+        if (state === undefined) return
+        finishHeightAnimation(state)
+        blockStates.delete(block)
+      }
+
+      function handleMutations(records) {
+        if (!active || disposed) return
+        const newRoots = new Set()
+        const candidates = new Set()
+        const removedBlocks = new Set()
+        for (const record of records) {
+          if (record.type === 'attributes') {
+            if (record.attributeName === 'data-streaming'
+              && matches(record.target, STREAM_ROOT_SELECTOR)) newRoots.add(record.target)
+            continue
+          }
+          if (record.type === 'characterData') {
+            const block = blockOfNode(record.target)
+            if (block !== null) candidates.add(block)
+            continue
+          }
+          if (record.type !== 'childList') continue
+          const targetBlock = blockOfNode(record.target)
+          if (targetBlock !== null) candidates.add(targetBlock)
+          for (const node of record.addedNodes ?? []) {
+            for (const root of rootsInNode(node)) newRoots.add(root)
+            const nodeRoot = closestOf(node, STREAM_ROOT_SELECTOR)
+            if (nodeRoot !== null && nodeRoot !== node && !newRoots.has(nodeRoot)) {
+              for (const block of blocksInNode(node)) candidates.add(block)
+            }
+          }
+          for (const node of record.removedNodes ?? []) {
+            for (const block of blocksInNode(node)) removedBlocks.add(block)
+          }
+        }
+        for (const block of removedBlocks) releaseBlockState(block)
+        for (const root of newRoots) {
+          if (knownRoots.has(root)) continue
+          baselineRoot(root)
+        }
+        for (const block of candidates) {
+          if (!blockUsable(block)) continue
+          const root = closestOf(block, STREAM_ROOT_SELECTOR)
+          if (root === null) continue
+          if (newRoots.has(root)) continue
+          if (!knownRoots.has(root)) {
+            baselineRoot(root)
+            continue
+          }
+          processBlock(block)
+        }
+      }
+
+      function start() {
+        if (active || disposed) return
+        active = true
+        knownRoots = new WeakSet()
+        blockStates = new WeakMap()
+        for (const root of doc.querySelectorAll(STREAM_ROOT_SELECTOR)) baselineRoot(root)
+        observer = new win.MutationObserver(handleMutations)
+        observer.observe(body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['data-streaming'],
+        })
+      }
+
+      function stop() {
+        if (!active) return
+        active = false
+        observer?.disconnect()
+        observer = null
+        clearFades()
+        clearHeightAnimations()
+        knownRoots = new WeakSet()
+        blockStates = new WeakMap()
+      }
+
+      function allowed() {
+        if (disposed) return false
+        if (preferences !== undefined && preferences !== null
+          && typeof preferences.get === 'function'
+          && preferences.get()?.streamAnimation === false) return false
+        if (doc.visibilityState === 'hidden') return false
+        return mediaQuery?.matches !== true
+      }
+
+      function sync() {
+        if (disposed) return
+        const next = allowed()
+        if (next === active) return
+        if (next) start()
+        else stop()
+      }
+
+      const onVisibility = () => sync()
+      if (typeof doc.addEventListener === 'function') {
+        doc.addEventListener('visibilitychange', onVisibility)
+      }
+      const onMediaChange = () => sync()
+      if (typeof mediaQuery?.addEventListener === 'function') {
+        mediaQuery.addEventListener('change', onMediaChange)
+      } else if (typeof mediaQuery?.addListener === 'function') {
+        mediaQuery.addListener(onMediaChange)
+      }
+      const unsubscribe = typeof preferences?.subscribe === 'function'
+        ? preferences.subscribe(sync) : () => {}
+
+      function dispose() {
+        if (disposed) return
+        disposed = true
+        stop()
+        unsubscribe()
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('visibilitychange', onVisibility)
+        }
+        if (typeof mediaQuery?.removeEventListener === 'function') {
+          mediaQuery.removeEventListener('change', onMediaChange)
+        } else if (typeof mediaQuery?.removeListener === 'function') {
+          mediaQuery.removeListener(onMediaChange)
+        }
+        style.remove?.()
+      }
+
+      sync()
+      return { dispose, sync }
+    }
+
+    function installStreamingTextAnimation() {
+      if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
+      const animation = createStreamingTextAnimation(document, window, uiPreferences)
+      return animation === null ? () => {} : () => animation.dispose()
     }
 
     function branch2TotalOf(state, messageId) {
@@ -9619,6 +10336,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         ]),
         settingsSection('animation', [
           settingRow(SWITCH_ANIMATION_FIELD, 'switchAnimation', values.switchAnimation !== false),
+          settingRow(STREAM_ANIMATION_FIELD, 'streamAnimation', values.streamAnimation !== false),
         ]),
         settingsSection('experimental', [
           settingRow(
@@ -11485,6 +12203,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         'dsh-chatlike: view switch animation',
       )
 
+      ctx.effect(
+        () => installStreamingTextAnimation(),
+        'dsh-chatlike: streaming text animation',
+      )
+
       if (uiWorkspace !== undefined && uiWorkspace !== null
         && typeof uiWorkspace.openSession === 'function') {
         ctx.effect(
@@ -11521,6 +12244,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const editModelOverwrite = value?.editModelOverwrite === true
             const continueOverwrite = value?.continueOverwrite === true
             const switchAnimation = value?.switchAnimation !== false
+            const streamAnimation = value?.streamAnimation !== false
             const assistantImageInsertionEnabled = value?.assistantImageInsertionEnabled === true
             const assistantImageTextEnabled = value?.assistantImageTextEnabled !== false
             const enabledQuickButtons = normalizeQuickButtons(value?.quickButtons)
@@ -11533,6 +12257,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               || previous.editModelOverwrite !== editModelOverwrite
               || previous.continueOverwrite !== continueOverwrite
               || previous.switchAnimation !== switchAnimation
+              || previous.streamAnimation !== streamAnimation
               || previous.assistantImageInsertionEnabled !== assistantImageInsertionEnabled
               || previous.assistantImageTextEnabled !== assistantImageTextEnabled
               || !quickButtonsUnchanged) {
@@ -11540,6 +12265,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 chatModeOnly, confirmRegenerate, confirmContinue, assistantImageInsertionEnabled,
                 editModelOverwrite, continueOverwrite,
                 switchAnimation,
+                streamAnimation,
                 assistantImageTextEnabled,
                 enabledQuickButtons,
               })
@@ -11554,7 +12280,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             uiPreferences.set({
               chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
               editModelOverwrite: false, continueOverwrite: false,
-              switchAnimation: true,
+              switchAnimation: true, streamAnimation: true,
               assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
               enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
             })
@@ -11746,6 +12472,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         editorImageFit, editorSetTableColumnAlign,
         editorContextTarget, editorInputRequestFromContext, findInlineReplyTarget,
         findChatNodeKey, findChatUserNode,
+        createStreamingTextAnimation,
         uiPreferences,
       },
       __chatlikeShare: {

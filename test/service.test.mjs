@@ -6281,6 +6281,10 @@ test('Chatlike settings are validated volatile values with safe image-mapping de
   assert.equal(selected.switchAnimation.get(), true)
   assert.equal(Config({ switchAnimation: false }).switchAnimation.get(), false)
   assert.throws(() => Config({ switchAnimation: 'yes' }))
+  assert.equal(typeof selected.streamAnimation.get, 'function')
+  assert.equal(selected.streamAnimation.get(), true)
+  assert.equal(Config({ streamAnimation: false }).streamAnimation.get(), false)
+  assert.throws(() => Config({ streamAnimation: 'yes' }))
   assert.equal(typeof selected.quickButtons.get, 'function')
   assert.deepEqual(Array.from(selected.quickButtons.get()), [
     'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',

@@ -171,6 +171,7 @@ export const Config = Schema.object({
   editModelOverwrite: Schema.boolean().default(false).volatile(),
   continueOverwrite: Schema.boolean().default(false).volatile(),
   switchAnimation: Schema.boolean().default(true).volatile(),
+  streamAnimation: Schema.boolean().default(true).volatile(),
   quickButtons: Schema.array(Schema.string()).default([
     'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
   ]).volatile(),

@@ -239,6 +239,9 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(zh['settings.group.animation'], '动画')
   assert.equal(zh['settings.switchAnimation.title'], '切换动画')
   assert.equal(zh['settings.switchAnimation.description'], '在消息切换时增加淡入淡出的效果。')
+  assert.equal(en['settings.streamAnimation.title'], 'Streaming animation')
+  assert.equal(zh['settings.streamAnimation.title'], '流式动画')
+  assert.equal(zh['settings.streamAnimation.description'], '在模型流式输出时，让新出现的文字柔和淡入，并让换行导致的高度变化平滑过渡。')
   assert.equal(zh['settings.group.general'], '通用设置')
   assert.equal(zh['settings.group.experimental'], '实验性功能')
   assert.equal(zh['settings.editModelOverwrite.title'], '编辑模型消息后覆盖原消息')
@@ -3491,7 +3494,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
 
   const row = renderRow()
-  assert.equal(switchesOf(row).length, 8)
+  assert.equal(switchesOf(row).length, 9)
   assert.equal(hasText(row, 'settings.group.general'), true)
   assert.equal(hasText(row, 'settings.group.animation'), true)
   assert.equal(hasText(row, 'settings.group.experimental'), true)
@@ -3500,6 +3503,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(switchWithLabel(row, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.confirmContinue.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.switchAnimation.title').props['aria-checked'], 'true')
+  assert.equal(switchWithLabel(row, 'settings.streamAnimation.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(row, 'settings.editModelOverwrite.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.continueOverwrite.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
@@ -3516,6 +3520,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().editModelOverwrite, false)
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().continueOverwrite, false)
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().switchAnimation, true)
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().streamAnimation, true)
   assert.equal(setting.value.component({ configForm, view: 'summary', t: key => key }), null)
   switchWithLabel(row, 'settings.boldUi.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -3543,6 +3548,12 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.deepEqual(writes.at(-1), ['switchAnimation', false])
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().switchAnimation, false)
   assert.equal(switchWithLabel(renderRow(), 'settings.switchAnimation.title').props['aria-checked'], 'false')
+
+  switchWithLabel(renderRow(), 'settings.streamAnimation.title').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes.at(-1), ['streamAnimation', false])
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().streamAnimation, false)
+  assert.equal(switchWithLabel(renderRow(), 'settings.streamAnimation.title').props['aria-checked'], 'false')
 
   switchWithLabel(renderRow(), 'settings.assistantImageInsertionEnabled.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -3596,10 +3607,10 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   buttonWithText(renderRow(), 'settings.reset.label').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes.slice(-10), [
+  assert.deepEqual(writes.slice(-11), [
     ['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate'],
     ['unset', 'confirmContinue'], ['unset', 'editModelOverwrite'], ['unset', 'continueOverwrite'],
-    ['unset', 'switchAnimation'],
+    ['unset', 'switchAnimation'], ['unset', 'streamAnimation'],
     ['unset', 'quickButtons'],
     ['unset', 'assistantImageInsertionEnabled'], ['unset', 'assistantImageTextEnabled'],
   ])
@@ -3609,6 +3620,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(switchWithLabel(resetRow, 'settings.confirmRegenerate.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.confirmContinue.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(resetRow, 'settings.switchAnimation.title').props['aria-checked'], 'true')
+  assert.equal(switchWithLabel(resetRow, 'settings.streamAnimation.title').props['aria-checked'], 'true')
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageTextEnabled.title'), undefined)
   assert.equal(inputsOf(resetRow).length, 0)
@@ -5882,4 +5894,391 @@ test('only the visible inline editor shell may attach after replay duplicates', 
   const attach = source.slice(start, end)
   assert.match(attach, /const shell = shellRef\.current\s+if \(shell !== null && shell\.closest\('\[hidden\]'\) !== null\) return/)
   assert.ok(attach.indexOf('shell.closest') < attach.indexOf('findInlineReplyTarget(sessionId, nodeKey)'))
+})
+
+test('streaming text fades only new chunks and animates paragraph height changes', () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const createStreamingTextAnimation = plugin.__chatlikeEditor.createStreamingTextAnimation
+
+  let documentRef = null
+  const matchesSimple = (element, selector) => {
+    for (const raw of selector.split(',')) {
+      const part = raw.trim()
+      if (part === '') continue
+      if (part.startsWith('[')) {
+        const attribute = /^\[([^\]=*]+)(\*)?(?:="([^"]*)")?\]$/.exec(part)
+        if (attribute === null) continue
+        const value = element.getAttribute(attribute[1])
+        if (attribute[2] === '*') {
+          if (typeof value === 'string' && value.includes(attribute[3] ?? '')) return true
+        } else if (attribute[3] === undefined) {
+          if (element.hasAttribute(attribute[1])) return true
+        } else if (value === attribute[3]) return true
+        continue
+      }
+      if (element.tagName.toLowerCase() === part.toLowerCase()) return true
+    }
+    return false
+  }
+
+  class FakeNode {
+    constructor(nodeType) {
+      this.nodeType = nodeType
+      this.parentNode = null
+      this.childNodes = []
+    }
+    get parentElement() {
+      return this.parentNode !== null && this.parentNode.nodeType === 1 ? this.parentNode : null
+    }
+    get isConnected() {
+      for (let node = this; node !== null; node = node.parentNode) {
+        if (node === documentRef.body) return true
+      }
+      return false
+    }
+    remove() {
+      const parent = this.parentNode
+      if (parent === null) return
+      parent.childNodes.splice(parent.childNodes.indexOf(this), 1)
+      this.parentNode = null
+    }
+  }
+  class FakeText extends FakeNode {
+    constructor(data) {
+      super(3)
+      this.data = data
+    }
+  }
+  class FakeElement extends FakeNode {
+    constructor(tagName) {
+      super(1)
+      this.tagName = tagName.toUpperCase()
+      this.attributes = new Map()
+      this.style = {
+        height: '', minHeight: '', maxHeight: '',
+        transition: '', overflow: '', overflowX: '', overflowY: '', clipPath: '',
+      }
+      this.computed = {
+        color: 'rgb(17, 17, 17)', boxSizing: 'content-box',
+        paddingTop: '0px', paddingBottom: '0px',
+        borderTopWidth: '0px', borderBottomWidth: '0px',
+        display: 'block', visibility: 'visible',
+        overflowX: 'visible', overflowY: 'visible',
+        clipPath: 'none',
+      }
+      this.rect = { width: 300, height: 24 }
+      this.scrollHeightValue = null
+      this.sheet = null
+    }
+    get scrollHeight() {
+      return this.scrollHeightValue ?? this.rect.height
+    }
+    append(...nodes) {
+      for (const node of nodes) {
+        if (node.parentNode !== null) node.remove()
+        node.parentNode = this
+        this.childNodes.push(node)
+      }
+    }
+    getAttribute(name) {
+      return this.attributes.has(name) ? this.attributes.get(name) : null
+    }
+    setAttribute(name, value) {
+      this.attributes.set(name, String(value))
+    }
+    hasAttribute(name) {
+      return this.attributes.has(name)
+    }
+    matches(selector) {
+      return matchesSimple(this, selector)
+    }
+    closest(selector) {
+      for (let node = this; node !== null; node = node.parentNode) {
+        if (node.nodeType === 1 && matchesSimple(node, selector)) return node
+      }
+      return null
+    }
+    querySelectorAll(selector) {
+      const found = []
+      const visit = (node) => {
+        for (const child of node.childNodes) {
+          if (child.nodeType !== 1) continue
+          if (matchesSimple(child, selector)) found.push(child)
+          visit(child)
+        }
+      }
+      visit(this)
+      return found
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null
+    }
+    getBoundingClientRect() {
+      return { width: this.rect.width, height: this.rect.height }
+    }
+  }
+  class FakeStyleElement extends FakeElement {
+    constructor() {
+      super('style')
+      this.sheet = {
+        cssRules: [],
+        insertRule(text, index) {
+          const rule = { cssText: text, style: { color: 'transparent' } }
+          this.cssRules.splice(index, 0, rule)
+          return index
+        },
+      }
+    }
+  }
+  class FakeHighlight {
+    constructor() {
+      this.ranges = new Set()
+    }
+    get size() {
+      return this.ranges.size
+    }
+    add(range) {
+      this.ranges.add(range)
+    }
+    clear() {
+      this.ranges.clear()
+    }
+  }
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback
+      this.target = null
+      this.disconnected = false
+      observers.push(this)
+    }
+    observe(target, options) {
+      this.target = target
+      this.options = options
+    }
+    disconnect() {
+      this.disconnected = true
+    }
+  }
+
+  const body = new FakeElement('body')
+  const head = new FakeElement('head')
+  documentRef = {
+    head,
+    body,
+    visibilityState: 'visible',
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll(selector) {
+      const found = []
+      const visit = (node) => {
+        for (const child of node.childNodes) {
+          if (child.nodeType !== 1) continue
+          if (matchesSimple(child, selector)) found.push(child)
+          visit(child)
+        }
+      }
+      visit(body)
+      return found
+    },
+    createElement(tagName) {
+      return tagName === 'style' ? new FakeStyleElement() : new FakeElement(tagName)
+    },
+    createTreeWalker(root) {
+      const nodes = []
+      const visit = (node) => {
+        for (const child of node.childNodes) {
+          if (child.nodeType === 3) nodes.push(child)
+          else if (child.nodeType === 1) visit(child)
+        }
+      }
+      visit(root)
+      let index = 0
+      return {
+        nextNode() {
+          if (index >= nodes.length) return null
+          const node = nodes[index]
+          index += 1
+          return node
+        },
+      }
+    },
+    createRange() {
+      return {
+        startContainer: null,
+        startOffset: 0,
+        endContainer: null,
+        endOffset: 0,
+        setStart(node, offset) {
+          this.startContainer = node
+          this.startOffset = offset
+        },
+        setEnd(node, offset) {
+          this.endContainer = node
+          this.endOffset = offset
+        },
+        get collapsed() {
+          return this.startContainer === this.endContainer
+            && this.startOffset === this.endOffset
+        },
+        toString() {
+          return this.startContainer === this.endContainer
+            && this.startContainer !== null && this.startContainer.nodeType === 3
+            ? this.startContainer.data.slice(this.startOffset, this.endOffset)
+            : ''
+        },
+      }
+    },
+  }
+  const registry = new Map()
+  const observers = []
+  const frames = new Map()
+  const timers = new Map()
+  let frameId = 0
+  let timerId = 0
+  let currentTime = 1000
+  const window = {
+    CSS: { highlights: registry },
+    Highlight: FakeHighlight,
+    MutationObserver: FakeMutationObserver,
+    getComputedStyle(element) { return element.computed },
+    performance: { now: () => currentTime },
+    matchMedia() {
+      return { matches: false, addEventListener() {}, removeEventListener() {} }
+    },
+    requestAnimationFrame(callback) {
+      frameId += 1
+      frames.set(frameId, callback)
+      return frameId
+    },
+    cancelAnimationFrame(id) {
+      frames.delete(id)
+    },
+    setTimeout(callback) {
+      timerId += 1
+      timers.set(timerId, callback)
+      return timerId
+    },
+    clearTimeout(id) {
+      timers.delete(id)
+    },
+  }
+  const runFrame = (at) => {
+    currentTime = at
+    const callbacks = [...frames.values()]
+    frames.clear()
+    for (const callback of callbacks) callback(at)
+  }
+  const runTimers = () => {
+    const callbacks = [...timers.values()]
+    timers.clear()
+    for (const callback of callbacks) callback()
+  }
+  let preferencesValue = { streamAnimation: true }
+  let preferenceListener = null
+  const preferences = {
+    get: () => preferencesValue,
+    subscribe(listener) {
+      preferenceListener = listener
+      return () => { preferenceListener = null }
+    },
+  }
+
+  const root = new FakeElement('div')
+  root.setAttribute('data-streaming', 'true')
+  const markdown = new FakeElement('div')
+  markdown.setAttribute('class', 'GRA1Wq_markdown')
+  const paragraph = new FakeElement('p')
+  paragraph.append(new FakeText('Hello'))
+  markdown.append(paragraph)
+  root.append(markdown)
+  body.append(root)
+
+  const engine = createStreamingTextAnimation(documentRef, window, preferences, {
+    fadeMs: 400,
+    heightMs: 180,
+  })
+  assert.notEqual(engine, null)
+  assert.equal(registry.size, 0, 'existing streamed text is not replayed')
+  assert.equal(paragraph.style.height, '')
+  assert.equal(observers.length, 1)
+
+  paragraph.rect.height = 48
+  const added = new FakeText(' world')
+  paragraph.append(added)
+  observers[0].callback([{
+    type: 'childList', target: paragraph, addedNodes: [added], removedNodes: [],
+  }])
+
+  assert.equal(registry.size, 1)
+  const firstHighlight = [...registry.values()][0]
+  assert.deepEqual(Array.from(firstHighlight.ranges, range => range.toString()), [' world'])
+  const styleElement = head.childNodes.find(node => node.tagName === 'STYLE')
+  assert.equal(styleElement.sheet.cssRules.length, 64)
+  assert.equal(styleElement.sheet.cssRules[0].style.color, 'rgba(17,17,17,0.2)')
+  assert.equal(paragraph.style.height, '48px')
+  assert.equal(paragraph.style.transition, 'height 180ms ease-out')
+  assert.equal(paragraph.style.clipPath, 'inset(0 -100px)')
+  assert.equal(paragraph.style.overflow, '')
+
+  runFrame(1200)
+  const midFade = styleElement.sheet.cssRules[0].style.color
+  assert.ok(Math.abs(Number(midFade.slice(midFade.lastIndexOf(',') + 1, -1)) - 0.9) < 1e-9)
+  runFrame(1400)
+  assert.equal(registry.size, 0, 'the fade ends after 400ms')
+  runTimers()
+  assert.equal(paragraph.style.height, '')
+  assert.equal(paragraph.style.transition, '')
+  assert.equal(paragraph.style.overflow, '')
+  assert.equal(paragraph.style.clipPath, '')
+
+  const lateRoot = new FakeElement('div')
+  lateRoot.setAttribute('data-streaming', 'true')
+  const lateMarkdown = new FakeElement('div')
+  lateMarkdown.setAttribute('class', 'GRA1Wq_markdown')
+  const lateParagraph = new FakeElement('p')
+  lateParagraph.append(new FakeText('Root inserted mid-stream.'))
+  lateMarkdown.append(lateParagraph)
+  lateRoot.append(lateMarkdown)
+  body.append(lateRoot)
+  observers[0].callback([{
+    type: 'childList', target: body, addedNodes: [lateRoot], removedNodes: [],
+  }])
+  assert.equal(registry.size, 0, 'a new streaming root starts from its current text')
+
+  const lateAdded = new FakeText(' Next chunk.')
+  lateParagraph.append(lateAdded)
+  observers[0].callback([{
+    type: 'childList', target: lateParagraph, addedNodes: [lateAdded], removedNodes: [],
+  }])
+  assert.equal(registry.size, 1)
+  assert.deepEqual(
+    Array.from([...registry.values()][0].ranges, range => range.toString()),
+    [' Next chunk.'],
+  )
+
+  paragraph.rect.height = 72
+  const another = new FakeText(' more')
+  paragraph.append(another)
+  observers[0].callback([{
+    type: 'childList', target: paragraph, addedNodes: [another], removedNodes: [],
+  }])
+  assert.equal(registry.size, 2)
+  assert.equal(paragraph.style.clipPath, 'inset(0 -100px)')
+  preferencesValue = { streamAnimation: false }
+  preferenceListener()
+  assert.equal(registry.size, 0)
+  assert.equal(paragraph.style.height, '')
+  assert.equal(paragraph.style.transition, '')
+  assert.equal(paragraph.style.clipPath, '')
+  assert.equal(observers[0].disconnected, true)
+
+  engine.dispose()
+  assert.equal(head.childNodes.includes(styleElement), false)
 })
