@@ -2822,7 +2822,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     const GENERATION_POLL_MS = 700
-    const GENERATION_SETTLE_POLL_MS = 100
+    const GENERATION_SETTLE_POLL_MS = 40
     const GENERATION_SETTLE_WINDOW_MS = 3000
     const CONTINUATION_PROGRESS_POLL_MS = 100
     const SWITCH_FADE_OUT_MS = 80

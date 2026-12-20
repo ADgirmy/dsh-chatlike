@@ -382,6 +382,7 @@ function createHarness(options = {}) {
 
   function makeSession(header, events) {
     const session = {
+      id: header.id,
       header,
       inheritedEventCount: 0,
       events,
@@ -586,7 +587,7 @@ function createHarness(options = {}) {
         }, { surfaceOp: 'append' })
         session.append('step/end', { turn: nextTurn, step: 2 })
       }
-      session.append('turn/end', {
+      const endEvent = session.append('turn/end', {
         turn: nextTurn,
         reason: options.nativeTurnFailure === true
           ? { kind: 'error', error: { code: 'SERVER', message: 'native generation failed' } }
@@ -594,6 +595,8 @@ function createHarness(options = {}) {
             ? { kind: 'aborted', reason: { kind: 'user' } }
             : { kind: 'completed' },
       })
+      ctx.emit('session/event', session, endEvent)
+      options.onNativeTurnEnd?.()
       agent.phase.lastTurn = nextTurn
       if (options.nativeQueue !== undefined) {
         const queuedTurn = nextTurn + 1
@@ -620,7 +623,18 @@ function createHarness(options = {}) {
         session.append('turn/end', { turn: queuedTurn, reason: { kind: 'completed' } })
         agent.phase.lastTurn = queuedTurn
       }
-      agent.status = 'idle'
+      const finishIdle = () => {
+        agent.status = 'idle'
+        ctx.emit('agent/status', { agent, status: 'idle' })
+        options.onNativeIdle?.()
+      }
+      if (options.nativeIdleGate !== undefined) {
+        void Promise.resolve(options.nativeIdleGate).then(finishIdle)
+      } else if (Number.isFinite(options.nativeIdleDelayMs) && options.nativeIdleDelayMs > 0) {
+        setTimeout(finishIdle, options.nativeIdleDelayMs)
+      } else {
+        finishIdle()
+      }
     }
     const delay = options.nativeDelayMs ?? 0
     if (options.nativeGate !== undefined) {
@@ -696,8 +710,8 @@ function createHarness(options = {}) {
         operationListeners.set(name, current.filter(entry => entry !== listener))
       }
     },
-    emit(name, payload) {
-      for (const listener of operationListeners.get(name) ?? []) listener(payload)
+    emit(name, ...args) {
+      for (const listener of operationListeners.get(name) ?? []) listener(...args)
     },
     effect(fn) {
       const cleanup = fn()
@@ -4153,6 +4167,54 @@ test('native regeneration keeps the session locked while the official turn is st
   assert.equal(finished.json.generation.error, undefined)
   assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
   assert.deepEqual(finished.json.hiddenTurns, [2])
+})
+
+test('native regeneration reacts to turn/end without waiting for the next idle poll', async () => {
+  let turnEndedAt = 0
+  const harness = createHarness({
+    native: true,
+    nativeDelayMs: 300,
+    onNativeTurnEnd() { turnEndedAt = Date.now() },
+  })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.state.generation.pending, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.ok(turnEndedAt > 0)
+  assert.ok(Date.now() - turnEndedAt < 150, 'turn/end should wake native settlement')
+})
+
+test('native finalization reacts to the agent idle event instead of polling', async () => {
+  let releaseIdle
+  const idleGate = new Promise((resolve) => { releaseIdle = resolve })
+  const harness = createHarness({ native: true, nativeIdleGate: idleGate })
+  try {
+    const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+    assert.equal(started.status, 200)
+    assert.equal(started.json.state.generation.pending, true)
+    let listening = false
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if ((harness.operationListeners.get('agent/status') ?? []).length > 0) {
+        listening = true
+        break
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    assert.equal(listening, true, 'the native finalizer should listen for agent status')
+    assert.equal(harness.sourceAgent.status, 'running')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const releasedAt = Date.now()
+    releaseIdle()
+    const finished = await waitForGeneration(harness, 's1')
+    assert.equal(finished.json.generation.pending, false)
+    assert.equal(finished.json.generation.error, undefined)
+    assert.ok(Date.now() - releasedAt < 150, 'agent idle should wake native finalization')
+  } finally {
+    releaseIdle()
+  }
 })
 
 test('multi-text messages expose no branch edit and are refused', async () => {
