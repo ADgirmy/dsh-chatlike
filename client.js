@@ -3180,10 +3180,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       '[hidden]', '[aria-hidden="true"]', '[data-dshcl-variant-hidden]',
       '[data-dshcl-inline-editor]', '[data-dshcl-hidden]',
     ].join(',')
-    // Follow streaming output with one continuous rAF ease whose duration adapts
-    // to how fast the content bottom is growing.
-    const STREAM_SCROLL_MIN_MS = 140
-    const STREAM_SCROLL_MAX_MS = 320
+    // Follow streaming output with a continuous rAF velocity whose response time
+    // adapts to how fast the content bottom is growing; acceleration is capped so
+    // the start and mid-stream speed changes stay smooth.
+    const STREAM_SCROLL_RESPONSE_MIN_MS = 48
+    const STREAM_SCROLL_RESPONSE_MAX_MS = 110
+    const STREAM_SCROLL_MAX_ACCELERATION = 3600
+    const STREAM_SCROLL_MAX_FRAME_MS = 50
     const STREAM_SCROLL_BASE_SPEED = 160
     const STREAM_SCROLL_SPEED_WINDOW_MS = 240
     const STREAM_SCROLL_MIN_SPEED_CAP = 900
@@ -3261,6 +3264,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let frame = null
       let scrollFrame = null
       let scrollAnimation = null
+      let scrollVelocity = 0
       let lastRequestedTop = 0
       let targetDirty = false
       let lastStepAt = 0
@@ -3324,23 +3328,22 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return floor
       }
 
-      function scrollDuration(gap, speed) {
-        const distance = Math.abs(gap)
-        const adaptive = Math.max(
-          STREAM_SCROLL_MIN_MS,
+      function scrollResponseMs(speed) {
+        return Math.max(
+          STREAM_SCROLL_RESPONSE_MIN_MS,
           Math.min(
-            STREAM_SCROLL_MAX_MS,
-            STREAM_SCROLL_MAX_MS * STREAM_SCROLL_BASE_SPEED
+            STREAM_SCROLL_RESPONSE_MAX_MS,
+            STREAM_SCROLL_RESPONSE_MAX_MS * STREAM_SCROLL_BASE_SPEED
               / Math.max(STREAM_SCROLL_BASE_SPEED, speed),
           ),
         )
-        const speedCap = Math.max(
+      }
+
+      function scrollSpeedCap(speed) {
+        return Math.max(
           STREAM_SCROLL_MIN_SPEED_CAP,
           Math.min(STREAM_SCROLL_MAX_SPEED_CAP, speed * 1.8 + 240),
         )
-        // easeOutCubic starts at 3x its average speed; stretch long catch-ups
-        // so a large gap never turns into a jump.
-        return Math.max(adaptive, 3 * distance / speedCap * 1000)
       }
 
       function scheduleFrame() {
@@ -3371,6 +3374,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function cancelScrollAnimation() {
         targetDirty = false
+        scrollVelocity = 0
         if (scrollFrame !== null) {
           win.cancelAnimationFrame(scrollFrame)
           scrollFrame = null
@@ -3398,13 +3402,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           return false
         }
         cancelScrollAnimation()
-        lastRequestedTop = target
+        lastRequestedTop = from
         lastStepAt = at
+        scrollVelocity = 0
         scrollAnimation = {
-          from,
           target,
-          startedAt: at,
-          duration: scrollDuration(target - from, streamSpeed),
         }
         scrollFrame = win.requestAnimationFrame(step)
         return true
@@ -3414,6 +3416,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         scrollFrame = null
         if (disposed) {
           scrollAnimation = null
+          scrollVelocity = 0
           return
         }
         if (scroller.isConnected === false) {
@@ -3422,6 +3425,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         if (!following) {
           scrollAnimation = null
+          scrollVelocity = 0
           return
         }
         const time = Number.isFinite(at) ? at : nowMs()
@@ -3430,14 +3434,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const floor = measureTarget(time)
           const current = nativeGet()
           if (floor - current > STREAM_SCROLL_TARGET_EPSILON) {
-            const initialElapsed = scrollAnimation === null
-              ? 0 : Math.min(50, Math.max(0, time - lastStepAt))
-            lastRequestedTop = floor
-            scrollAnimation = {
-              from: current,
-              target: floor,
-              startedAt: time - initialElapsed,
-              duration: scrollDuration(floor - current, streamSpeed),
+            if (scrollAnimation === null) {
+              lastRequestedTop = current
+              lastStepAt = time
+              scrollVelocity = 0
+              scrollAnimation = { target: floor }
+            } else {
+              scrollAnimation.target = floor
             }
           } else if (scrollAnimation !== null
             && floor < scrollAnimation.target - STREAM_SCROLL_TARGET_EPSILON) {
@@ -3454,22 +3457,61 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (following && active) maybeScroll()
           return
         }
-        const animation = scrollAnimation
-        const progress = Math.min(
-          1, Math.max(0, (time - animation.startedAt) / animation.duration),
+        // Move with a continuous velocity instead of restarting an ease curve
+        // whenever the target grows. The desired velocity follows the remaining
+        // gap, while the acceleration cap keeps speed changes gradual.
+        let dt = (time - lastStepAt) / 1000
+        if (!Number.isFinite(dt) || dt < 0) dt = 0
+        if (dt > STREAM_SCROLL_MAX_FRAME_MS / 1000) dt = STREAM_SCROLL_MAX_FRAME_MS / 1000
+        lastStepAt = time
+        const target = scrollAnimation.target
+        const current = nativeGet()
+        const gap = target - current
+        const responseSeconds = scrollResponseMs(streamSpeed) / 1000
+        const speedCap = scrollSpeedCap(streamSpeed)
+        const desiredVelocity = Math.max(
+          -speedCap,
+          Math.min(speedCap, gap / responseSeconds),
         )
-        if (progress >= 1) {
-          nativeSet(animation.target)
+        const maxVelocityChange = STREAM_SCROLL_MAX_ACCELERATION * dt
+        const nextVelocity = Math.max(
+          -speedCap,
+          Math.min(
+            speedCap,
+            scrollVelocity + Math.max(
+              -maxVelocityChange,
+              Math.min(maxVelocityChange, desiredVelocity - scrollVelocity),
+            ),
+          ),
+        )
+        let next = current + nextVelocity * dt
+        if (gap > 0) {
+          if (next >= target) {
+            next = target
+            scrollVelocity = 0
+          } else {
+            scrollVelocity = nextVelocity
+          }
+        } else if (gap < 0) {
+          if (next <= target) {
+            next = target
+            scrollVelocity = 0
+          } else {
+            scrollVelocity = nextVelocity
+          }
+        } else {
+          next = target
+          scrollVelocity = 0
+        }
+        if (Math.abs(target - next) <= STREAM_SCROLL_TARGET_EPSILON) {
+          nativeSet(target)
           lastRequestedTop = nativeGet()
           scrollAnimation = null
-          lastStepAt = time
+          scrollVelocity = 0
           if (finishing) maybeFinalize()
           else if (following && active) maybeScroll()
           return
         }
-        const eased = 1 - Math.pow(1 - progress, 3)
-        const next = animation.from + (animation.target - animation.from) * eased
-        lastStepAt = time
         nativeSet(next)
         lastRequestedTop = next
         scrollFrame = win.requestAnimationFrame(step)

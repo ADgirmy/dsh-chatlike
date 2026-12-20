@@ -6876,7 +6876,7 @@ test('continuation DOM reconciliation preserves existing nodes', () => {
   assert.equal(extra.parentNode, null)
 })
 
-test('streaming scroll follows content with adaptive rAF easing and yields to the reader', () => {
+test('streaming scroll follows content with smooth bounded acceleration and yields to the reader', () => {
   let loaded
   const sandbox = {
     window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
@@ -6903,7 +6903,7 @@ test('streaming scroll follows content with adaptive rAF easing and yields to th
       runFrame(currentTime + 16)
       guard += 1
     }
-    assert.equal(frames.size, 0, 'the eased scroll settles without a leftover frame')
+    assert.equal(frames.size, 0, 'the smoothed scroll settles without a leftover frame')
   }
 
   class FakeScrollElement {
@@ -7023,7 +7023,9 @@ test('streaming scroll follows content with adaptive rAF easing and yields to th
   runFrame(currentTime + 16)
   const firstEasedTop = scroller.scrollTop
   assert.ok(firstEasedTop > 500 && firstEasedTop < 512,
-    'the position follows an eased time curve instead of jumping')
+    'the position advances instead of jumping')
+  assert.ok(firstEasedTop - 500 < 1.5,
+    'the follower starts from rest with a bounded first acceleration step')
   const midAnimation = dispatchScroll()
   assert.equal(midAnimation.stopped, true, 'the follower hides its own animated scroll events')
   assert.equal(seenScrolls, 0)
@@ -7034,8 +7036,11 @@ test('streaming scroll follows content with adaptive rAF easing and yields to th
   assert.equal(finalAnimationEvent.stopped, true, 'the final animation event is hidden too')
   assert.equal(seenScrolls, 0)
 
-  // Continuous content updates retarget the same rAF loop every frame. The
-  // eased duration adapts: faster output shortens the lag measured in frames.
+  // Continuous content updates retarget the same rAF loop without resetting its
+  // velocity. Faster output shortens the lag in frames, and the frame-to-frame
+  // velocity change stays bounded by the acceleration limit.
+  let previousMotionStep = null
+  let maxMotionStepChange = 0
   const followRate = (growthPerFrame, framesToRun) => {
     let gapTotal = 0
     let gapSamples = 0
@@ -7049,6 +7054,10 @@ test('streaming scroll follows content with adaptive rAF easing and yields to th
       const step = scroller.scrollTop - previousTop
       assert.ok(step >= -0.001, 'the follower never moves backward while following growth')
       maxStep = Math.max(maxStep, step)
+      if (previousMotionStep !== null) {
+        maxMotionStepChange = Math.max(maxMotionStepChange, Math.abs(step - previousMotionStep))
+      }
+      previousMotionStep = step
       previousTop = scroller.scrollTop
       if (index >= framesToRun - 10) {
         gapTotal += floor - scroller.scrollTop
@@ -7061,7 +7070,25 @@ test('streaming scroll follows content with adaptive rAF easing and yields to th
   const slowLagFrames = followRate(2, 60)
   const fastLagFrames = followRate(6, 60)
   assert.ok(fastLagFrames < slowLagFrames,
-    'faster streaming shortens the adaptive ease and reduces the lag in frames')
+    'faster streaming shortens the adaptive response and reduces the lag in frames')
+  assert.ok(maxMotionStepChange < 1.1,
+    'frame-to-frame velocity changes stay bounded while content streams')
+
+  // A sudden content burst must not turn into a velocity spike.
+  const beforeBurst = scroller.scrollTop
+  scroller.scrollHeight += 200
+  const burstFloor = scroller.scrollHeight - scroller.clientHeight
+  scroller.scrollTop = burstFloor
+  runFrame(currentTime + 16)
+  const burstStep = scroller.scrollTop - beforeBurst
+  assert.ok(burstStep > 0 && burstStep < 10,
+    'an abrupt content burst accelerates instead of jumping')
+  if (previousMotionStep !== null) {
+    maxMotionStepChange = Math.max(maxMotionStepChange, Math.abs(burstStep - previousMotionStep))
+  }
+  previousMotionStep = burstStep
+  assert.ok(maxMotionStepChange < 1.1,
+    'a content burst also respects the acceleration limit')
 
   const streamedFloor = scroller.scrollHeight - scroller.clientHeight
   finishAnimation()

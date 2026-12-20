@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### 中文
+- **流式跟随滚动的速度更平滑。** 跟随尾部时不再在每次内容增长时重置一段缓动曲线，而是在 `requestAnimationFrame` 中维护连续滚动速度：从静止按最大加速度（3600px/s²）平滑起步，内容增长只更新目标速度，速度变化受加速度上限约束；响应时间随最近的内容增长速度（240ms 窗口平滑）在 48–110ms 间自适应，峰值速度上限为 900–3000px/s。输出停止后会平滑减速到精确底部；滚轮、触摸等操作仍会立即取消跟随并让出控制，全程只写 `scrollTop`，不调用 `scrollTo`。
+
+### English
+- **Smoother streaming follow-scroll velocity.** While following the tail, each content update no longer restarts an easing curve; the follower keeps a continuous scroll velocity in `requestAnimationFrame`. It accelerates from rest under a maximum acceleration (3600px/s²), content growth only updates the target velocity, and velocity changes are acceleration-limited. The response time adapts between 48ms and 110ms to the recent content-growth speed (smoothed over a 240ms window), with peak speed capped at 900–3000px/s. Stopping output decelerates smoothly onto the exact bottom; wheel, touch, and other reader input still cancel following immediately and yield control, and the follower writes only `scrollTop` without calling `scrollTo`.
+
 ## 1.4.5 — 2026-12-20
 
 ### 中文
