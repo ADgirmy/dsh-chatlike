@@ -6621,9 +6621,12 @@ test('streaming text fades only new chunks and leaves text heights untouched', (
   lateParagraph.append(new FakeText('Root inserted mid-stream.'))
   lateMarkdown.append(lateParagraph)
   lateRoot.append(lateMarkdown)
-  body.append(lateRoot)
+  const lateFlow = new FakeElement('div')
+  lateFlow.setAttribute('data-chat-flow-kind', 'assistant-step')
+  lateFlow.append(lateRoot)
+  body.append(lateFlow)
   observers[0].callback([{
-    type: 'childList', target: body, addedNodes: [lateRoot], removedNodes: [],
+    type: 'childList', target: body, addedNodes: [lateFlow], removedNodes: [],
   }])
   assert.equal(activeEntries().length, 0, 'a new streaming root starts from its current text')
 

@@ -3951,6 +3951,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return closestOf(node, STREAM_BLOCK_SELECTOR)
       }
 
+      function outsideAssistantFlow(node) {
+        const owner = closestOf(node, '[data-chat-flow-kind]')
+        return owner !== null && owner.getAttribute('data-chat-flow-kind') !== 'assistant-step'
+      }
+
       function allowsVariantContent(node) {
         return closestOf(node, STREAM_VARIANT_CONTENT_SELECTOR) === null
           || closestOf(node, '[data-dshcl-streaming="1"]') !== null
@@ -4492,7 +4497,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (record.type !== 'childList') continue
           const targetBlock = blockOfNode(record.target)
           if (targetBlock !== null) candidates.add(targetBlock)
+          const targetOutsideAssistant = outsideAssistantFlow(record.target)
           for (const node of record.addedNodes ?? []) {
+            if (outsideAssistantFlow(node)) continue
             for (const root of rootsInNode(node)) newRoots.add(root)
             const nodeRoot = closestOf(node, STREAM_ROOT_SELECTOR)
             if (nodeRoot !== null && nodeRoot !== node && !newRoots.has(nodeRoot)) {
@@ -4500,6 +4507,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }
           }
           for (const node of record.removedNodes ?? []) {
+            if (targetOutsideAssistant || outsideAssistantFlow(node)) continue
             for (const block of blocksInNode(node)) removedBlocks.add(block)
             if (rootsInNode(node).length > 0) rootsRemoved = true
           }
@@ -5844,6 +5852,27 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return map
     }
 
+    function rowsForVariantKeys(sessionId, keys) {
+      const map = new Map()
+      if (typeof document === 'undefined' || keys.size === 0) return map
+      const selector = [...keys].map((key) => (
+        `[data-chat-node-key="${String(key).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`
+      )).join(',')
+      for (const scope of sessionRoots(sessionId)) {
+        for (const row of scope.querySelectorAll(selector)) {
+          const key = row.getAttribute('data-chat-node-key')
+          if (typeof key !== 'string' || !keys.has(key)) continue
+          let list = map.get(key)
+          if (list === undefined) {
+            list = []
+            map.set(key, list)
+          }
+          list.push(row)
+        }
+      }
+      return map
+    }
+
     function locateEditedMessage(sessionId, nodeKey, turn) {
       if (typeof document === 'undefined') return false
       const roots = sessionRoots(sessionId)
@@ -6185,11 +6214,26 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
     function applyAllVariantPatches() {
       if (typeof document === 'undefined' || variantPatchDescriptors.size === 0) return
+      const keysBySession = new Map()
+      for (const descriptor of variantPatchDescriptors.values()) {
+        if (typeof descriptor.nodeKey !== 'string' || descriptor.nodeKey === '') continue
+        let keys = keysBySession.get(descriptor.sessionId)
+        if (keys === undefined) {
+          keys = new Set()
+          keysBySession.set(descriptor.sessionId, keys)
+        }
+        keys.add(descriptor.nodeKey)
+      }
       const cache = new Map()
       for (const [id, descriptor] of [...variantPatchDescriptors]) {
         let rows = cache.get(descriptor.sessionId)
         if (rows === undefined) {
-          rows = rowsByNodeKeyForSession(descriptor.sessionId)
+          const keys = keysBySession.get(descriptor.sessionId)
+          rows = keys === undefined || keys.size === 0
+            ? new Map()
+            : keys.size > 16
+              ? rowsByNodeKeyForSession(descriptor.sessionId)
+              : rowsForVariantKeys(descriptor.sessionId, keys)
           cache.set(descriptor.sessionId, rows)
         }
         applyVariantPatch(id, descriptor, rows)
@@ -6215,15 +6259,27 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
       if (variantPatchObserver !== null) return
       const structuralSelector = '[data-chat-node-key],[data-text-interaction-source],[data-message-bubble],[data-dshcl-variant-content],[data-dshcl-variant-bubble]'
+      const flowKindOf = (node) => {
+        if (node === null || node === undefined) return null
+        const element = node.nodeType === 1 ? node : node.parentElement
+        const owner = element?.closest?.('[data-chat-flow-kind]') ?? null
+        return owner === null ? null : owner.getAttribute('data-chat-flow-kind')
+      }
+      const variantRelevantFlow = (node) => {
+        const kind = flowKindOf(node)
+        return kind === null || kind === 'user' || kind === 'assistant-step'
+      }
       const isStructural = (node) => {
         if (node === null || node === undefined || node.nodeType !== 1) return false
+        if (!variantRelevantFlow(node)) return false
         if (typeof node.matches === 'function' && node.matches(structuralSelector)) return true
         return typeof node.querySelector === 'function' && node.querySelector(structuralSelector) !== null
       }
       variantPatchObserver = new MutationObserver((records) => {
         const relevant = records.some((record) => {
-          if (record.type === 'attributes') return true
+          if (record.type === 'attributes') return variantRelevantFlow(record.target)
           if (record.type !== 'childList') return false
+          if (!variantRelevantFlow(record.target)) return false
           for (const node of record.addedNodes) {
             if (isStructural(node)) return true
           }
@@ -9581,6 +9637,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const isHiddenTurn = branchSwitchKeepTurns !== null
           ? turn => !branchSwitchKeepTurns.has(turn)
           : turn => hidden.has(turn)
+        const hideTurnsActive = branchSwitchKeepTurns !== null || hidden.size > 0
+        const modelHiddenActive = modelHidden.size > 0
+        const fullVisibility = hideTurnsActive || modelHiddenActive || nativeSettling
         let frame = 0
 
         const markElement = (element, shouldHide) => {
@@ -9598,36 +9657,78 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
         const patch = () => {
           for (const root of sessionRoots(sessionId)) {
-            for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
-              marked.removeAttribute('data-dshcl-reveal')
-            }
-            for (const row of root.querySelectorAll('[data-chat-turn]')) {
-              if (row.hasAttribute('data-chat-group-key')) continue
-              const turn = Number(row.getAttribute('data-chat-turn'))
-              markElement(row, Number.isFinite(turn) && isHiddenTurn(turn))
-              if (Number.isFinite(turn) && modelHidden.has(turn)) {
-                row.setAttribute('data-dshcl-model-hidden', '1')
-              } else {
-                row.removeAttribute('data-dshcl-model-hidden')
-              }
-            }
-            for (const group of root.querySelectorAll('[data-chat-group-key]')) {
-              const leaves = group.querySelectorAll('[data-chat-turn]:not([data-chat-group-key])')
-              let hasLeaf = false
-              let visibleLeaf = false
-              for (const leaf of leaves) {
-                const turn = Number(leaf.getAttribute('data-chat-turn'))
-                if (!Number.isFinite(turn)) {
-                  visibleLeaf = true
-                  break
+            if (hideTurnsActive || modelHiddenActive) {
+              for (const row of root.querySelectorAll('[data-chat-turn]')) {
+                if (row.hasAttribute('data-chat-group-key')) continue
+                const turn = Number(row.getAttribute('data-chat-turn'))
+                if (hideTurnsActive) {
+                  markElement(row, Number.isFinite(turn) && isHiddenTurn(turn))
                 }
-                hasLeaf = true
-                if (!isHiddenTurn(turn)) {
-                  visibleLeaf = true
-                  break
+                if (modelHiddenActive) {
+                  if (Number.isFinite(turn) && modelHidden.has(turn)) {
+                    row.setAttribute('data-dshcl-model-hidden', '1')
+                  } else {
+                    row.removeAttribute('data-dshcl-model-hidden')
+                  }
                 }
               }
-              markElement(group, hasLeaf && !visibleLeaf)
+            }
+            if (hideTurnsActive) {
+              for (const group of root.querySelectorAll('[data-chat-group-key]')) {
+                const leaves = group.querySelectorAll('[data-chat-turn]:not([data-chat-group-key])')
+                let hasLeaf = false
+                let visibleLeaf = false
+                for (const leaf of leaves) {
+                  const turn = Number(leaf.getAttribute('data-chat-turn'))
+                  if (!Number.isFinite(turn)) {
+                    visibleLeaf = true
+                    break
+                  }
+                  hasLeaf = true
+                  if (!isHiddenTurn(turn)) {
+                    visibleLeaf = true
+                    break
+                  }
+                }
+                markElement(group, hasLeaf && !visibleLeaf)
+              }
+            }
+            if (!fullVisibility) {
+              // During ordinary running with no hidden turns, only the running
+              // status depends on DOM row visibility. Avoid rebuilding reveal
+              // endpoints and walking every group on each tool-call update.
+              const runningStatuses = root.querySelectorAll('[data-chat-running]')
+              if (runningStatuses.length === 0) continue
+              const flowRows = root.querySelectorAll(
+                '[data-chat-flow-key]:not([data-chat-group-key]):not([data-chat-flow-kind="turn-process"])',
+              )
+              let latestTurn = null
+              for (let index = flowRows.length - 1; index >= 0; index -= 1) {
+                const item = flowRows[index]
+                if (item.getAttribute('data-chat-flow-kind') === null) continue
+                const turn = Number(item.getAttribute('data-chat-turn'))
+                if (!Number.isFinite(turn)) continue
+                if (item.closest('[hidden]') !== null) continue
+                latestTurn = turn
+                break
+              }
+              let hasVisibleReply = false
+              if (latestTurn !== null) {
+                for (let index = flowRows.length - 1; index >= 0; index -= 1) {
+                  const item = flowRows[index]
+                  if (Number(item.getAttribute('data-chat-turn')) !== latestTurn) continue
+                  if (item.getAttribute('data-chat-group-part') !== 'response'
+                    || item.getAttribute('data-chat-flow-kind') !== 'assistant-step') continue
+                  if (item.closest('[hidden]') === null) {
+                    hasVisibleReply = true
+                    break
+                  }
+                }
+              }
+              for (const running of runningStatuses) {
+                markElement(running, branchSwitchKeepTurns !== null || hasVisibleReply)
+              }
+              continue
             }
             // DSH fades an action row when its message has another visible
             // message after it. Its selectors also count DOM rows that this
@@ -9655,13 +9756,26 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             for (const running of root.querySelectorAll('[data-chat-running]')) {
               markElement(running, branchSwitchKeepTurns !== null || hasVisibleReply)
             }
-            if (visible.length === 0) continue
-            visible[visible.length - 1].setAttribute('data-dshcl-reveal', '1')
+            if (visible.length === 0) {
+              for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
+                marked.removeAttribute('data-dshcl-reveal')
+              }
+              continue
+            }
+            const reveal = new Set([visible[visible.length - 1]])
             for (let index = visible.length - 1; index >= 0; index -= 1) {
               const kind = visible[index].getAttribute('data-chat-flow-kind')
               if (kind === 'user' || kind === 'steering') {
-                visible[index].setAttribute('data-dshcl-reveal', '1')
+                reveal.add(visible[index])
                 break
+              }
+            }
+            for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
+              if (!reveal.has(marked)) marked.removeAttribute('data-dshcl-reveal')
+            }
+            for (const element of reveal) {
+              if (element.getAttribute('data-dshcl-reveal') !== '1') {
+                element.setAttribute('data-dshcl-reveal', '1')
               }
             }
           }
