@@ -7164,8 +7164,26 @@ test('streaming scroll follows content with smooth bounded acceleration and yiel
   assert.ok(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'),
     'the follower stays installed until the final animation finishes')
   assert.equal(disposed, 0)
+  for (let index = 0; index < 200 && scroller.scrollTop !== finalFloor; index += 1) {
+    runFrame(currentTime + 16)
+  }
+  assert.equal(scroller.scrollTop, finalFloor,
+    'the in-flight scroll finishes smoothly after streaming ends')
+  assert.equal(disposed, 0, 'a short completion window keeps the follower installed')
+  assert.ok(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'),
+    'the follower remains available for late layout growth')
+
+  scroller.scrollHeight += 30
+  const lateFloor = scroller.scrollHeight - scroller.clientHeight
+  scroller.scrollTop = lateFloor
+  assert.equal(scroller.scrollTop, finalFloor,
+    'late layout growth during the completion window is deferred to the follower')
+  assert.equal(frames.size, 1, 'late layout growth starts a final smooth scroll')
+  runFrame(currentTime + 16)
+  assert.ok(scroller.scrollTop > finalFloor && scroller.scrollTop < lateFloor,
+    'the final adjustment moves smoothly rather than jumping to the bottom')
   finishAnimation()
-  assert.equal(scroller.scrollTop, finalFloor)
+  assert.equal(scroller.scrollTop, lateFloor)
   assert.equal(disposed, 1)
   assert.equal(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'), undefined)
 

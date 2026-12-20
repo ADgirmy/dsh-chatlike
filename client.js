@@ -3190,6 +3190,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const STREAM_SCROLL_MAX_FRAME_MS = 50
     const STREAM_SCROLL_BASE_SPEED = 160
     const STREAM_SCROLL_SPEED_WINDOW_MS = 240
+    const STREAM_SCROLL_SETTLE_HOLD_MS = 300
     const STREAM_SCROLL_MIN_SPEED_CAP = 900
     const STREAM_SCROLL_MAX_SPEED_CAP = 3000
     const STREAM_SCROLL_TARGET_EPSILON = 0.5
@@ -3266,6 +3267,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let scrollFrame = null
       let scrollAnimation = null
       let scrollVelocity = 0
+      let holding = false
+      let completionHoldUntil = 0
       let lastRequestedTop = 0
       let targetDirty = false
       let lastStepAt = 0
@@ -3376,11 +3379,57 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       function cancelScrollAnimation() {
         targetDirty = false
         scrollVelocity = 0
+        holding = false
+        completionHoldUntil = 0
         if (scrollFrame !== null) {
           win.cancelAnimationFrame(scrollFrame)
           scrollFrame = null
         }
         scrollAnimation = null
+      }
+
+      function cancelCompletionHold() {
+        if (!holding) return
+        holding = false
+        completionHoldUntil = 0
+        if (scrollFrame !== null) {
+          win.cancelAnimationFrame(scrollFrame)
+          scrollFrame = null
+        }
+      }
+
+      function startCompletionHold(at) {
+        if (disposed || holding) return
+        holding = true
+        completionHoldUntil = at + STREAM_SCROLL_SETTLE_HOLD_MS
+        if (scrollFrame === null) scrollFrame = win.requestAnimationFrame(holdStep)
+      }
+
+      function holdStep(at) {
+        scrollFrame = null
+        if (disposed) return
+        if (!following) {
+          holding = false
+          completionHoldUntil = 0
+          finish()
+          return
+        }
+        const time = Number.isFinite(at) ? at : nowMs()
+        const floor = measureTarget(time)
+        const current = nativeGet()
+        if (floor - current > STREAM_SCROLL_TARGET_EPSILON) {
+          holding = false
+          completionHoldUntil = 0
+          if (!startScrollAnimation(floor, time)) finish()
+          return
+        }
+        if (time >= completionHoldUntil) {
+          holding = false
+          completionHoldUntil = 0
+          finish()
+          return
+        }
+        scrollFrame = win.requestAnimationFrame(holdStep)
       }
 
       function stopFollowing() {
@@ -3556,6 +3605,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           finish()
           return
         }
+        if (holding) return
         if (scrollAnimation !== null) return
         if (foldActive() || followIntent() === false) {
           stopFollowing()
@@ -3568,7 +3618,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (!startScrollAnimation(floor, at)) finish()
           return
         }
-        finish()
+        if (finishing) startCompletionHold(at)
+        else finish()
       }
 
       function onSetScrollTop(value) {
@@ -3614,10 +3665,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           return
         }
         if (bottomDirected) {
-          if (finishing) {
-            maybeFinalize()
-            return
-          }
           if (following) {
             maybeScroll()
             return
@@ -3754,6 +3801,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         active = next
         if (active) {
           finishing = false
+          cancelCompletionHold()
           const top = nativeGet()
           const floor = floorNow()
           if (!following && nowMs() >= readerCooldownUntil
@@ -3783,7 +3831,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       function wake() {
         if (disposed || !following) return
         if (finishing) {
-          maybeFinalize()
+          maybeScroll()
           return
         }
         if (!active) return

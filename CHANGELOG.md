@@ -4,9 +4,11 @@
 
 ### 中文
 - **流式跟随滚动的速度更平滑。** 跟随尾部时不再在每次内容增长时重置一段缓动曲线，而是在 `requestAnimationFrame` 中维护连续滚动速度：从静止按最大加速度（1800px/s²）平滑起步，速度变化受加速度上限约束；响应时间随最近的内容增长速度（240ms 窗口平滑）在 96–180ms 间自适应，峰值速度上限为 900–3000px/s。流式输出期间允许视口略微落后于真实底部（底部正文可能短暂溢出可见区域），短暂追平当前底部时也不会中途停住或重置速度；输出停止后会平滑减速到精确底部。滚轮、触摸等操作仍会立即取消跟随并让出控制，全程只写 `scrollTop`，不调用 `scrollTo`。
+- **生成结束后的收尾滚动更平滑。** 流式标记消失后不再立即卸载滚动跟随器；到达当前底部后会保留约 300ms 的收尾窗口，继续捕获最后出现的内容或操作栏高度变化并平滑滚到新的底部，窗口内没有新的高度变化后才恢复原生滚动。滚轮、触摸等用户操作仍会立即取消跟随。
 
 ### English
 - **Smoother streaming follow-scroll velocity.** While following the tail, each content update no longer restarts an easing curve; the follower keeps a continuous scroll velocity in `requestAnimationFrame`. It accelerates from rest under a maximum acceleration (1800px/s²), and velocity changes are acceleration-limited. The response time adapts between 96ms and 180ms to the recent content-growth speed (smoothed over a 240ms window), with peak speed capped at 900–3000px/s. While output is streaming, the viewport may trail the true bottom slightly (bottom text can briefly overflow below the visible area); briefly catching the current bottom does not stop the follower or reset its velocity. Stopping output decelerates smoothly onto the exact bottom; wheel, touch, and other reader input still cancel following immediately and yield control, and the follower writes only `scrollTop` without calling `scrollTo`.
+- **Smoother post-generation settle.** When streaming ends, the scroll follower is no longer removed immediately. After reaching the current bottom it keeps an approximately 300ms completion window, still catching late content or action-row height changes and smoothly scrolling to the new bottom; native scrolling is restored only after the window passes without further growth. Wheel, touch, and other user input still cancel following immediately.
 
 ## 1.4.5 — 2026-12-20
 
