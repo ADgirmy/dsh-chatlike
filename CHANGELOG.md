@@ -5,10 +5,12 @@
 ### 中文
 - **修复分支编辑、切换后 DSH 上下文占用虚高。** 每次替换会话 surface 前按 DSH 的 shadow-price 协议写入 `compaction/prune` 计量事件，让 token-meter 的上下文占用投影扣除被替换的旧路径；宿主不支持该事件时跳过计量并继续替换。
 - **修复重放回合把整回合 token 用量当成一次请求造成的上下文突增。** 重放回答优先按原回合每个 assistant 步骤恢复用量，最终回答保留最后一次请求的样本；可分摊的失败尝试差额移到较早步骤，避免整回合累计值被当作一次请求采样上下文占用。
+- **流式跟随滚动改为连续、自适应速度的 rAF 缓动。** 跟随尾部时不再等待累计约三行，内容底部每次增长都会刷新目标；全程只保留一条 `requestAnimationFrame` 循环，以当前视口为起点、最新底部为目标，按进度用 `easeOutCubic` 取位置，基础缓动时长随最近的内容增长速度在 140–320ms 间自适应——输出越快，跟随越紧凑；大距离追赶会按峰值速度上限延长时长，避免跳变。全程不调用原生平滑滚动 `scrollTo`；输出停止后按剩余距离收拢到底部，用户滚轮、触摸等操作会立即取消当前动画并让出控制。
 
 ### English
 - **Fix inflated DSH context occupancy after branch edits and switches.** Each session surface replacement is now preceded by a DSH shadow-price `compaction/prune` metering event so token-meter's context occupancy projection subtracts the old path; hosts without that event skip the metering and keep the replacement.
 - **Fix context jumps caused by treating a replayed turn's whole-turn token usage as one request.** Replayed replies now restore usage per original assistant step so the closing answer retains its final request sample; allocatable failed-attempt residuals move to earlier steps instead of sampling the whole-turn total for context occupancy.
+- **Continuous adaptive-speed rAF easing for streaming follow scrolling.** While following the tail, the follower no longer waits for roughly three new lines: every content growth refreshes the target. One `requestAnimationFrame` loop runs at a time, easing from the current viewport to the latest bottom with `easeOutCubic`; the base duration adapts between 140ms and 320ms to the recent content-growth speed, and long catch-ups stretch so their peak speed stays capped. It never calls native smooth `scrollTo`; once output stops it settles onto the remaining bottom gap, and wheel or touch input cancels the in-flight animation immediately and yields control.
 
 ## 1.4.4 — 2026-12-20
 

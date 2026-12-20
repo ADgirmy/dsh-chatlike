@@ -6555,6 +6555,11 @@ test('streaming text fades only new chunks and leaves text heights untouched', (
   observers[0].callback([{
     type: 'childList', target: scrollParagraph, addedNodes: [scrollAdded], removedNodes: [],
   }])
+  for (let index = 0; index < 120 && frames.size > 0; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.equal(frames.size, 0, 'the adaptive follow animation settles')
   assert.equal(scrollScroller.scrollTop, 700,
     'streaming content changes scroll the follower to the new bottom')
   scrollScroller.setAttribute('hidden', '')
@@ -6686,7 +6691,7 @@ test('continuation DOM reconciliation preserves existing nodes', () => {
   assert.equal(extra.parentNode, null)
 })
 
-test('streaming scroll advances in line chunks with native smooth scrollTo and yields to the reader', () => {
+test('streaming scroll follows content with adaptive rAF easing and yields to the reader', () => {
   let loaded
   const sandbox = {
     window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
@@ -6707,6 +6712,14 @@ test('streaming scroll advances in line chunks with native smooth scrollTo and y
     frames.clear()
     for (const callback of callbacks) callback(at)
   }
+  const finishAnimation = () => {
+    let guard = 0
+    while (frames.size > 0 && guard < 400) {
+      runFrame(currentTime + 16)
+      guard += 1
+    }
+    assert.equal(frames.size, 0, 'the eased scroll settles without a leftover frame')
+  }
 
   class FakeScrollElement {
     constructor() {
@@ -6715,28 +6728,12 @@ test('streaming scroll advances in line chunks with native smooth scrollTo and y
       this.clientHeight = 500
       this.isConnected = true
       this.listeners = new Map()
-      this.pendingTop = null
-      this.scrollToCalls = []
     }
     get scrollTop() { return this._top }
     set scrollTop(value) {
       const next = Number(value)
       if (!Number.isFinite(next)) return
       this._top = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, next))
-    }
-    scrollTo(options) {
-      const raw = typeof options === 'number' ? options : options?.top
-      const next = Number(raw)
-      if (!Number.isFinite(next)) return
-      const top = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, next))
-      const behavior = typeof options === 'object' && options !== null ? options.behavior : undefined
-      this.scrollToCalls.push({ top, behavior })
-      if (behavior === 'smooth') {
-        this.pendingTop = top
-        return
-      }
-      this.pendingTop = null
-      this._top = top
     }
     addEventListener(type, listener, options) {
       const capture = typeof options === 'boolean' ? options : options?.capture === true
@@ -6812,29 +6809,6 @@ test('streaming scroll advances in line chunks with native smooth scrollTo and y
       if (record.capture) record.listener(event)
     }
   }
-  const dispatchWindow = (type, target = scroller) => {
-    const event = {
-      type,
-      target,
-      stopped: false,
-      stopImmediatePropagation() { this.stopped = true },
-      stopPropagation() { this.stopped = true },
-    }
-    for (const record of windowListeners.get(type) ?? []) {
-      record.listener(event)
-      if (event.stopped) break
-    }
-    return event
-  }
-  const settleSmooth = (element = scroller) => {
-    assert.ok(element.pendingTop !== null, 'expected a native smooth scroll target')
-    const target = element.pendingTop
-    nativeTop.set.call(element, target)
-    const event = dispatchScroll(element)
-    assert.equal(event.stopped, true, 'the follower hides its own smooth scroll events')
-    element.pendingTop = null
-    dispatchWindow('scrollend', element)
-  }
 
   const mainFollowScope = {
     querySelector(selector) {
@@ -6853,69 +6827,100 @@ test('streaming scroll advances in line chunks with native smooth scrollTo and y
   })
   assert.ok(controller)
   assert.ok(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'))
-  assert.equal(scroller.scrollToCalls.length, 0)
+  assert.equal(frames.size, 0)
 
-  scroller.scrollHeight = 1040
-  scroller.scrollTop = 540
-  assert.equal(scroller.scrollTop, 500, 'content growth under one chunk is not scrolled yet')
-  assert.equal(scroller.scrollToCalls.length, 0)
-
-  scroller.scrollHeight = 1072
-  scroller.scrollTop = 572
-  assert.equal(scroller.scrollTop, 500, 'the follower does not assign scrollTop directly')
-  assert.deepEqual(scroller.scrollToCalls, [{ top: 572, behavior: 'smooth' }])
-  assert.ok(scroller.pendingTop !== null)
-  assert.equal(frames.size, 0, 'chunked scrolling no longer runs a per-frame loop')
-  const midSmooth = dispatchScroll()
-  assert.equal(midSmooth.stopped, true)
-  assert.equal(seenScrolls, 0, 'the follower hides its own smooth scroll events')
-  settleSmooth()
-  assert.equal(scroller.scrollTop, 572)
-  assert.equal(scroller.pendingTop, null)
+  // Any meaningful growth starts a rAF animation right away; there is no fixed
+  // three-line chunk threshold.
+  scroller.scrollHeight = 1012
+  scroller.scrollTop = 512
+  assert.equal(scroller.scrollTop, 500, 'the host follow write is deferred to the rAF curve')
+  assert.equal(frames.size, 1, 'small content growth starts the rAF ease immediately')
+  runFrame(currentTime + 16)
+  const firstEasedTop = scroller.scrollTop
+  assert.ok(firstEasedTop > 500 && firstEasedTop < 512,
+    'the position follows an eased time curve instead of jumping')
+  const midAnimation = dispatchScroll()
+  assert.equal(midAnimation.stopped, true, 'the follower hides its own animated scroll events')
+  assert.equal(seenScrolls, 0)
+  assert.equal(frames.size, 1, 'the next animation frame is scheduled')
+  finishAnimation()
+  assert.equal(scroller.scrollTop, 512)
+  const finalAnimationEvent = dispatchScroll()
+  assert.equal(finalAnimationEvent.stopped, true, 'the final animation event is hidden too')
   assert.equal(seenScrolls, 0)
 
-  scroller.scrollHeight = 1200
-  scroller.scrollTop = 700
-  assert.equal(scroller.scrollTop, 572)
-  assert.equal(scroller.scrollToCalls.length, 2)
-  assert.deepEqual(scroller.scrollToCalls[1], { top: 700, behavior: 'smooth' })
-  settleSmooth()
-  assert.equal(scroller.scrollTop, 700)
+  // Continuous content updates retarget the same rAF loop every frame. The
+  // eased duration adapts: faster output shortens the lag measured in frames.
+  const followRate = (growthPerFrame, framesToRun) => {
+    let gapTotal = 0
+    let gapSamples = 0
+    let previousTop = scroller.scrollTop
+    let maxStep = 0
+    for (let index = 0; index < framesToRun; index += 1) {
+      scroller.scrollHeight += growthPerFrame
+      const floor = scroller.scrollHeight - scroller.clientHeight
+      scroller.scrollTop = floor
+      runFrame(currentTime + 16)
+      const step = scroller.scrollTop - previousTop
+      assert.ok(step >= -0.001, 'the follower never moves backward while following growth')
+      maxStep = Math.max(maxStep, step)
+      previousTop = scroller.scrollTop
+      if (index >= framesToRun - 10) {
+        gapTotal += floor - scroller.scrollTop
+        gapSamples += 1
+      }
+    }
+    assert.ok(maxStep < 20, 'a single rAF step stays smooth under continuous growth')
+    return (gapTotal / gapSamples) / growthPerFrame
+  }
+  const slowLagFrames = followRate(2, 60)
+  const fastLagFrames = followRate(6, 60)
+  assert.ok(fastLagFrames < slowLagFrames,
+    'faster streaming shortens the adaptive ease and reduces the lag in frames')
+
+  const streamedFloor = scroller.scrollHeight - scroller.clientHeight
+  finishAnimation()
+  assert.equal(scroller.scrollTop, streamedFloor, 'the follower settles exactly at the final bottom')
 
   scroller.scrollTop = 300
-  assert.equal(scroller.scrollTop, 700, 'a non-bottom host write is ignored while following')
-  assert.equal(scroller.scrollToCalls.length, 2)
-  scroller.scrollHeight = 1240
-  scroller.scrollTop = 300
-  scroller.scrollTop = 740
-  assert.equal(scroller.scrollTop, 700,
-    'an intermediate close position followed by the bottom stays held below the chunk')
-  assert.equal(scroller.scrollToCalls.length, 2)
+  assert.equal(scroller.scrollTop, streamedFloor,
+    'a non-bottom host write is ignored while following')
+  scroller.scrollHeight += 40
+  const nearFloor = scroller.scrollHeight - scroller.clientHeight
+  nativeTop.set.call(scroller, nearFloor - 8)
+  const heldTop = scroller.scrollTop
+  scroller.scrollTop = nearFloor
+  assert.equal(scroller.scrollTop, heldTop,
+    'an intermediate host position is held until the rAF follower retargets')
+  assert.equal(frames.size, 1, 'the next growth starts with the same rAF follower')
+  finishAnimation()
+  assert.equal(scroller.scrollTop, nearFloor)
 
-  scroller.scrollHeight = 1272
-  scroller.scrollTop = 772
-  assert.equal(scroller.scrollToCalls.length, 3)
-  assert.deepEqual(scroller.scrollToCalls[2], { top: 772, behavior: 'smooth' })
-  settleSmooth()
-  assert.equal(scroller.scrollTop, 772)
-
+  scroller.scrollHeight += 120
+  const readerFloor = scroller.scrollHeight - scroller.clientHeight
+  scroller.scrollTop = readerFloor
+  assert.equal(frames.size, 1)
+  const animationStartedAt = currentTime
+  runFrame(animationStartedAt + 150)
   const beforeReader = scroller.scrollTop
+  assert.ok(beforeReader > nearFloor && beforeReader < readerFloor,
+    'the eased animation is in flight')
+  assert.equal(frames.size, 1)
   dispatchScrollerEvent(scroller, 'wheel', { deltaY: -1 })
+  assert.equal(frames.size, 0, 'wheel cancels the in-flight animation')
   nativeTop.set.call(scroller, beforeReader - 200)
   const userTop = scroller.scrollTop
   const userScroll = dispatchScroll()
   assert.equal(userScroll.stopped, false)
   assert.equal(seenScrolls, 1, 'reader scroll events reach the host')
-  assert.equal(frames.size, 0)
 
-  scroller.scrollHeight = 1400
-  scroller.scrollTop = 900
+  scroller.scrollHeight += 40
+  const cooldownFloor = scroller.scrollHeight - scroller.clientHeight
+  scroller.scrollTop = cooldownFloor
   assert.equal(scroller.scrollTop, userTop, 'a follow write during the reader gesture is deferred')
-  assert.equal(scroller.scrollToCalls.length, 3, 'no smooth scroll starts while the reader has control')
-  assert.ok(frames.size > 0, 'the deferred follow retries after the cooldown')
+  assert.equal(frames.size, 1, 'the deferred follow retries after the cooldown')
   for (let index = 0; index < 20; index += 1) {
-    currentTime += 16
-    runFrame(currentTime)
+    runFrame(currentTime + 16)
   }
   assert.equal(scroller.scrollTop, userTop, 'the reader position is not pulled back after the cooldown')
   assert.equal(frames.size, 0)
@@ -6924,30 +6929,28 @@ test('streaming scroll advances in line chunks with native smooth scrollTo and y
   const nearBottom = scroller.scrollTop
   scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight
   assert.equal(scroller.scrollTop, nearBottom, 'a follow write near the bottom re-enters following')
-  assert.equal(scroller.scrollToCalls.length, 3, 'the remaining sub-chunk gap is not scrolled immediately')
-  scroller.scrollHeight = 1480
-  scroller.scrollTop = 980
-  assert.equal(scroller.scrollToCalls.length, 4, 'the next full chunk scrolls through scrollTo')
-  assert.deepEqual(scroller.scrollToCalls[3], { top: 980, behavior: 'smooth' })
-  settleSmooth()
-  assert.equal(scroller.scrollTop, 980)
+  assert.equal(frames.size, 1, 'the remaining gap starts the rAF ease')
+  finishAnimation()
+  assert.equal(scroller.scrollTop, scroller.scrollHeight - scroller.clientHeight)
 
-  scroller.scrollHeight = 1520
-  scroller.scrollTop = 1020
-  assert.equal(scroller.scrollToCalls.length, 4)
-  assert.equal(scroller.scrollTop, 980)
+  scroller.scrollHeight += 40
+  const finalFloor = scroller.scrollHeight - scroller.clientHeight
+  scroller.scrollTop = finalFloor
+  assert.equal(scroller.scrollTop, scroller.scrollHeight - scroller.clientHeight - 40,
+    'the final growth waits for the rAF ease')
+  assert.equal(frames.size, 1, 'the final partial growth starts an eased flush')
   controller.setActive(false)
-  assert.equal(scroller.scrollToCalls.length, 5, 'the final partial chunk is flushed on stream end')
-  assert.deepEqual(scroller.scrollToCalls[4], { top: 1020, behavior: 'smooth' })
+  assert.equal(scroller.scrollTop, scroller.scrollHeight - scroller.clientHeight - 40)
   assert.ok(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'),
-    'the follower stays installed until the final smooth scroll finishes')
+    'the follower stays installed until the final animation finishes')
   assert.equal(disposed, 0)
-  settleSmooth()
+  finishAnimation()
+  assert.equal(scroller.scrollTop, finalFloor)
   assert.equal(disposed, 1)
   assert.equal(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'), undefined)
 
   scroller.scrollTop = 200
-  assert.equal(scroller.scrollTop, 200, 'native scrolling is restored after the final scroll')
+  assert.equal(scroller.scrollTop, 200, 'native scrolling is restored after the final animation')
   const seenBefore = seenScrolls
   dispatchScroll()
   assert.equal(seenScrolls, seenBefore + 1)
@@ -6974,19 +6977,19 @@ test('streaming scroll advances in line chunks with native smooth scrollTo and y
   markerScroller.scrollHeight = 1200
   markerScroller.scrollTop = 700
   assert.equal(markerScroller.scrollTop, 700, 'a non-following DSH scroll is not taken over')
-  assert.equal(markerScroller.scrollToCalls.length, 0)
+  assert.equal(frames.size, 0)
   markerPresent = true
   markerScroller.scrollHeight = 1400
   nativeTop.set.call(markerScroller, 300)
   markerScroller.scrollTop = 900
-  assert.equal(markerScroller.scrollTop, 300, 'DSH follow intent captures the bottom target')
-  assert.deepEqual(markerScroller.scrollToCalls, [{ top: 900, behavior: 'smooth' }])
-  settleSmooth(markerScroller)
+  assert.equal(markerScroller.scrollTop, 300, 'the animation starts from the captured position')
+  assert.equal(frames.size, 1)
+  finishAnimation()
   assert.equal(markerScroller.scrollTop, 900)
   markerPresent = false
   markerScroller.scrollHeight = 1500
   markerScroller.scrollTop = 1000
   assert.equal(markerScroller.scrollTop, 1000, 'losing follow intent yields to the next host write')
-  assert.equal(markerScroller.scrollToCalls.length, 1)
+  assert.equal(frames.size, 0)
   markerController.dispose()
 })
