@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.5 — 2026-12-20
 
 ### 中文
 - **修复分支编辑、切换后 DSH 上下文占用虚高。** 每次替换会话 surface 前按 DSH 的 shadow-price 协议写入 `compaction/prune` 计量事件，让 token-meter 的上下文占用投影扣除被替换的旧路径；宿主不支持该事件时跳过计量并继续替换。

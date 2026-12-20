@@ -25,7 +25,7 @@ Chatlike 的操作都在 DSH 的消息操作栏中：悬停或聚焦用户消息
 
 ## 安装
 
-已在 DSH `0.3.0-rc.3` 上验证；支持范围以 `package.json` 的 `engines` 为准。
+已在 DSH `0.3.0-rc.4` 上验证；支持范围以 `package.json` 的 `engines` 为准。
 
 ### DSH 插件安装器（推荐）
 
@@ -146,7 +146,7 @@ Chatlike adds controls to DSH's message action rows. Hover or focus a user messa
 
 ## Install
 
-Tested on DSH `0.3.0-rc.3`; package compatibility ranges are in `engines` in `package.json`.
+Tested on DSH `0.3.0-rc.4`; package compatibility ranges are in `engines` in `package.json`.
 
 ### DSH plugin installer (recommended)
 
