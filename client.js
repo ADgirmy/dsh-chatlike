@@ -682,7 +682,7 @@ window.__ModuleLoader__.load({
       'settings.switchAnimation.error': 'Could not save this setting. Try again.',
       'settings.switchAnimation.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.streamAnimation.title': 'Streaming animation',
-      'settings.streamAnimation.description': 'Fade newly streamed text in softly and smooth height changes caused by line wrapping.',
+      'settings.streamAnimation.description': 'Fade newly streamed text in softly and smooth the conversation\'s scrolling as output arrives.',
       'settings.streamAnimation.error': 'Could not save this setting. Try again.',
       'settings.streamAnimation.readOnly': 'This setting is read-only in this DSH deployment.',
       'settings.quickButtons.title': 'Enable quick buttons',
@@ -1045,7 +1045,7 @@ window.__ModuleLoader__.load({
       'settings.switchAnimation.error': '无法保存这个设置，请重试。',
       'settings.switchAnimation.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.streamAnimation.title': '流式动画',
-      'settings.streamAnimation.description': '在模型流式输出时，让新出现的文字柔和淡入，并让换行导致的高度变化平滑过渡。',
+      'settings.streamAnimation.description': '在模型流式输出时，让新出现的文字柔和淡入，并让消息滚动平滑跟随输出进度。',
       'settings.streamAnimation.error': '无法保存这个设置，请重试。',
       'settings.streamAnimation.readOnly': '当前 DSH 部署将此设置设为只读。',
       'settings.quickButtons.title': '快捷按钮启用',
@@ -3154,7 +3154,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     // Streaming text fades new chunks from 20% to full opacity over a wide
     // tail window so more recent output stays in transition at once. Keep the
     // host Markdown DOM intact: the fade is painted with CSS Custom Highlight
-    // ranges, and block heights follow with an adaptive spring.
+    // ranges. A separate follower smooths the conversation viewport instead of
+    // animating text block heights.
     // Static opacity buckets plus one inherited custom property avoid rewriting
     // highlight styles every frame, which would invalidate the whole document.
     const STREAM_TEXT_FADE_MS = 700
@@ -3163,16 +3164,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const STREAM_FADE_LEVELS = 32
     const STREAM_FADE_MAX_ACTIVE = 128
     const STREAM_BASE_PROPERTY = '--dshcl-stream-base'
-    const STREAM_HEIGHT_RESPONSE_MS = 300
-    const STREAM_HEIGHT_MAX_STEP_SECONDS = 0.05
-    // Expand horizontally so outside list markers stay visible while the
-    // vertical height transitions.
-    const STREAM_HEIGHT_CLIP = 'inset(0 -100px)'
     const STREAM_ROOT_SELECTOR = '[data-streaming="true"]'
     const STREAM_MARKDOWN_SELECTOR = '[class*="markdown"],[data-markdown-variant="compact"]'
     const STREAM_BLOCK_SELECTOR = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th'
-    const STREAM_HEIGHT_BLOCK_SELECTOR = 'p,h1,h2,h3,h4,h5,h6,li'
-    const STREAM_NESTED_BLOCK_SELECTOR = 'ul,ol,pre,table,blockquote,div,figure,section,hr,p,h1,h2,h3,h4,h5,h6,li'
     const STREAM_TEXT_SKIP_SELECTOR = [
       '[hidden]', '[aria-hidden="true"]', 'button', 'textarea', 'select', 'input', 'script', 'style',
       'svg', 'img', 'canvas', 'video', 'pre', 'code', 'kbd', 'samp', 'math', 'mjx-container',
@@ -3184,6 +3178,412 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       '[hidden]', '[aria-hidden="true"]', '[data-dshcl-variant-hidden]',
       '[data-dshcl-variant-content]', '[data-dshcl-inline-editor]', '[data-dshcl-hidden]',
     ].join(',')
+    const STREAM_SCROLL_RESPONSE_MS = 500
+    const STREAM_SCROLL_MAX_STEP_SECONDS = 0.05
+    const STREAM_SCROLL_MAX_SPEED = 1200
+    const STREAM_SCROLL_FOLLOW_THRESHOLD = 25
+    const STREAM_SCROLL_READER_COOLDOWN_MS = 180
+    const STREAM_SCROLL_READER_SETTLE_MS = 550
+    const STREAM_SCROLL_SETTLE_GRACE_MS = 180
+    const STREAM_SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
+    const streamingScrollDirect = new WeakMap()
+    const streamingScrollFollowing = new WeakMap()
+
+    function setConversationScroll(scroller, top) {
+      if (scroller === null || scroller === undefined) return
+      const direct = streamingScrollDirect.get(scroller)
+      if (direct !== undefined) {
+        direct(top)
+        return
+      }
+      scroller.scrollTop = top
+    }
+
+    function scrollConversationBy(scroller, delta) {
+      if (scroller === null || scroller === undefined) return
+      setConversationScroll(scroller, scroller.scrollTop + delta)
+    }
+
+    function createStreamingScrollFollower(doc, win, scroller, options = {}) {
+      if (scroller === null || scroller === undefined) return null
+      if (typeof scroller.addEventListener !== 'function'
+        || typeof scroller.removeEventListener !== 'function'
+        || typeof win.requestAnimationFrame !== 'function'
+        || typeof win.cancelAnimationFrame !== 'function') return null
+      let accessor = null
+      let originalOwn = null
+      try {
+        originalOwn = Object.getOwnPropertyDescriptor(scroller, 'scrollTop')
+        const prototype = win.Element?.prototype ?? win.HTMLElement?.prototype
+        const inherited = prototype === undefined
+          ? undefined : Object.getOwnPropertyDescriptor(prototype, 'scrollTop')
+        const candidate = originalOwn ?? inherited
+        if (candidate !== undefined && typeof candidate.get === 'function'
+          && typeof candidate.set === 'function') accessor = candidate
+      } catch {
+        accessor = null
+      }
+      if (accessor === null) return null
+      const nativeGet = () => accessor.get.call(scroller)
+      const nativeSet = value => accessor.set.call(scroller, value)
+      const perf = win.performance !== undefined && win.performance !== null
+        && typeof win.performance.now === 'function' ? win.performance : null
+      const nowMs = () => perf !== null ? perf.now() : Date.now()
+      const responseMs = Number.isFinite(options.responseMs) && options.responseMs > 0
+        ? options.responseMs : STREAM_SCROLL_RESPONSE_MS
+      const omega = 2 * 1000 / responseMs
+      const floorNow = () => Math.max(
+        0, Number(scroller.scrollHeight ?? 0) - Number(scroller.clientHeight ?? 0),
+      )
+      const nearBottom = (top, floor) => Math.abs(floor - top) <= STREAM_SCROLL_FOLLOW_THRESHOLD
+      const foldActive = () => (
+        (typeof scroller.querySelector === 'function'
+          && scroller.querySelector('[data-input-fold]') !== null)
+        || (typeof scroller.matches === 'function' && scroller.matches('[data-input-fold]'))
+      )
+      const followScope = typeof scroller.closest === 'function'
+        ? (scroller.closest('[data-conversation-session]') ?? scroller) : scroller
+      const followIntent = () => {
+        if (typeof followScope.querySelector !== 'function') return null
+        if (followScope.querySelector('[data-chat-flow]') === null) return null
+        return followScope.querySelector('[data-chat-following-tail]') !== null
+      }
+      const shouldFollow = (top, floor) => {
+        const intent = followIntent()
+        return intent === null ? nearBottom(top, floor) : intent
+      }
+      let active = options.active !== false
+      let following = false
+      let frame = null
+      let x = 0
+      let velocity = 0
+      let lastTime = 0
+      let lastWrittenTop = 0
+      let readerCooldownUntil = 0
+      let settleSince = null
+      let deferredBottom = false
+      let deferredBaseline = 0
+      let retryUntil = 0
+      let readerIntentCooldown = false
+      let disposed = false
+      const initialTop = nativeGet()
+      const initialFloor = floorNow()
+      x = initialTop
+      lastWrittenTop = initialTop
+      following = active && shouldFollow(initialTop, initialFloor)
+      lastTime = nowMs()
+      const followingState = () => following
+
+      const directWrite = (top) => {
+        if (disposed) {
+          nativeSet(top)
+          return
+        }
+        clearDeferred()
+        cancelFrame()
+        if (following) stopFollowing()
+        nativeSet(top)
+        x = nativeGet()
+        lastWrittenTop = x
+        velocity = 0
+        if (!active) finish()
+      }
+      try {
+        Object.defineProperty(scroller, 'scrollTop', {
+          configurable: true,
+          enumerable: originalOwn?.enumerable ?? true,
+          get() { return nativeGet() },
+          set(value) { onSetScrollTop(value) },
+        })
+      } catch {
+        return null
+      }
+      streamingScrollDirect.set(scroller, directWrite)
+      streamingScrollFollowing.set(scroller, followingState)
+
+      function scheduleFrame() {
+        if (disposed || frame !== null) return
+        if (!following && !deferredBottom) return
+        frame = win.requestAnimationFrame(render)
+      }
+
+      function cancelFrame() {
+        if (frame === null) return
+        win.cancelAnimationFrame(frame)
+        frame = null
+      }
+
+      function clearDeferred() {
+        deferredBottom = false
+        deferredBaseline = 0
+        retryUntil = 0
+        readerIntentCooldown = false
+      }
+
+      function beginCooldown(fromReader) {
+        clearDeferred()
+        readerIntentCooldown = fromReader
+        deferredBaseline = nativeGet()
+        readerCooldownUntil = nowMs() + STREAM_SCROLL_READER_COOLDOWN_MS
+      }
+
+      function stopFollowing() {
+        if (!following) return
+        following = false
+        velocity = 0
+        x = nativeGet()
+        settleSince = null
+        cancelFrame()
+        if (!active) finish()
+      }
+
+      function onSetScrollTop(value) {
+        if (disposed) {
+          nativeSet(value)
+          return
+        }
+        const target = Number(value)
+        if (!Number.isFinite(target)) {
+          nativeSet(value)
+          return
+        }
+        const floor = floorNow()
+        const current = nativeGet()
+        const bottomDirected = Math.abs(target - floor) <= 1.5
+        if (foldActive()) {
+          clearDeferred()
+          if (following) stopFollowing()
+          else if (frame !== null) cancelFrame()
+          nativeSet(value)
+          return
+        }
+        if (nowMs() < readerCooldownUntil) {
+          if (bottomDirected && (active || following || deferredBottom)) {
+            if (following) stopFollowing()
+            deferredBottom = true
+            const until = readerIntentCooldown
+              ? readerCooldownUntil : nowMs() + STREAM_SCROLL_READER_SETTLE_MS
+            if (until > retryUntil) retryUntil = until
+            scheduleFrame()
+            return
+          }
+          clearDeferred()
+          if (following) stopFollowing()
+          else if (frame !== null) cancelFrame()
+          nativeSet(value)
+          return
+        }
+        if (bottomDirected && (following
+          || (active && (shouldFollow(current, floor) || nearBottom(current, floor))))) {
+          clearDeferred()
+          if (!following) {
+            following = true
+            x = current
+            lastWrittenTop = current
+            velocity = 0
+            lastTime = nowMs()
+            settleSince = null
+          }
+          scheduleFrame()
+          return
+        }
+        clearDeferred()
+        if (following) stopFollowing()
+        else if (frame !== null) cancelFrame()
+        nativeSet(value)
+      }
+
+      function onReaderIntent(event) {
+        if (disposed || !following) return
+        if (event.type === 'wheel' && event.deltaY >= 0) return
+        if (event.type === 'pointerdown' && event.target !== scroller) return
+        if (event.type === 'keydown') {
+          const target = event.target
+          if ((target?.closest?.('[data-composer-seat]') ?? null) !== null) return
+          if (event.key === ' ') {
+            if (event.shiftKey !== true) return
+          } else if (!STREAM_SCROLL_UP_KEYS.has(event.key)) return
+        }
+        beginCooldown(true)
+        stopFollowing()
+      }
+
+      function onScrollEvent(event) {
+        if (disposed || event.target !== scroller || !following) return
+        const actual = nativeGet()
+        if (Math.abs(actual - lastWrittenTop) <= 1.5) {
+          event.stopImmediatePropagation?.()
+          return
+        }
+        beginCooldown(false)
+        stopFollowing()
+        if (!active) finish()
+      }
+
+      function render(at) {
+        frame = null
+        if (disposed) return
+        if (scroller.isConnected === false) {
+          finish()
+          return
+        }
+        const time = Number.isFinite(at) ? at : nowMs()
+        if (!following) {
+          if (!deferredBottom) return
+          if (foldActive()) {
+            clearDeferred()
+            if (!active) finish()
+            return
+          }
+          if (time < retryUntil) {
+            scheduleFrame()
+            return
+          }
+          const current = nativeGet()
+          const floor = floorNow()
+          const unchanged = Math.abs(current - deferredBaseline) <= 1.5
+          clearDeferred()
+          if (unchanged && (shouldFollow(current, floor) || nearBottom(current, floor))) {
+            following = true
+            x = current
+            lastWrittenTop = current
+            velocity = 0
+            lastTime = time
+            settleSince = null
+            scheduleFrame()
+            return
+          }
+          if (!active) finish()
+          return
+        }
+        if (followIntent() === false) {
+          stopFollowing()
+          return
+        }
+        if (foldActive()) {
+          stopFollowing()
+          return
+        }
+        const actual = nativeGet()
+        if (Math.abs(actual - lastWrittenTop) > 1.5) {
+          beginCooldown(false)
+          stopFollowing()
+          return
+        }
+        const floor = floorNow()
+        let dt = (time - lastTime) / 1000
+        if (!Number.isFinite(dt) || dt < 0) dt = 0
+        dt = Math.min(STREAM_SCROLL_MAX_STEP_SECONDS, dt)
+        lastTime = time
+        if (dt > 0) {
+          const displacement = floor - x
+          const acceleration = omega * omega * displacement - 2 * omega * velocity
+          velocity += acceleration * dt
+          if (velocity > STREAM_SCROLL_MAX_SPEED) velocity = STREAM_SCROLL_MAX_SPEED
+          else if (velocity < -STREAM_SCROLL_MAX_SPEED) velocity = -STREAM_SCROLL_MAX_SPEED
+          let next = x + velocity * dt
+          if (next < 0) {
+            next = 0
+            if (velocity < 0) velocity = 0
+          }
+          if (next > floor) {
+            next = floor
+            if (velocity > 0) velocity = 0
+          }
+          x = next
+        }
+        if (Math.abs(x - actual) > 0.01) {
+          nativeSet(x)
+          x = nativeGet()
+          lastWrittenTop = x
+        }
+        const currentTop = nativeGet()
+        const gap = Math.abs(floor - currentTop)
+        const settled = gap <= 0.5 && Math.abs(velocity) <= 1
+        if (!active) {
+          if (settled) {
+            if (settleSince === null) settleSince = time
+            else if (time - settleSince >= STREAM_SCROLL_SETTLE_GRACE_MS) {
+              finish()
+              return
+            }
+          } else settleSince = null
+          scheduleFrame()
+          return
+        }
+        settleSince = null
+        if (!settled) scheduleFrame()
+      }
+
+      function finish() {
+        if (disposed) return
+        disposed = true
+        clearDeferred()
+        cancelFrame()
+        for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+          scroller.removeEventListener(type, onReaderIntent, true)
+        }
+        if (typeof win.removeEventListener === 'function') {
+          win.removeEventListener('scroll', onScrollEvent, true)
+        }
+        if (streamingScrollDirect.get(scroller) === directWrite) {
+          streamingScrollDirect.delete(scroller)
+        }
+        if (streamingScrollFollowing.get(scroller) === followingState) {
+          streamingScrollFollowing.delete(scroller)
+        }
+        try {
+          if (originalOwn !== undefined) Object.defineProperty(scroller, 'scrollTop', originalOwn)
+          else delete scroller.scrollTop
+        } catch {
+          // The element may already be detached.
+        }
+        options.onDispose?.(scroller)
+      }
+
+      function setActive(nextActive, immediate = false) {
+        if (disposed) return
+        const next = nextActive === true
+        if (next === active) return
+        active = next
+        if (active) {
+          settleSince = null
+          if (!following && nowMs() >= readerCooldownUntil
+            && shouldFollow(nativeGet(), floorNow())) {
+            clearDeferred()
+            following = true
+            x = nativeGet()
+            lastWrittenTop = x
+            velocity = 0
+            lastTime = nowMs()
+          }
+          if (following && Math.abs(nativeGet() - floorNow()) > 0.5) scheduleFrame()
+          else if (deferredBottom) scheduleFrame()
+        } else if (immediate) {
+          finish()
+        } else if (following || deferredBottom) {
+          settleSince = null
+          scheduleFrame()
+        } else {
+          finish()
+        }
+      }
+
+      function wake() {
+        if (disposed || !following) return
+        scheduleFrame()
+      }
+
+      for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+        scroller.addEventListener(type, onReaderIntent, { passive: true, capture: true })
+      }
+      if (typeof win.addEventListener === 'function') {
+        win.addEventListener('scroll', onScrollEvent, true)
+      }
+      if (following && Math.abs(initialTop - initialFloor) > 0.5) scheduleFrame()
+
+      return { setActive, wake, dispose: finish }
+    }
 
     function createStreamingTextAnimation(doc, win, preferences, options = {}) {
       if (doc === undefined || doc === null || win === undefined || win === null) return null
@@ -3209,21 +3609,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (body === undefined || body === null) return null
       const fadeMs = Number.isFinite(options.fadeMs) && options.fadeMs > 0
         ? options.fadeMs : STREAM_TEXT_FADE_MS
-      const heightMs = Number.isFinite(options.heightMs) && options.heightMs > 0
-        ? options.heightMs : STREAM_HEIGHT_RESPONSE_MS
-      const heightOmega = 2 * 1000 / heightMs
 
       const instanceId = `dshcl-stream-${++streamingTextAnimationSerial}`
       let resources = null
       let baseParents = new Map()
       const activeFades = new Set()
-      const activeHeightStates = new Set()
       let knownRoots = new WeakSet()
       let blockStates = new WeakMap()
       let blockFades = new WeakMap()
+      const scrollFollowers = new Map()
       let observer = null
       let frame = null
-      let heightFrame = null
       let active = false
       let disposed = false
       const perf = win.performance !== undefined && win.performance !== null
@@ -3639,290 +4035,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return true
       }
 
-      function styleNumber(value) {
-        const number = Number.parseFloat(value)
-        return Number.isFinite(number) ? number : 0
-      }
-
-      function boxMetrics(block) {
-        const computed = win.getComputedStyle(block)
-        return {
-          boxSizing: computed.boxSizing === 'border-box' ? 'border-box' : 'content-box',
-          paddingTop: styleNumber(computed.paddingTop),
-          paddingBottom: styleNumber(computed.paddingBottom),
-          borderTop: styleNumber(computed.borderTopWidth),
-          borderBottom: styleNumber(computed.borderBottomWidth),
-          display: computed.display,
-          visibility: computed.visibility,
-          overflowX: computed.overflowX ?? computed.overflow,
-          overflowY: computed.overflowY ?? computed.overflow,
-          clipPath: computed.clipPath ?? 'none',
-        }
-      }
-
-      function cssHeightFromBorderBox(borderBox, metrics) {
-        if (metrics.boxSizing === 'border-box') return borderBox
-        return borderBox - metrics.paddingTop - metrics.paddingBottom
-          - metrics.borderTop - metrics.borderBottom
-      }
-
-      function cssHeightFromScrollHeight(scrollHeight, metrics) {
-        if (metrics.boxSizing === 'border-box') {
-          return scrollHeight + metrics.borderTop + metrics.borderBottom
-        }
-        return scrollHeight - metrics.paddingTop - metrics.paddingBottom
-      }
-
-      function heightMetricsFor(block) {
-        if (block.style === undefined || block.style === null) return null
-        if (typeof block.matches !== 'function' || !block.matches(STREAM_HEIGHT_BLOCK_SELECTOR)) return null
-        if (block.style.height !== '' || block.style.minHeight !== '' || block.style.maxHeight !== '') {
-          return null
-        }
-        if (block.style.clipPath !== '') return null
-        if (typeof block.querySelector === 'function'
-          && block.querySelector(STREAM_NESTED_BLOCK_SELECTOR) !== null) return null
-        const metrics = boxMetrics(block)
-        if (metrics.display === 'none' || metrics.visibility === 'hidden') return null
-        if (metrics.overflowX !== 'visible' || metrics.overflowY !== 'visible') return null
-        if (metrics.clipPath !== 'none') return null
-        return metrics
-      }
-
-      function setHeightBaseline(block, state) {
-        const metrics = heightMetricsFor(block)
-        if (metrics === null) {
-          state.height = null
-          return
-        }
-        const rect = block.getBoundingClientRect()
-        state.height = {
-          cssHeight: cssHeightFromBorderBox(rect.height, metrics),
-          width: rect.width,
-          metrics,
-          anim: null,
-        }
-      }
-
-      function finishHeightAnimation(state) {
-        const height = state.height
-        const anim = height?.anim
-        if (anim === null || anim === undefined) return
-        activeHeightStates.delete(state)
-        const block = state.block
-        if (block?.style !== undefined && block.style !== null) {
-          block.style.transition = 'none'
-          block.style.height = anim.original.height
-          block.style.clipPath = anim.original.clipPath
-          block.style.overflow = anim.original.overflow
-          block.style.overflowX = anim.original.overflowX
-          block.style.overflowY = anim.original.overflowY
-          block.style.transition = anim.original.transition
-        }
-        height.anim = null
-      }
-
-      function clearHeightAnimations() {
-        for (const state of [...activeHeightStates]) finishHeightAnimation(state)
-        activeHeightStates.clear()
-        if (heightFrame !== null) {
-          win.cancelAnimationFrame(heightFrame)
-          heightFrame = null
-        }
-      }
-
-      function beginHeightAnimation(state, fromHeight, target, rect, metrics) {
-        const block = state.block
-        const original = {
-          height: block.style.height,
-          transition: block.style.transition,
-          clipPath: block.style.clipPath,
-          overflow: block.style.overflow,
-          overflowX: block.style.overflowX,
-          overflowY: block.style.overflowY,
-        }
-        block.style.transition = 'none'
-        block.style.height = `${fromHeight}px`
-        block.style.clipPath = STREAM_HEIGHT_CLIP
-        state.height = {
-          cssHeight: target,
-          width: rect.width,
-          metrics,
-          anim: {
-            x: fromHeight,
-            velocity: 0,
-            target,
-            last: nowMs(),
-            original,
-          },
-        }
-        activeHeightStates.add(state)
-        scheduleHeightFrame()
-      }
-
-      function animateNewBlockHeight(block, state) {
-        const metrics = heightMetricsFor(block)
-        if (metrics === null) {
-          state.height = null
-          return
-        }
-        const rect = block.getBoundingClientRect()
-        const target = cssHeightFromBorderBox(rect.height, metrics)
-        if (target < 1) {
-          state.height = {
-            cssHeight: target,
-            width: rect.width,
-            metrics,
-            anim: null,
-          }
-          return
-        }
-        beginHeightAnimation(state, 0, target, rect, metrics)
-      }
-
-      function scheduleHeightFrame() {
-        if (!active || heightFrame !== null || activeHeightStates.size === 0) return
-        heightFrame = win.requestAnimationFrame(renderHeights)
-      }
-
-      function renderHeights() {
-        heightFrame = null
-        if (!active || disposed) return
-        const at = nowMs()
-        for (const state of [...activeHeightStates]) {
-          const height = state.height
-          const anim = height?.anim
-          const block = state.block
-          if (anim === null || anim === undefined) {
-            activeHeightStates.delete(state)
-            continue
-          }
-          if (block === null || block === undefined || block.isConnected === false) {
-            finishHeightAnimation(state)
-            continue
-          }
-          const dt = Math.min(
-            STREAM_HEIGHT_MAX_STEP_SECONDS,
-            Math.max(0, (at - anim.last) / 1000),
-          )
-          anim.last = at
-          if (dt > 0) {
-            const displacement = anim.target - anim.x
-            const acceleration = heightOmega * heightOmega * displacement
-              - 2 * heightOmega * anim.velocity
-            anim.velocity += acceleration * dt
-            const next = anim.x + anim.velocity * dt
-            if ((displacement >= 0 && next >= anim.target)
-              || (displacement <= 0 && next <= anim.target)) {
-              anim.x = anim.target
-              anim.velocity = 0
-            } else {
-              anim.x = next
-            }
-          }
-          if (Math.abs(anim.target - anim.x) < 0.5) {
-            finishHeightAnimation(state)
-            continue
-          }
-          block.style.height = `${anim.x}px`
-        }
-        if (activeHeightStates.size > 0) scheduleHeightFrame()
-      }
-
-      function updateBlockHeight(block, state) {
-        const height = state.height
-        if (height?.anim !== null && height?.anim !== undefined) {
-          if (typeof block.querySelector === 'function'
-            && block.querySelector(STREAM_NESTED_BLOCK_SELECTOR) !== null) {
-            finishHeightAnimation(state)
-            state.height = null
-            return
-          }
-          const anim = height.anim
-          const overflow = block.style.overflow
-          const overflowX = block.style.overflowX
-          const overflowY = block.style.overflowY
-          block.style.overflow = 'hidden'
-          const rect = block.getBoundingClientRect()
-          const target = Math.max(0, cssHeightFromScrollHeight(block.scrollHeight, height.metrics))
-          block.style.overflow = overflow
-          block.style.overflowX = overflowX
-          block.style.overflowY = overflowY
-          if (Math.abs(rect.width - height.width) > 0.5) {
-            finishHeightAnimation(state)
-            state.height = {
-              cssHeight: target,
-              width: rect.width,
-              metrics: height.metrics,
-              anim: null,
-            }
-            return
-          }
-          if (target < 1) {
-            finishHeightAnimation(state)
-            state.height = {
-              cssHeight: target,
-              width: rect.width,
-              metrics: height.metrics,
-              anim: null,
-            }
-            return
-          }
-          if (Math.abs(target - anim.target) > 0.5) {
-            height.cssHeight = target
-            anim.target = target
-            scheduleHeightFrame()
-          }
-          return
-        }
-        const metrics = heightMetricsFor(block)
-        if (metrics === null) {
-          state.height = null
-          return
-        }
-        const rect = block.getBoundingClientRect()
-        const target = cssHeightFromBorderBox(rect.height, metrics)
-        if (state.height === null || state.height === undefined) {
-          state.height = {
-            cssHeight: target,
-            width: rect.width,
-            metrics,
-            anim: null,
-          }
-          return
-        }
-        if (Math.abs(rect.width - state.height.width) > 0.5) {
-          state.height = {
-            cssHeight: target,
-            width: rect.width,
-            metrics,
-            anim: null,
-          }
-          return
-        }
-        if (Math.abs(target - state.height.cssHeight) <= 0.5) {
-          state.height.cssHeight = target
-          state.height.width = rect.width
-          state.height.metrics = metrics
-          return
-        }
-        if (target < 1) {
-          state.height = {
-            cssHeight: target,
-            width: rect.width,
-            metrics,
-            anim: null,
-          }
-          return
-        }
-        beginHeightAnimation(state, state.height.cssHeight, target, rect, metrics)
-      }
-
       function baselineBlock(block) {
         if (!blockUsable(block)) return
         const collected = collectBlockText(block)
-        const state = { block, text: collected.text, height: null }
-        setHeightBaseline(block, state)
+        const state = { block, text: collected.text }
         blockStates.set(block, state)
       }
 
@@ -3943,14 +4059,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         let isNew = false
         if (state === undefined) {
           isNew = true
-          state = { block, text: '', height: null }
+          state = { block, text: '' }
           blockStates.set(block, state)
         }
         const previousText = state.text
         if (isNew) {
           state.text = nextText
           if (nextText.length > 0) createFade(block, collected.entries, 0, nextText.length, nowMs())
-          animateNewBlockHeight(block, state)
           return
         }
         const fades = blockFades.get(block)
@@ -3967,21 +4082,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (nextText.length > previousText.length && nextText.startsWith(previousText)) {
           createFade(block, collected.entries, previousText.length, nextText.length, nowMs())
         }
-        updateBlockHeight(block, state)
       }
 
-      function maintainSettledBlock(block, forceHeight = false) {
+      function maintainSettledBlock(block) {
         if (block === null || block === undefined) return
         const state = blockStates.get(block)
         const fades = blockFades.get(block)
         const hasFades = fades !== undefined && fades.size > 0
-        const activeHeight = state?.height?.anim !== null && state?.height?.anim !== undefined
         if (block.isConnected === false || !blockUsable(block)) {
           if (hasFades) releaseFadesForBlock(block)
           if (state !== undefined) releaseBlockState(block)
           return
         }
-        if (!hasFades && !activeHeight && !(forceHeight && state !== undefined)) return
+        if (!hasFades) return
         if (hasFades) {
           const collected = collectBlockText(block)
           const nextText = collected.text
@@ -3994,14 +4107,60 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
           if (state !== undefined) state.text = nextText
         }
-        if (state !== undefined && (activeHeight || forceHeight)) updateBlockHeight(block, state)
       }
 
       function releaseBlockState(block) {
         const state = blockStates.get(block)
         if (state === undefined) return
-        finishHeightAnimation(state)
         blockStates.delete(block)
+      }
+
+      function ensureScrollFollower(scroller) {
+        if (scrollFollowers.has(scroller)) return
+        let follower = null
+        follower = createStreamingScrollFollower(doc, win, scroller, {
+          active: true,
+          onDispose: (target) => {
+            if (scrollFollowers.get(target) === follower) scrollFollowers.delete(target)
+          },
+        })
+        if (follower !== null) scrollFollowers.set(scroller, follower)
+      }
+
+      function visibleStreamingRoot(root) {
+        if (root === null || root === undefined || root.isConnected === false) return false
+        if (typeof root.closest === 'function'
+          && root.closest('[hidden], [data-dshcl-hidden], [data-dshcl-variant-hidden]') !== null) {
+          return false
+        }
+        return true
+      }
+
+      function syncScrollFollowers() {
+        const activeScrollers = new Set()
+        const scrollersWithRoots = new Set()
+        for (const root of doc.querySelectorAll(STREAM_ROOT_SELECTOR)) {
+          const scroller = closestOf(root, '[data-conversation-scroll]')
+          if (scroller === null) continue
+          scrollersWithRoots.add(scroller)
+          if (visibleStreamingRoot(root)) activeScrollers.add(scroller)
+        }
+        for (const scroller of activeScrollers) ensureScrollFollower(scroller)
+        for (const [scroller, follower] of [...scrollFollowers]) {
+          const connected = scroller.isConnected !== false
+          if (connected && activeScrollers.has(scroller)) follower.setActive(true)
+          else if (!connected || scrollersWithRoots.has(scroller)) follower.setActive(false, true)
+          else follower.setActive(false)
+        }
+      }
+
+      function disposeScrollFollowers() {
+        for (const follower of [...scrollFollowers.values()]) follower.dispose()
+        scrollFollowers.clear()
+      }
+
+      function wakeScrollFollowers() {
+        for (const follower of scrollFollowers.values()) follower.wake()
       }
 
       function handleMutations(records) {
@@ -4011,13 +4170,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const candidates = new Set()
         const removedBlocks = new Set()
         const visibilityTargets = new Set()
+        let rootsRemoved = false
+        let streamContentChanged = false
         for (const record of records) {
           if (record.type === 'attributes') {
             if (record.attributeName === 'data-streaming') {
               if (matches(record.target, STREAM_ROOT_SELECTOR)) newRoots.add(record.target)
               else if (knownRoots.has(record.target)) settledRoots.add(record.target)
             } else if (record.attributeName === 'hidden'
-              || record.attributeName === 'data-dshcl-hidden') {
+              || record.attributeName === 'data-dshcl-hidden'
+              || record.attributeName === 'data-dshcl-variant-hidden') {
               if (record.target?.nodeType === 1) visibilityTargets.add(record.target)
             }
             continue
@@ -4039,6 +4201,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
           for (const node of record.removedNodes ?? []) {
             for (const block of blocksInNode(node)) removedBlocks.add(block)
+            if (rootsInNode(node).length > 0) rootsRemoved = true
           }
         }
         for (const block of removedBlocks) {
@@ -4082,13 +4245,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             continue
           }
           processBlock(block)
+          streamContentChanged = true
         }
         for (const root of settledRoots) {
           if (typeof root.querySelectorAll !== 'function') continue
           for (const block of root.querySelectorAll(STREAM_BLOCK_SELECTOR)) {
-            maintainSettledBlock(block, true)
+            maintainSettledBlock(block)
           }
         }
+        if (newRoots.size > 0 || settledRoots.size > 0 || rootsRemoved || visibilityTargets.size > 0) {
+          syncScrollFollowers()
+        }
+        if (streamContentChanged) wakeScrollFollowers()
       }
 
       function start() {
@@ -4104,8 +4272,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           subtree: true,
           characterData: true,
           attributes: true,
-          attributeFilter: ['data-streaming', 'hidden', 'data-dshcl-hidden'],
+          attributeFilter: ['data-streaming', 'hidden', 'data-dshcl-hidden', 'data-dshcl-variant-hidden'],
         })
+        syncScrollFollowers()
       }
 
       function stop() {
@@ -4114,7 +4283,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         observer?.disconnect()
         observer = null
         clearFades()
-        clearHeightAnimations()
+        disposeScrollFollowers()
         knownRoots = new WeakSet()
         blockStates = new WeakMap()
       }
@@ -4434,6 +4603,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const height = scroller.clientHeight
           const floor = Math.max(0, scroller.scrollHeight - height)
           const viewport = scroller.getBoundingClientRect()
+          const followerFollowing = streamingScrollFollowing.get(scroller)?.() === true
           const anchors = [...root.querySelectorAll('[data-chat-anchor-key]')].filter(row => (
             row.closest('[hidden]') === null
             && (typeof row.getClientRects !== 'function' || row.getClientRects().length > 0)
@@ -4452,7 +4622,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 === (holder?.getAttribute('data-chat-group-part') ?? null)
           })
           return {
-            nearBottom: scroller.scrollTop >= floor - 25,
+            nearBottom: followerFollowing || scroller.scrollTop >= floor - 25,
             scrollTop: scroller.scrollTop,
             floor,
             anchor: anchor === null ? null : {
@@ -4475,7 +4645,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (scroller === null || scroller === undefined) continue
           if (memory.nearBottom === true) {
             const floor = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-            if (Math.abs(scroller.scrollTop - floor) > 0.5) scroller.scrollTop = floor
+            setConversationScroll(scroller, floor)
             return true
           }
           if (memory.anchor === null) return false
@@ -4498,7 +4668,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const top = anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top
           const floor = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
           const target = Math.max(0, Math.min(floor, scroller.scrollTop + top - memory.anchor.offset))
-          if (Math.abs(target - scroller.scrollTop) > 0.5) scroller.scrollTop = target
+          setConversationScroll(scroller, target)
           return true
         }
         return true
@@ -4521,7 +4691,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           const target = fraction === null
             ? Math.max(0, Math.min(floor, memory.scrollTop))
             : fraction * floor
-          if (Math.abs(scroller.scrollTop - target) > 0.5) scroller.scrollTop = target
+          setConversationScroll(scroller, target)
           return true
         }
         return false
@@ -7686,7 +7856,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const visibleBottom = Math.min(scrollerRect.bottom,
               Number.isFinite(composerTop) ? composerTop : scrollerRect.bottom)
             const delta = editorBottom - (visibleBottom - 12)
-            if (Math.abs(delta) > 0.5) scroller.scrollTop += delta
+            if (Math.abs(delta) > 0.5) scrollConversationBy(scroller, delta)
           }
           placeEditorAboveComposer()
           if (typeof requestAnimationFrame === 'function') {
@@ -12812,6 +12982,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         editorContextTarget, editorInputRequestFromContext, findInlineReplyTarget,
         findChatNodeKey, findChatUserNode,
         createStreamingTextAnimation,
+        createStreamingScrollFollower,
         uiPreferences,
       },
       __chatlikeShare: {

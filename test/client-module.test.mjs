@@ -241,8 +241,10 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(zh['settings.switchAnimation.title'], '切换动画')
   assert.equal(zh['settings.switchAnimation.description'], '在消息切换时增加淡入淡出的效果。')
   assert.equal(en['settings.streamAnimation.title'], 'Streaming animation')
+  assert.equal(en['settings.streamAnimation.description'],
+    "Fade newly streamed text in softly and smooth the conversation's scrolling as output arrives.")
   assert.equal(zh['settings.streamAnimation.title'], '流式动画')
-  assert.equal(zh['settings.streamAnimation.description'], '在模型流式输出时，让新出现的文字柔和淡入，并让换行导致的高度变化平滑过渡。')
+  assert.equal(zh['settings.streamAnimation.description'], '在模型流式输出时，让新出现的文字柔和淡入，并让消息滚动平滑跟随输出进度。')
   assert.equal(zh['settings.group.general'], '通用设置')
   assert.equal(zh['settings.group.experimental'], '实验性功能')
   assert.equal(zh['settings.editModelOverwrite.title'], '编辑模型消息后覆盖原消息')
@@ -5992,7 +5994,7 @@ test('only the visible inline editor shell may attach after replay duplicates', 
   assert.ok(attach.indexOf('shell.closest') < attach.indexOf('findInlineReplyTarget(sessionId, nodeKey)'))
 })
 
-test('streaming text fades only new chunks and animates paragraph height changes', () => {
+test('streaming text fades only new chunks and leaves text heights untouched', () => {
   let loaded
   const sandbox = {
     window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
@@ -6074,10 +6076,23 @@ test('streaming text fades only new chunks and animates paragraph height changes
       }
       this.rect = { width: 300, height: 24 }
       this.scrollHeightValue = null
+      this.clientHeightValue = 500
+      this._scrollTop = 0
       this.sheet = null
     }
     get scrollHeight() {
       return this.scrollHeightValue ?? this.rect.height
+    }
+    get clientHeight() {
+      return this.clientHeightValue
+    }
+    get scrollTop() {
+      return this._scrollTop
+    }
+    set scrollTop(value) {
+      const next = Number(value)
+      if (!Number.isFinite(next)) return
+      this._scrollTop = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, next))
     }
     append(...nodes) {
       for (const node of nodes) {
@@ -6086,6 +6101,8 @@ test('streaming text fades only new chunks and animates paragraph height changes
         this.childNodes.push(node)
       }
     }
+    addEventListener() {}
+    removeEventListener() {}
     getAttribute(name) {
       return this.attributes.has(name) ? this.attributes.get(name) : null
     }
@@ -6249,6 +6266,7 @@ test('streaming text fades only new chunks and animates paragraph height changes
   let timerId = 0
   let currentTime = 1000
   const window = {
+    Element: FakeElement,
     CSS: { highlights: registry },
     Highlight: FakeHighlight,
     MutationObserver: FakeMutationObserver,
@@ -6273,6 +6291,8 @@ test('streaming text fades only new chunks and animates paragraph height changes
     clearTimeout(id) {
       timers.delete(id)
     },
+    addEventListener() {},
+    removeEventListener() {},
   }
   const runFrame = (at) => {
     currentTime = at
@@ -6309,8 +6329,6 @@ test('streaming text fades only new chunks and animates paragraph height changes
   assert.notEqual(engine, null)
   const activeEntries = () => [...registry.entries()]
     .filter(([, highlight]) => highlight.size > 0)
-  const activeRangeCount = () => activeEntries()
-    .reduce((total, [, highlight]) => total + highlight.size, 0)
   const activeTexts = () => [...registry.values()]
     .flatMap(highlight => Array.from(highlight.ranges, range => range.toString()))
   const collapseRangesFor = (node) => {
@@ -6323,12 +6341,6 @@ test('streaming text fades only new chunks and animates paragraph height changes
       }
     }
   }
-  const drainFrames = (limit = 240) => {
-    for (let index = 0; index < limit && frames.size > 0; index += 1) {
-      currentTime += 16
-      runFrame(currentTime)
-    }
-  }
   const styleElement = head.childNodes.find(node => node.tagName === 'STYLE')
   assert.ok(styleElement)
   assert.equal((styleElement.textContent.match(/::highlight\(/g) ?? []).length, 32)
@@ -6336,6 +6348,8 @@ test('streaming text fades only new chunks and animates paragraph height changes
   assert.equal(registry.size, 32)
   assert.equal(activeEntries().length, 0, 'existing streamed text is not replayed')
   assert.equal(paragraph.style.height, '')
+  assert.equal(paragraph.style.transition, '')
+  assert.equal(paragraph.style.clipPath, '')
   assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), '')
   assert.equal(observers.length, 1)
   assert.ok(observers[0].options.attributeFilter.includes('hidden'))
@@ -6353,9 +6367,9 @@ test('streaming text fades only new chunks and animates paragraph height changes
   assert.match(firstActive[0][0], /-0$/)
   assert.deepEqual(Array.from(firstActive[0][1].ranges, range => range.toString()), [' world'])
   assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), 'rgb(17, 17, 17)')
-  assert.equal(paragraph.style.height, '24px')
-  assert.equal(paragraph.style.transition, 'none')
-  assert.equal(paragraph.style.clipPath, 'inset(0 -100px)')
+  assert.equal(paragraph.style.height, '')
+  assert.equal(paragraph.style.transition, '')
+  assert.equal(paragraph.style.clipPath, '')
   assert.equal(paragraph.style.overflow, '')
 
   runFrame(1400)
@@ -6363,12 +6377,9 @@ test('streaming text fades only new chunks and animates paragraph height changes
   assert.equal(midActive.length, 1)
   assert.match(midActive[0][0], /-18$/)
   assert.deepEqual(Array.from(midActive[0][1].ranges, range => range.toString()), [' world'])
-  const midHeight = Number.parseFloat(paragraph.style.height)
-  assert.ok(midHeight > 24 && midHeight < 48, 'height follows the spring instead of jumping')
   runFrame(1700)
   assert.equal(activeEntries().length, 0, 'the fade ends after 700ms')
   assert.equal(paragraph.style.getPropertyValue('--dshcl-stream-base'), '')
-  drainFrames()
   assert.equal(paragraph.style.height, '')
   assert.equal(paragraph.style.transition, '')
   assert.equal(paragraph.style.overflow, '')
@@ -6400,51 +6411,16 @@ test('streaming text fades only new chunks and animates paragraph height changes
   )
 
   const spawned = new FakeElement('p')
-  spawned.rect.height = 72
   spawned.append(new FakeText('New paragraph.'))
   markdown.append(spawned)
   observers[0].callback([{
     type: 'childList', target: markdown, addedNodes: [spawned], removedNodes: [],
   }])
-  assert.equal(spawned.style.height, '0px')
-  assert.equal(spawned.style.transition, 'none')
-  assert.equal(spawned.style.clipPath, 'inset(0 -100px)')
+  assert.equal(spawned.style.height, '')
+  assert.equal(spawned.style.transition, '')
+  assert.equal(spawned.style.clipPath, '')
   assert.ok([...activeEntries().flatMap(([, highlight]) => Array.from(highlight.ranges))]
     .some(range => range.toString() === 'New paragraph.'))
-  currentTime += 16
-  runFrame(currentTime)
-  const spawnedHeight = Number.parseFloat(spawned.style.height)
-  assert.ok(spawnedHeight > 0 && spawnedHeight < 72, 'new paragraphs grow from zero smoothly')
-  drainFrames()
-  assert.equal(spawned.style.height, '')
-  assert.equal(spawned.style.clipPath, '')
-
-  paragraph.rect.height = 72
-  const another = new FakeText(' more')
-  paragraph.append(another)
-  observers[0].callback([{
-    type: 'childList', target: paragraph, addedNodes: [another], removedNodes: [],
-  }])
-  assert.equal(activeRangeCount(), 1)
-  assert.equal(paragraph.style.clipPath, 'inset(0 -100px)')
-
-  paragraph.rect.height = 96
-  root.removeAttribute('data-streaming')
-  observers[0].callback([{
-    type: 'attributes', target: root, attributeName: 'data-streaming',
-  }])
-  let retargeted = false
-  for (let index = 0; index < 120; index += 1) {
-    currentTime += 16
-    runFrame(currentTime)
-    const height = Number.parseFloat(paragraph.style.height)
-    if (Number.isFinite(height) && height > 72.5) {
-      retargeted = true
-      break
-    }
-    if (paragraph.style.height === '') break
-  }
-  assert.equal(retargeted, true, 'settling retargets an active height animation')
 
   const liveRoot = new FakeElement('div')
   liveRoot.setAttribute('data-streaming', 'true')
@@ -6490,7 +6466,6 @@ test('streaming text fades only new chunks and animates paragraph height changes
   const hiddenMarkdown = new FakeElement('div')
   hiddenMarkdown.setAttribute('class', 'GRA1Wq_markdown')
   const hiddenParagraph = new FakeElement('p')
-  hiddenParagraph.rect.height = 48
   const hiddenText = new FakeText('Accumulated while hidden.')
   hiddenParagraph.append(hiddenText)
   hiddenMarkdown.append(hiddenParagraph)
@@ -6509,7 +6484,6 @@ test('streaming text fades only new chunks and animates paragraph height changes
   ])
   assert.equal(activeTexts().includes('Accumulated while hidden.'), false)
   assert.equal(hiddenParagraph.style.height, '')
-  hiddenParagraph.rect.height = 60
   const hiddenAdded = new FakeText(' Next.')
   hiddenParagraph.append(hiddenAdded)
   observers[0].callback([{
@@ -6518,40 +6492,46 @@ test('streaming text fades only new chunks and animates paragraph height changes
   assert.equal(activeTexts().includes('Accumulated while hidden. Next.'), false,
     'a revealed block is baselined instead of replaying its accumulated text')
   assert.ok(activeTexts().includes(' Next.'))
-  assert.equal(hiddenParagraph.style.height, '48px',
-    'a revealed block grows from its visible baseline')
+  assert.equal(hiddenParagraph.style.height, '')
 
-  const settleRoot = new FakeElement('div')
-  settleRoot.setAttribute('data-streaming', 'true')
-  const settleMarkdown = new FakeElement('div')
-  settleMarkdown.setAttribute('class', 'GRA1Wq_markdown')
-  const settleParagraph = new FakeElement('p')
-  settleParagraph.append(new FakeText('Math finalizes.'))
-  settleMarkdown.append(settleParagraph)
-  settleRoot.append(settleMarkdown)
-  body.append(settleRoot)
+  const scrollScroller = new FakeElement('div')
+  scrollScroller.setAttribute('data-conversation-scroll', '')
+  scrollScroller.scrollHeightValue = 1000
+  scrollScroller.scrollTop = 500
+  const scrollRoot = new FakeElement('div')
+  scrollRoot.setAttribute('data-streaming', 'true')
+  const scrollMarkdown = new FakeElement('div')
+  scrollMarkdown.setAttribute('class', 'GRA1Wq_markdown')
+  const scrollParagraph = new FakeElement('p')
+  scrollMarkdown.append(scrollParagraph)
+  scrollRoot.append(scrollMarkdown)
+  scrollScroller.append(scrollRoot)
+  body.append(scrollScroller)
   observers[0].callback([{
-    type: 'childList', target: body, addedNodes: [settleRoot], removedNodes: [],
+    type: 'childList', target: body, addedNodes: [scrollScroller], removedNodes: [],
   }])
-  settleParagraph.rect.height = 48
-  settleRoot.removeAttribute('data-streaming')
+  assert.ok(Object.getOwnPropertyDescriptor(scrollScroller, 'scrollTop'))
+  scrollScroller.scrollHeightValue = 1200
+  const scrollAdded = new FakeText('follow this')
+  scrollParagraph.append(scrollAdded)
   observers[0].callback([{
-    type: 'attributes', target: settleRoot, attributeName: 'data-streaming',
+    type: 'childList', target: scrollParagraph, addedNodes: [scrollAdded], removedNodes: [],
   }])
-  assert.equal(settleParagraph.style.height, '24px',
-    'settling animates blocks whose springs already finished')
-  assert.equal(settleParagraph.style.clipPath, 'inset(0 -100px)')
   currentTime += 16
   runFrame(currentTime)
-  const settleHeight = Number.parseFloat(settleParagraph.style.height)
-  assert.ok(settleHeight > 24 && settleHeight < 48)
-  drainFrames()
-  assert.equal(settleParagraph.style.height, '')
-  assert.equal(settleParagraph.style.clipPath, '')
+  assert.ok(scrollScroller.scrollTop > 500 && scrollScroller.scrollTop < 700,
+    'streaming content changes wake the conversation scroll follower')
+  scrollScroller.setAttribute('hidden', '')
+  observers[0].callback([{
+    type: 'attributes', target: scrollScroller, attributeName: 'hidden',
+  }])
+  assert.equal(Object.getOwnPropertyDescriptor(scrollScroller, 'scrollTop'), undefined,
+    'hiding the only streaming view stops scroll ownership immediately')
 
   preferencesValue = { streamAnimation: false }
   preferenceListener()
   assert.equal(activeEntries().length, 0)
+  assert.equal(Object.getOwnPropertyDescriptor(scrollScroller, 'scrollTop'), undefined)
   assert.equal(paragraph.style.height, '')
   assert.equal(paragraph.style.transition, '')
   assert.equal(paragraph.style.clipPath, '')
@@ -6562,4 +6542,270 @@ test('streaming text fades only new chunks and animates paragraph height changes
   engine.dispose()
   assert.equal(head.childNodes.includes(styleElement), false)
   assert.equal(registry.size, 0)
+})
+
+test('streaming scroll follows content smoothly and yields to reader scrolling', () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const createStreamingScrollFollower = plugin.__chatlikeEditor.createStreamingScrollFollower
+  assert.equal(typeof createStreamingScrollFollower, 'function')
+
+  let currentTime = 1000
+  let nextFrameId = 0
+  const frames = new Map()
+  const runFrame = (at) => {
+    currentTime = at
+    const callbacks = [...frames.values()]
+    frames.clear()
+    for (const callback of callbacks) callback(at)
+  }
+
+  class FakeScrollElement {
+    constructor() {
+      this._top = 0
+      this.scrollHeight = 1000
+      this.clientHeight = 500
+      this.isConnected = true
+      this.listeners = new Map()
+    }
+    get scrollTop() { return this._top }
+    set scrollTop(value) {
+      const next = Number(value)
+      if (!Number.isFinite(next)) return
+      this._top = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, next))
+    }
+    addEventListener(type, listener, options) {
+      const capture = typeof options === 'boolean' ? options : options?.capture === true
+      const list = this.listeners.get(type) ?? []
+      list.push({ listener, capture })
+      this.listeners.set(type, list)
+    }
+    removeEventListener(type, listener, options) {
+      const capture = typeof options === 'boolean' ? options : options?.capture === true
+      const list = this.listeners.get(type) ?? []
+      this.listeners.set(type, list.filter(record => record.listener !== listener || record.capture !== capture))
+    }
+    querySelector() { return null }
+    closest() { return null }
+  }
+  const windowListeners = new Map()
+  const addWindowListener = (type, listener, options) => {
+    const capture = typeof options === 'boolean' ? options : options?.capture === true
+    const list = windowListeners.get(type) ?? []
+    list.push({ listener, capture })
+    windowListeners.set(type, list)
+  }
+  const removeWindowListener = (type, listener, options) => {
+    const capture = typeof options === 'boolean' ? options : options?.capture === true
+    const list = windowListeners.get(type) ?? []
+    windowListeners.set(type, list.filter(record => record.listener !== listener || record.capture !== capture))
+  }
+  const windowRef = {
+    Element: FakeScrollElement,
+    performance: { now: () => currentTime },
+    requestAnimationFrame(callback) {
+      nextFrameId += 1
+      frames.set(nextFrameId, callback)
+      return nextFrameId
+    },
+    cancelAnimationFrame(id) {
+      frames.delete(id)
+    },
+    addEventListener: addWindowListener,
+    removeEventListener: removeWindowListener,
+  }
+  const scroller = new FakeScrollElement()
+  scroller.scrollTop = 500
+  const nativeTop = Object.getOwnPropertyDescriptor(FakeScrollElement.prototype, 'scrollTop')
+  assert.ok(nativeTop?.set)
+  let seenScrolls = 0
+  scroller.addEventListener('scroll', () => { seenScrolls += 1 }, { passive: true })
+  const dispatchScroll = (type = 'scroll') => {
+    const event = {
+      type,
+      target: scroller,
+      stopped: false,
+      stopImmediatePropagation() { this.stopped = true },
+      stopPropagation() { this.stopped = true },
+    }
+    for (const record of windowListeners.get(type) ?? []) {
+      if (!record.capture) continue
+      record.listener(event)
+      if (event.stopped) return event
+    }
+    for (const record of scroller.listeners.get(type) ?? []) {
+      if (record.capture) continue
+      record.listener(event)
+    }
+    return event
+  }
+  const dispatchScrollerEvent = (type, props = {}) => {
+    const event = { type, target: scroller, ...props }
+    for (const record of scroller.listeners.get(type) ?? []) {
+      if (record.capture) record.listener(event)
+    }
+  }
+  let disposed = 0
+  const controller = createStreamingScrollFollower({}, windowRef, scroller, {
+    active: true,
+    onDispose: () => { disposed += 1 },
+  })
+  assert.ok(controller)
+  assert.ok(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'))
+
+  scroller.scrollHeight = 1200
+  scroller.scrollTop = 700
+  assert.equal(scroller.scrollTop, 500, 'a host bottom jump is queued for smooth following')
+  currentTime += 16
+  runFrame(currentTime)
+  const firstStep = scroller.scrollTop
+  assert.ok(firstStep > 500 && firstStep < 520, 'follow starts from rest instead of jumping')
+  const suppressed = dispatchScroll()
+  assert.equal(suppressed.stopped, true)
+  assert.equal(seenScrolls, 0, 'follower scroll events do not look like reader movement')
+
+  for (let index = 0; index < 240 && scroller.scrollTop < 699.5; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.ok(scroller.scrollTop > 699.5)
+  for (let index = 0; index < 30 && frames.size > 0; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.equal(frames.size, 0, 'the follower stops requesting frames once it reaches the floor')
+
+  let previous = scroller.scrollTop
+  const deltas = []
+  for (let index = 0; index < 140; index += 1) {
+    scroller.scrollHeight += 2
+    controller.wake()
+    currentTime += 16
+    runFrame(currentTime)
+    const next = scroller.scrollTop
+    deltas.push(next - previous)
+    previous = next
+  }
+  const steady = deltas.slice(100)
+  const average = steady.reduce((total, delta) => total + delta, 0) / steady.length
+  assert.ok(average > 1.5 && average < 2.5, 'the follower keeps up with a steady output rate')
+  assert.ok(steady.every(delta => delta > 0.5 && delta < 3.5), 'following remains smooth, not stepped')
+
+  const beforeReader = scroller.scrollTop
+  dispatchScrollerEvent('wheel', { deltaY: -1 })
+  nativeTop.set.call(scroller, beforeReader - 200)
+  const userTop = scroller.scrollTop
+  const userScroll = dispatchScroll()
+  assert.equal(userScroll.stopped, false)
+  assert.equal(seenScrolls, 1, 'reader scroll events reach the host')
+  assert.equal(frames.size, 0, 'reader scrolling stops the follower')
+
+  const floor = scroller.scrollHeight - scroller.clientHeight
+  scroller.scrollTop = floor
+  assert.equal(scroller.scrollTop, userTop, 'a follow write during the reader gesture is deferred')
+  assert.ok(frames.size > 0, 'the deferred follow is reconciled after the reader cooldown')
+  for (let index = 0; index < 20; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.equal(scroller.scrollTop, userTop, 'a reader-scrolled viewport is not pulled back after the cooldown')
+  nativeTop.set.call(scroller, floor - 8)
+  const nearBottom = scroller.scrollTop
+  scroller.scrollTop = floor
+  assert.equal(scroller.scrollTop, nearBottom, 'returning near the bottom re-enters smooth follow')
+  assert.ok(frames.size > 0)
+  currentTime += 16
+  runFrame(currentTime)
+  assert.ok(scroller.scrollTop > nearBottom && scroller.scrollTop < floor)
+  for (let index = 0; index < 240 && scroller.scrollTop < floor - 0.5; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.ok(scroller.scrollTop > floor - 0.5)
+
+  controller.setActive(false)
+  assert.ok(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'))
+  for (let index = 0; index < 40; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.equal(disposed, 1)
+  assert.equal(Object.getOwnPropertyDescriptor(scroller, 'scrollTop'), undefined)
+  scroller.scrollTop = 200
+  assert.equal(scroller.scrollTop, 200, 'native scrolling is restored after the stream settles')
+  const seenBefore = seenScrolls
+  dispatchScroll()
+  assert.equal(seenScrolls, seenBefore + 1)
+  controller.dispose()
+  assert.equal(disposed, 1)
+
+  const markerScroller = new FakeScrollElement()
+  markerScroller.scrollTop = 500
+  let markerPresent = false
+  const markerScope = {
+    querySelector(selector) {
+      if (selector === '[data-chat-flow]') return {}
+      if (selector === '[data-chat-following-tail]') return markerPresent ? {} : null
+      return null
+    },
+  }
+  markerScroller.closest = selector => (
+    selector === '[data-conversation-session]' ? markerScope : null
+  )
+  const markerController = createStreamingScrollFollower({}, windowRef, markerScroller, {
+    active: true,
+  })
+  assert.ok(markerController)
+  markerScroller.scrollHeight = 1200
+  markerScroller.scrollTop = 700
+  assert.equal(markerScroller.scrollTop, 700, 'a non-following DSH scroll is not taken over')
+  markerPresent = true
+  markerScroller.scrollHeight = 1400
+  nativeTop.set.call(markerScroller, 300)
+  markerScroller.scrollTop = 900
+  assert.equal(markerScroller.scrollTop, 300, 'DSH follow intent enables smooth capture')
+  assert.ok(frames.size > 0)
+  currentTime += 16
+  runFrame(currentTime)
+  assert.ok(markerScroller.scrollTop > 300 && markerScroller.scrollTop < 900)
+  for (let index = 0; index < 240 && markerScroller.scrollTop < 899.5; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  for (let index = 0; index < 30 && frames.size > 0; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.equal(frames.size, 0)
+  for (const record of markerScroller.listeners.get('pointerdown') ?? []) {
+    if (record.capture) record.listener({ type: 'pointerdown', target: markerScroller })
+  }
+  markerScroller.scrollHeight += 300
+  const markerFloor = markerScroller.scrollHeight - markerScroller.clientHeight
+  const beforeDeferred = markerScroller.scrollTop
+  markerScroller.scrollTop = markerFloor
+  assert.equal(markerScroller.scrollTop, beforeDeferred, 'a tap defers the host follow')
+  assert.ok(frames.size > 0)
+  for (let index = 0; index < 40; index += 1) {
+    currentTime += 16
+    runFrame(currentTime)
+  }
+  assert.ok(markerScroller.scrollTop > beforeDeferred,
+    'the deferred follow resumes after the reader cooldown')
+  assert.ok(markerScroller.scrollTop < markerFloor,
+    'the deferred follow starts smoothly instead of snapping')
+  const stoppedTop = markerScroller.scrollTop
+  markerPresent = false
+  currentTime += 16
+  runFrame(currentTime)
+  assert.equal(markerScroller.scrollTop, stoppedTop,
+    'losing DSH follow intent stops the active follower')
+  assert.equal(frames.size, 0)
+  markerController.dispose()
 })
