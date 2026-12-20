@@ -528,6 +528,203 @@ export function zeroUsageLike(sample) {
   }
 }
 
+const REPLAY_USAGE_OPTIONAL_FIELDS = ['cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens']
+
+function isReplayUsageCount(value) {
+  return Number.isSafeInteger(value) && value >= 0
+}
+
+function lastReplayStreamUsage(stream) {
+  if (!Array.isArray(stream)) return undefined
+  for (let index = stream.length - 1; index >= 0; index -= 1) {
+    const usage = stream[index]?.usage
+    if (usage !== undefined) return usage
+  }
+  return undefined
+}
+
+/**
+ * Recover the provider sample for one original assistant step. A branch replay
+ * stores a whole-turn accounting sample on its closing reply and zeroes the
+ * earlier replies, so follow the replay pointer back to the native step before
+ * using its usage. Passing a synthetic whole-turn sample off as one request
+ * makes token-meter's context pressure sample the sum of every step.
+ */
+function sourceAssistantUsage(index, seq) {
+  const seen = new Set()
+  let currentSeq = seq
+  for (let depth = 0; depth < 16; depth += 1) {
+    if (!Number.isSafeInteger(currentSeq) || seen.has(currentSeq)) return undefined
+    seen.add(currentSeq)
+    const event = index.bySeq.get(currentSeq)
+    if (event?.type !== 'assistant/message') return undefined
+    const originalSeq = event.data?.message?.source?.branchReplayOriginalSeq
+    if (Number.isSafeInteger(originalSeq)) {
+      currentSeq = originalSeq
+      continue
+    }
+    return event.data?.usage ?? lastReplayStreamUsage(event.data?.stream)
+  }
+  return undefined
+}
+
+function replayUsageSample(usage, target) {
+  if (usage === null || typeof usage !== 'object') return undefined
+  if (!isReplayUsageCount(usage.inputTokens)
+    || !isReplayUsageCount(usage.outputTokens)
+    || !isReplayUsageCount(usage.totalTokens)) {
+    return undefined
+  }
+  const sample = {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    totalTokens: usage.totalTokens,
+  }
+  for (const key of REPLAY_USAGE_OPTIONAL_FIELDS) {
+    if (target[key] === undefined) continue
+    if (!isReplayUsageCount(usage[key])) return undefined
+    sample[key] = usage[key]
+  }
+  return sample
+}
+
+function splitReplayUsage(total, count) {
+  const base = Math.floor(total / count)
+  const remainder = total % count
+  return Array.from({ length: count }, (_, index) => base + (index < remainder ? 1 : 0))
+}
+
+function assignAggregateReplayUsage(group, source, target) {
+  for (const write of group) {
+    if (write.replayOf === source.assistantSeq) write.data.usage = structuredClone(target)
+    else write.data.usage = zeroUsageLike(target)
+  }
+}
+
+/**
+ * Restore per-step provider usage on replayed assistant messages.
+ *
+ * `buildReplayWrites` copies every surface assistant step of a turn, while the
+ * branch record stores only DSH's whole-turn summary. The old assignment put
+ * that whole-turn sum on the closing reply and zeroed the earlier steps, so
+ * token-meter treated the sum as one request and context occupancy jumped by
+ * the complete turn. Keep the closing reply's real final-step sample and move
+ * any failed-attempt residual to earlier steps, preserving DSH's total usage
+ * without making the closing sample cumulative.
+ */
+export function applyReplayUsage(writes, index, sourceMeta) {
+  if (!Array.isArray(writes) || !Array.isArray(sourceMeta)) return
+  const sources = new Map(sourceMeta.map(source => [source.sourceTurn, source]))
+  const groups = new Map()
+  for (const write of writes) {
+    if (write?.type !== 'assistant/message' || typeof write.replayOf !== 'number') continue
+    const source = sources.get(index.turnOf.get(write.replayOf))
+    if (source === undefined) continue
+    let group = groups.get(source)
+    if (group === undefined) {
+      group = []
+      groups.set(source, group)
+    }
+    group.push(write)
+  }
+  for (const [source, group] of groups) {
+    const target = messageUsageFromSummary(source.branch2.usage)
+    if (target === undefined) {
+      for (const write of group) delete write.data.usage
+      continue
+    }
+    if (source.virtual === true) {
+      assignAggregateReplayUsage(group, source, target)
+      continue
+    }
+    const samples = group.map(write => replayUsageSample(
+      sourceAssistantUsage(index, write.replayOf), target,
+    ))
+    if (samples.some(sample => sample === undefined)) {
+      assignAggregateReplayUsage(group, source, target)
+      continue
+    }
+    const sum = key => samples.reduce((total, sample) => total + (sample[key] ?? 0), 0)
+    const targetKnown = target.inputTokens + target.outputTokens
+      + (target.cacheReadTokens ?? 0) + (target.cacheWriteTokens ?? 0)
+    const targetUnknown = target.totalTokens - targetKnown
+    let baseUnknown = 0
+    let valid = targetUnknown >= 0
+    for (const sample of samples) {
+      const known = sample.inputTokens + sample.outputTokens
+        + (sample.cacheReadTokens ?? 0) + (sample.cacheWriteTokens ?? 0)
+      const unknown = sample.totalTokens - known
+      if (!Number.isSafeInteger(unknown) || unknown < 0) {
+        valid = false
+        break
+      }
+      baseUnknown += unknown
+    }
+    const residual = {
+      inputTokens: target.inputTokens - sum('inputTokens'),
+      outputTokens: target.outputTokens - sum('outputTokens'),
+      cacheReadTokens: target.cacheReadTokens === undefined
+        ? 0 : target.cacheReadTokens - sum('cacheReadTokens'),
+      cacheWriteTokens: target.cacheWriteTokens === undefined
+        ? 0 : target.cacheWriteTokens - sum('cacheWriteTokens'),
+      reasoningTokens: target.reasoningTokens === undefined
+        ? 0 : target.reasoningTokens - sum('reasoningTokens'),
+      unknown: targetUnknown - baseUnknown,
+    }
+    if (!valid || Object.values(residual).some(value => !Number.isSafeInteger(value) || value < 0)) {
+      assignAggregateReplayUsage(group, source, target)
+      continue
+    }
+    if (Object.values(residual).every(value => value === 0)) {
+      for (let index = 0; index < group.length; index += 1) {
+        group[index].data.usage = structuredClone(samples[index])
+      }
+      continue
+    }
+    const closing = group.find(write => write.replayOf === source.assistantSeq)
+    const recipients = closing === undefined ? [] : group.filter(write => write !== closing)
+    if (target.reasoningTokens !== undefined || recipients.length === 0) {
+      assignAggregateReplayUsage(group, source, target)
+      continue
+    }
+    const shares = {
+      inputTokens: splitReplayUsage(residual.inputTokens, recipients.length),
+      outputTokens: splitReplayUsage(residual.outputTokens, recipients.length),
+      cacheReadTokens: splitReplayUsage(residual.cacheReadTokens, recipients.length),
+      cacheWriteTokens: splitReplayUsage(residual.cacheWriteTokens, recipients.length),
+      unknown: splitReplayUsage(residual.unknown, recipients.length),
+    }
+    const recipientIndex = new Map(recipients.map((write, index) => [write, index]))
+    for (let index = 0; index < group.length; index += 1) {
+      const write = group[index]
+      const sample = samples[index]
+      const recipient = recipientIndex.get(write)
+      if (recipient === undefined) {
+        write.data.usage = structuredClone(sample)
+        continue
+      }
+      const known = sample.inputTokens + sample.outputTokens
+        + (sample.cacheReadTokens ?? 0) + (sample.cacheWriteTokens ?? 0)
+      const sampleUnknown = sample.totalTokens - known
+      const next = {
+        inputTokens: sample.inputTokens + shares.inputTokens[recipient],
+        outputTokens: sample.outputTokens + shares.outputTokens[recipient],
+        totalTokens: 0,
+      }
+      if (target.cacheReadTokens !== undefined) {
+        next.cacheReadTokens = (sample.cacheReadTokens ?? 0) + shares.cacheReadTokens[recipient]
+      }
+      if (target.cacheWriteTokens !== undefined) {
+        next.cacheWriteTokens = (sample.cacheWriteTokens ?? 0) + shares.cacheWriteTokens[recipient]
+      }
+      next.totalTokens = next.inputTokens + next.outputTokens
+        + (next.cacheReadTokens ?? 0) + (next.cacheWriteTokens ?? 0)
+        + sampleUnknown + shares.unknown[recipient]
+      write.data.usage = next
+    }
+  }
+}
+
 function createHostRuntime(ctx) {
   let readyPromise
   return {
@@ -2072,20 +2269,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       }
       replaceAnswerWrite(answerWrite, branch2)
     }
-    for (const write of writes) {
-      if (write.type !== 'assistant/message' || typeof write.replayOf !== 'number') continue
-      const sourceTurn = index.turnOf.get(write.replayOf)
-      const source = sourceMeta.find(candidate => candidate.sourceTurn === sourceTurn)
-      if (source === undefined) continue
-      const sample = messageUsageFromSummary(source.branch2.usage)
-      if (sample === undefined) {
-        delete write.data.usage
-      } else if (write.replayOf === source.assistantSeq) {
-        write.data.usage = sample
-      } else {
-        write.data.usage = zeroUsageLike(sample)
-      }
-    }
+    applyReplayUsage(writes, index, sourceMeta)
     const copiedSources = new Set(writes
       .filter(write => typeof write.replayOf === 'number')
       .map(write => write.replayOf))

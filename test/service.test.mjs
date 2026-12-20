@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Config, apply } from '../index.js'
+import { Config, apply, applyReplayUsage, zeroUsageLike } from '../index.js'
 import {
   OPERATION_RECORD_TYPE,
   OPERATION_VERSION,
@@ -106,6 +106,77 @@ function fixtureEventsWithTail() {
     }, { surfaceOp: 'append' }),
     event(17, 'step/end', { turn: 3, step: 1 }),
     event(18, 'turn/end', { turn: 3, reason: { kind: 'completed' } }),
+  ]
+}
+
+const MULTI_STEP_USAGE = {
+  first: {
+    inputTokens: 100, outputTokens: 10, cacheReadTokens: 1000, cacheWriteTokens: 0, totalTokens: 1110,
+  },
+  second: {
+    inputTokens: 50, outputTokens: 20, cacheReadTokens: 2000, cacheWriteTokens: 0, totalTokens: 2070,
+  },
+}
+
+function fixtureEventsWithMultiStepUsage() {
+  return [
+    event(0, 'turn/start', { turn: 1 }),
+    event(1, 'step/start', { turn: 1, step: 1 }),
+    event(2, 'user/message', {
+      id: 'u1',
+      role: 'user',
+      content: [{ type: 'text', text: 'first prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(3, 'assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'a1',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'first answer' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' }),
+    event(4, 'step/end', { turn: 1, step: 1 }),
+    event(5, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    event(6, 'turn/start', { turn: 2 }),
+    event(7, 'step/start', { turn: 2, step: 1 }),
+    event(8, 'user/message', {
+      id: 'u2',
+      role: 'user',
+      content: [{ type: 'text', text: 'second prompt' }],
+      source: { kind: 'user' },
+    }, { surfaceOp: 'append' }),
+    event(9, 'assistant/message', {
+      turn: 2,
+      step: 1,
+      message: {
+        id: 'a2-step',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'intermediate step' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+      usage: MULTI_STEP_USAGE.first,
+    }, { surfaceOp: 'append' }),
+    event(10, 'step/end', { turn: 2, step: 1 }),
+    event(11, 'step/start', { turn: 2, step: 2 }),
+    event(12, 'assistant/message', {
+      turn: 2,
+      step: 2,
+      message: {
+        id: 'a2',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'second answer' }],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      stream: [],
+      usage: MULTI_STEP_USAGE.second,
+    }, { surfaceOp: 'append' }),
+    event(13, 'step/end', { turn: 2, step: 2 }),
+    event(14, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
   ]
 }
 
@@ -1669,6 +1740,205 @@ test('path switching falls back cleanly when a shadow-price claim is rejected', 
   assert.equal(result.json.state.messages.u1.text, 'edited first prompt')
   assert.equal(harness.sourceSession.events.some(item => item.type === 'compaction/prune'), false)
   assert.ok(harness.warnings.some(warning => warning.includes('surface shadow price')))
+})
+
+test('replayed assistant steps keep their own provider usage samples', () => {
+  const first = {
+    inputTokens: 100, outputTokens: 10, cacheReadTokens: 1000, cacheWriteTokens: 0, totalTokens: 1110,
+  }
+  const second = {
+    inputTokens: 50, outputTokens: 20, cacheReadTokens: 2000, cacheWriteTokens: 0, totalTokens: 2070,
+  }
+  const summary = {
+    uncachedInputTokens: 150,
+    outputTokens: 30,
+    cacheReadTokens: 3000,
+    cacheWriteTokens: 0,
+    totalTokens: 3180,
+  }
+  const assistant = (seq, step, usage) => event(seq, 'assistant/message', {
+    turn: 1,
+    step,
+    message: {
+      id: `a-${seq}`,
+      role: 'assistant',
+      content: [{ type: 'text', text: 'step' }],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+    usage,
+  }, { surfaceOp: 'append' })
+  const events = [
+    event(0, 'turn/start', { turn: 1 }),
+    event(1, 'step/start', { turn: 1, step: 1 }),
+    assistant(2, 1, first),
+    event(3, 'step/end', { turn: 1, step: 1 }),
+    event(4, 'step/start', { turn: 1, step: 2 }),
+    assistant(5, 2, second),
+    event(6, 'step/end', { turn: 1, step: 2 }),
+    event(7, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+  ]
+  const writes = [
+    { type: 'assistant/message', replayOf: 2, data: { usage: undefined } },
+    { type: 'assistant/message', replayOf: 5, data: {} },
+  ]
+  applyReplayUsage(writes, indexEvents(events), [{
+    sourceTurn: 1,
+    assistantSeq: 5,
+    branch2: { usage: summary },
+  }])
+  assert.deepEqual(writes[0].data.usage, first)
+  assert.deepEqual(writes[1].data.usage, second)
+})
+
+test('failed replay attempts stay on earlier steps instead of the closing reply', () => {
+  const first = {
+    inputTokens: 100, outputTokens: 10, cacheReadTokens: 100, cacheWriteTokens: 0, totalTokens: 210,
+  }
+  const second = {
+    inputTokens: 50, outputTokens: 5, cacheReadTokens: 200, cacheWriteTokens: 0, totalTokens: 255,
+  }
+  const failed = {
+    inputTokens: 30, outputTokens: 5, cacheReadTokens: 50, cacheWriteTokens: 0, totalTokens: 85,
+  }
+  const summary = {
+    uncachedInputTokens: first.inputTokens + second.inputTokens + failed.inputTokens,
+    outputTokens: first.outputTokens + second.outputTokens + failed.outputTokens,
+    cacheReadTokens: first.cacheReadTokens + second.cacheReadTokens + failed.cacheReadTokens,
+    cacheWriteTokens: 0,
+    totalTokens: first.totalTokens + second.totalTokens + failed.totalTokens,
+  }
+  const assistant = (seq, step, usage) => event(seq, 'assistant/message', {
+    turn: 1,
+    step,
+    message: {
+      id: `a-${seq}`,
+      role: 'assistant',
+      content: [{ type: 'text', text: 'step' }],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+    usage,
+  }, { surfaceOp: 'append' })
+  const events = [
+    event(0, 'turn/start', { turn: 1 }),
+    event(1, 'step/start', { turn: 1, step: 1 }),
+    assistant(2, 1, first),
+    event(3, 'step/end', { turn: 1, step: 1 }),
+    event(4, 'step/start', { turn: 1, step: 2 }),
+    assistant(5, 2, second),
+    event(6, 'step/end', { turn: 1, step: 2 }),
+    event(7, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+  ]
+  const writes = [
+    { type: 'assistant/message', replayOf: 2, data: {} },
+    { type: 'assistant/message', replayOf: 5, data: {} },
+  ]
+  applyReplayUsage(writes, indexEvents(events), [{
+    sourceTurn: 1,
+    assistantSeq: 5,
+    branch2: { usage: summary },
+  }])
+  assert.deepEqual(writes[0].data.usage, {
+    inputTokens: first.inputTokens + failed.inputTokens,
+    outputTokens: first.outputTokens + failed.outputTokens,
+    cacheReadTokens: first.cacheReadTokens + failed.cacheReadTokens,
+    cacheWriteTokens: 0,
+    totalTokens: first.totalTokens + failed.totalTokens,
+  })
+  assert.deepEqual(writes[1].data.usage, second)
+})
+
+test('replayed source usage follows native branch replay pointers', () => {
+  const native = {
+    inputTokens: 40, outputTokens: 8, cacheReadTokens: 300, cacheWriteTokens: 0, totalTokens: 348,
+  }
+  const summary = {
+    uncachedInputTokens: 40, outputTokens: 8, cacheReadTokens: 300, cacheWriteTokens: 0, totalTokens: 348,
+  }
+  const nativeEvent = event(2, 'assistant/message', {
+    turn: 1, step: 1,
+    message: {
+      id: 'native',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'answer' }],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+    usage: native,
+  })
+  const replayedEvent = event(9, 'assistant/message', {
+    turn: 1, step: 1,
+    message: {
+      id: 'copy',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'answer' }],
+      source: { kind: 'model', provider: 'p', model: 'm', branchReplayOriginalSeq: 2 },
+    },
+    stream: [],
+    usage: zeroUsageLike(native),
+  })
+  const index = {
+    bySeq: new Map([[nativeEvent.seq, nativeEvent], [replayedEvent.seq, replayedEvent]]),
+    turnOf: new Map([[replayedEvent.seq, 1]]),
+  }
+  const writes = [{ type: 'assistant/message', replayOf: 9, data: {} }]
+  applyReplayUsage(writes, index, [{
+    sourceTurn: 1,
+    assistantSeq: 9,
+    branch2: { usage: summary },
+  }])
+  assert.deepEqual(writes[0].data.usage, native)
+})
+
+test('a path switch keeps per-step usage on replayed assistant steps', async () => {
+  const harness = createHarness({ events: fixtureEventsWithMultiStepUsage() })
+  const initial = await getState(harness, 's1')
+  assert.equal(initial.status, 200)
+  const summary = {
+    uncachedInputTokens: MULTI_STEP_USAGE.first.inputTokens + MULTI_STEP_USAGE.second.inputTokens,
+    outputTokens: MULTI_STEP_USAGE.first.outputTokens + MULTI_STEP_USAGE.second.outputTokens,
+    cacheReadTokens: MULTI_STEP_USAGE.first.cacheReadTokens + MULTI_STEP_USAGE.second.cacheReadTokens,
+    cacheWriteTokens: 0,
+    totalTokens: MULTI_STEP_USAGE.first.totalTokens + MULTI_STEP_USAGE.second.totalTokens,
+  }
+  const record = harness.records.get('s1:8')
+  assert.ok(record)
+  const withUsage = structuredClone(record)
+  activeBranch2Of(activeBranch1Of(withUsage)).usage = summary
+  harness.records.set(record.id, withUsage)
+
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  const back = await post(harness, 'branch2', {
+    sessionId: 's1', messageId: 'a2', index: 1,
+  })
+  assert.equal(back.status, 200)
+
+  const replayed = harness.sourceSession.events.filter(event => (
+    event.type === 'assistant/message'
+    && event.data?.message?.source?.branchReplayBy === 'dsh-chatlike'
+    && [9, 12].includes(event.data?.message?.source?.branchReplayOriginalSeq)
+  ))
+  const firstStep = replayed
+    .filter(event => event.data.message.source.branchReplayOriginalSeq === 9)
+    .at(-1)
+  const closingStep = replayed
+    .filter(event => event.data.message.source.branchReplayOriginalSeq === 12)
+    .at(-1)
+  assert.ok(firstStep)
+  assert.ok(closingStep)
+  assert.deepEqual(firstStep.data.usage, MULTI_STEP_USAGE.first)
+  assert.deepEqual(closingStep.data.usage, MULTI_STEP_USAGE.second)
+  assert.equal(firstStep.data.usage.inputTokens + closingStep.data.usage.inputTokens, summary.uncachedInputTokens)
+  assert.equal(firstStep.data.usage.outputTokens + closingStep.data.usage.outputTokens, summary.outputTokens)
+  assert.equal(
+    firstStep.data.usage.cacheReadTokens + closingStep.data.usage.cacheReadTokens,
+    summary.cacheReadTokens,
+  )
+  assert.equal(firstStep.data.usage.totalTokens + closingStep.data.usage.totalTokens, summary.totalTokens)
 })
 
 test('editing an assistant reply creates branch2 under the active branch1', async () => {

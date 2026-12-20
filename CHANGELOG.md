@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### 中文
+- **修复分支编辑、切换后 DSH 上下文占用虚高。** 每次替换会话 surface 前按 DSH 的 shadow-price 协议写入 `compaction/prune` 计量事件，让 token-meter 的上下文占用投影扣除被替换的旧路径；宿主不支持该事件时跳过计量并继续替换。
+- **修复重放回合把整回合 token 用量当成一次请求造成的上下文突增。** 重放回答优先按原回合每个 assistant 步骤恢复用量，最终回答保留最后一次请求的样本；可分摊的失败尝试差额移到较早步骤，避免整回合累计值被当作一次请求采样上下文占用。
+
+### English
+- **Fix inflated DSH context occupancy after branch edits and switches.** Each session surface replacement is now preceded by a DSH shadow-price `compaction/prune` metering event so token-meter's context occupancy projection subtracts the old path; hosts without that event skip the metering and keep the replacement.
+- **Fix context jumps caused by treating a replayed turn's whole-turn token usage as one request.** Replayed replies now restore usage per original assistant step so the closing answer retains its final request sample; allocatable failed-attempt residuals move to earlier steps instead of sampling the whole-turn total for context occupancy.
+
 ## 1.4.4 — 2026-12-20
 
 ### 中文
