@@ -3407,6 +3407,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           scheduleFrame()
           return
         }
+        if (!bottomDirected && following && followIntent() === true) {
+          // While DSH still reports follow intent, an intermediate non-bottom
+          // write is a layout adjustment (for example closing rows). Keep
+          // owning the smooth position instead of flashing that snapshot.
+          scheduleFrame()
+          return
+        }
         clearDeferred()
         if (following) stopFollowing()
         else if (frame !== null) cancelFrame()

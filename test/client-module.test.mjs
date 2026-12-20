@@ -6651,6 +6651,16 @@ test('streaming scroll follows content smoothly and yields to reader scrolling',
       if (record.capture) record.listener(event)
     }
   }
+  const mainFollowScope = {
+    querySelector(selector) {
+      if (selector === '[data-chat-flow]') return {}
+      if (selector === '[data-chat-following-tail]') return {}
+      return null
+    },
+  }
+  scroller.closest = selector => (
+    selector === '[data-conversation-session]' ? mainFollowScope : null
+  )
   let disposed = 0
   const controller = createStreamingScrollFollower({}, windowRef, scroller, {
     active: true,
@@ -6696,6 +6706,25 @@ test('streaming scroll follows content smoothly and yields to reader scrolling',
   const average = steady.reduce((total, delta) => total + delta, 0) / steady.length
   assert.ok(average > 1.5 && average < 2.5, 'the follower keeps up with a steady output rate')
   assert.ok(steady.every(delta => delta > 0.5 && delta < 3.5), 'following remains smooth, not stepped')
+
+  const beforeHostClose = scroller.scrollTop
+  scroller.scrollTop = beforeHostClose - 160
+  scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight
+  assert.equal(scroller.scrollTop, beforeHostClose,
+    'an intermediate non-bottom host write is not flashed while DSH keeps following')
+  assert.ok(frames.size > 0)
+  currentTime += 16
+  runFrame(currentTime)
+  assert.ok(scroller.scrollTop > beforeHostClose,
+    'smooth following continues after the intermediate host write')
+
+  const beforeIgnoredTarget = scroller.scrollTop
+  scroller.scrollTop = beforeIgnoredTarget - 120
+  assert.equal(scroller.scrollTop, beforeIgnoredTarget,
+    'a non-bottom host adjustment is ignored while DSH reports follow intent')
+  currentTime += 16
+  runFrame(currentTime)
+  assert.ok(scroller.scrollTop >= beforeIgnoredTarget)
 
   const beforeReader = scroller.scrollTop
   dispatchScrollerEvent('wheel', { deltaY: -1 })
@@ -6814,4 +6843,31 @@ test('streaming scroll follows content smoothly and yields to reader scrolling',
   assert.equal(markerScroller.scrollTop, stoppedTop,
     'losing DSH follow intent stops the active follower')
   markerController.dispose()
+
+  const soloScroller = new FakeScrollElement()
+  soloScroller.scrollTop = 500
+  let soloFollows = true
+  const soloScope = {
+    querySelector(selector) {
+      if (selector === '[data-chat-flow]') return {}
+      if (selector === '[data-chat-following-tail]') return soloFollows ? {} : null
+      return null
+    },
+  }
+  soloScroller.closest = selector => (
+    selector === '[data-conversation-session]' ? soloScope : null
+  )
+  const soloController = createStreamingScrollFollower({}, windowRef, soloScroller, {
+    active: true,
+  })
+  assert.ok(soloController)
+  soloScroller.scrollHeight = 1200
+  soloScroller.scrollTop = 700
+  assert.equal(soloScroller.scrollTop, 500)
+  soloFollows = false
+  soloScroller.scrollTop = 300
+  assert.equal(soloScroller.scrollTop, 300,
+    'a host position outside follow intent is applied immediately')
+  assert.equal(frames.size, 0)
+  soloController.dispose()
 })
