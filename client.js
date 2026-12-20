@@ -2822,6 +2822,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     }
 
     const GENERATION_POLL_MS = 700
+    const GENERATION_SETTLE_POLL_MS = 100
+    const GENERATION_SETTLE_WINDOW_MS = 3000
     const CONTINUATION_PROGRESS_POLL_MS = 100
     const SWITCH_FADE_OUT_MS = 80
     const SWITCH_FADE_IN_MS = 140
@@ -3159,6 +3161,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       let loadPromise = null
       let pollActive = false
       let pollTimer = null
+      let wakeGenerationPoll = null
+      let generationFastUntil = 0
       let finalizingScrollMemory = null
       let finalizingScrollTimer = null
       let finalizingScrollTimerIsFrame = false
@@ -3695,65 +3699,102 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (snapshot.generation?.pending !== true) return
         pollActive = true
         startContinuationProgressSource()
+        let ticking = false
         const tick = async () => {
           if (disposed) {
             pollActive = false
+            pollTimer = null
+            wakeGenerationPoll = null
             return
           }
-          if (snapshot.generation?.continuation === true && snapshot.generation?.finalizing !== true) {
-            try {
-              const progress = await requestJson(
-                `/continue-progress?sessionId=${encodeURIComponent(sessionId)}`,
-              )
-              if (disposed) {
-                pollActive = false
-                return
-              }
-              const generation = snapshot.generation
-              if (progress?.pending === true
-                && progress.startedAt === generation?.startedAt
-                && progress.targetMessageId === generation?.targetMessageId
-                && progress.stream !== null && typeof progress.stream === 'object') {
-                const stream = {
-                  text: typeof progress.stream.text === 'string' ? progress.stream.text : '',
-                  reasoning: progress.stream.reasoning === true,
-                }
-                setContinuationStream(stream)
-                if (generation.stream?.text !== stream.text
-                  || generation.stream?.reasoning !== stream.reasoning) {
-                  // Stream consumers subscribe to the batched continuation
-                  // stream hook. Keep the snapshot readable without waking every
-                  // controller subscriber (including all mounted old versions)
-                  // on each 100ms progress tick.
-                  snapshot = { ...snapshot, generation: { ...generation, stream } }
-                }
-                if (progress.finalizing !== true) {
-                  pollTimer = setTimeout(() => { void tick() }, CONTINUATION_PROGRESS_POLL_MS)
+          if (ticking) return
+          ticking = true
+          pollTimer = null
+          try {
+            if (snapshot.generation?.continuation === true && snapshot.generation?.finalizing !== true) {
+              try {
+                const progress = await requestJson(
+                  `/continue-progress?sessionId=${encodeURIComponent(sessionId)}`,
+                )
+                if (disposed) {
+                  pollActive = false
+                  pollTimer = null
+                  wakeGenerationPoll = null
                   return
                 }
+                const generation = snapshot.generation
+                if (progress?.pending === true
+                  && progress.startedAt === generation?.startedAt
+                  && progress.targetMessageId === generation?.targetMessageId
+                  && progress.stream !== null && typeof progress.stream === 'object') {
+                  const stream = {
+                    text: typeof progress.stream.text === 'string' ? progress.stream.text : '',
+                    reasoning: progress.stream.reasoning === true,
+                  }
+                  setContinuationStream(stream)
+                  if (generation.stream?.text !== stream.text
+                    || generation.stream?.reasoning !== stream.reasoning) {
+                    // Stream consumers subscribe to the batched continuation
+                    // stream hook. Keep the snapshot readable without waking every
+                    // controller subscriber (including all mounted old versions)
+                    // on each 100ms progress tick.
+                    snapshot = { ...snapshot, generation: { ...generation, stream } }
+                  }
+                  if (progress.finalizing !== true) {
+                    pollTimer = setTimeout(() => { void tick() }, CONTINUATION_PROGRESS_POLL_MS)
+                    return
+                  }
+                }
+              } catch {
+                // The full state read below is the authoritative fallback.
               }
-            } catch {
-              // The full state read below is the authoritative fallback.
             }
+            await load(true)
+            if (disposed) {
+              pollActive = false
+              pollTimer = null
+              wakeGenerationPoll = null
+              return
+            }
+            if (snapshot.generation?.pending !== true) {
+              pollActive = false
+              pollTimer = null
+              wakeGenerationPoll = null
+              generationFastUntil = 0
+              drainWaiters()
+              return
+            }
+            const delay = snapshot.generation?.finalizing === true ? 40
+              : snapshot.generation?.continuation === true ? CONTINUATION_PROGRESS_POLL_MS
+                : Date.now() < generationFastUntil ? GENERATION_SETTLE_POLL_MS
+                : GENERATION_POLL_MS
+            pollTimer = setTimeout(() => { void tick() }, delay)
+          } finally {
+            ticking = false
           }
-          await load(true)
-          if (disposed) {
-            pollActive = false
-            return
-          }
-          if (snapshot.generation?.pending !== true) {
-            pollActive = false
-            pollTimer = null
-            drainWaiters()
-            return
-          }
-          const delay = snapshot.generation?.finalizing === true ? 40
-            : snapshot.generation?.continuation === true ? CONTINUATION_PROGRESS_POLL_MS
-              : GENERATION_POLL_MS
-          pollTimer = setTimeout(() => { void tick() }, delay)
         }
+        const wake = () => {
+          if (disposed || !pollActive || ticking) return
+          if (pollTimer !== null) clearTimeout(pollTimer)
+          pollTimer = setTimeout(() => { void tick() }, 0)
+        }
+        wakeGenerationPoll = wake
         pollTimer = setTimeout(() => { void tick() }, snapshot.generation?.continuation === true
-          ? CONTINUATION_PROGRESS_POLL_MS : GENERATION_POLL_MS)
+          ? CONTINUATION_PROGRESS_POLL_MS
+          : Date.now() < generationFastUntil ? GENERATION_SETTLE_POLL_MS
+            : GENERATION_POLL_MS)
+      }
+
+      function accelerateGenerationSettlement() {
+        if (disposed) return
+        const generation = snapshot.generation
+        if (generation?.pending !== true || generation.mode !== 'native') return
+        // DSH reports running=false when the stream ends, but the plugin's
+        // native finalize can still be committing the branch record. Wake the
+        // poll now and check closely for that short settlement tail.
+        generationFastUntil = Date.now() + GENERATION_SETTLE_WINDOW_MS
+        if (!pollActive) startGenerationPolling()
+        wakeGenerationPoll?.()
       }
 
       function drainWaiters() {
@@ -4085,6 +4126,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (pollTimer !== null) clearTimeout(pollTimer)
         pollTimer = null
         pollActive = false
+        wakeGenerationPoll = null
+        generationFastUntil = 0
         if (finalizingScrollTimer !== null) {
           if (finalizingScrollTimerIsFrame === true && typeof cancelAnimationFrame === 'function') {
             cancelAnimationFrame(finalizingScrollTimer)
@@ -4115,6 +4158,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         load,
         ensureLoaded,
         finishBranchReveal,
+        accelerateGenerationSettlement,
         applyEdit,
         selectBranch1,
         selectBranch2,
@@ -7625,6 +7669,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       useEffect(() => {
         void controller.load(true)
       }, [controller, running])
+
+      useEffect(() => {
+        if (running === false && state.generation?.pending === true
+          && state.generation?.mode === 'native') {
+          controller.accelerateGenerationSettlement?.()
+        }
+      }, [controller, running, state.generation?.pending, state.generation?.mode])
 
       useEffect(() => {
         if (typeof document === 'undefined' || visibleTurnNumbers.length === 0) return undefined
