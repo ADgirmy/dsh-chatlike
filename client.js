@@ -9700,6 +9700,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             element.removeAttribute('data-dshcl-was-hidden')
           }
         }
+        const revealByRoot = new Map()
+        const clearReveal = (root) => {
+          const revealed = revealByRoot.get(root)
+          if (revealed === undefined) return
+          for (const element of revealed) element.removeAttribute('data-dshcl-reveal')
+          revealByRoot.delete(root)
+        }
 
         const patch = () => {
           for (const root of sessionRoots(sessionId)) {
@@ -9807,9 +9814,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               markElement(running, branchSwitchKeepTurns !== null || hasVisibleReply)
             }
             if (visible.length === 0) {
-              for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
-                marked.removeAttribute('data-dshcl-reveal')
-              }
+              clearReveal(root)
               continue
             }
             const reveal = new Set([visible[visible.length - 1]])
@@ -9820,14 +9825,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 break
               }
             }
-            for (const marked of root.querySelectorAll('[data-dshcl-reveal]')) {
-              if (!reveal.has(marked)) marked.removeAttribute('data-dshcl-reveal')
+            const previousReveal = revealByRoot.get(root)
+            if (previousReveal !== undefined) {
+              for (const marked of previousReveal) {
+                if (!reveal.has(marked)) marked.removeAttribute('data-dshcl-reveal')
+              }
             }
             for (const element of reveal) {
               if (element.getAttribute('data-dshcl-reveal') !== '1') {
                 element.setAttribute('data-dshcl-reveal', '1')
               }
             }
+            revealByRoot.set(root, reveal)
           }
           if (branchSwitchKeepTurns !== null && state.generation?.pending === true) {
             controller?.finishBranchReveal?.()
@@ -9849,17 +9858,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (typeof node.matches === 'function' && node.matches(structuralSelector)) return true
           return typeof node.querySelector === 'function' && node.querySelector(structuralSelector) !== null
         }
+        // In the running-only view, adding a tool row cannot change whether the
+        // latest visible turn has an assistant response. Ignore those additions
+        // so tool updates do not trigger a full row scan.
+        const isInertToolRow = (node) => {
+          if (fullVisibility || node.nodeType !== 1) return false
+          if (node.getAttribute('data-chat-flow-key') === null) return false
+          if (node.getAttribute('data-chat-group-key') !== null) return false
+          const kind = node.getAttribute('data-chat-flow-kind')
+          return kind === 'tool-call' || kind === 'tool-result'
+        }
         const observer = new MutationObserver((records) => {
           // A pending version switch must hide incoming replay rows before
           // paint. Outside that short window, coalesce hiddenTurns patches to
           // one animation frame. Streaming text replaces nodes inside a message;
           // those mutations cannot change turn visibility, so only structural
-          // row/group mutations trigger a full DOM scan.
+          // row/group mutations trigger a full DOM scan. Newly added tool rows
+          // are ignored while only the running status is managed.
           const relevant = records.some((record) => {
             if (record.type === 'attributes') return true
             if (record.type !== 'childList') return false
             for (const node of record.addedNodes) {
-              if (isStructural(node)) return true
+              if (isStructural(node) && !isInertToolRow(node)) return true
             }
             for (const node of record.removedNodes) {
               if (isStructural(node)) return true
@@ -9892,6 +9912,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               marker.removeAttribute('data-dshcl-model-hidden')
             }
           }
+          revealByRoot.clear()
         }
       }, [sessionId, hiddenKey, modelHiddenKey, nativeSettling, running])
 

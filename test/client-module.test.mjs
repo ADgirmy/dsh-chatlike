@@ -1343,6 +1343,8 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
     useRef(value) { return { current: value } },
   }
   const cleanups = []
+  const observers = []
+  const frames = []
   react.useEffect = (callback) => {
     const cleanup = callback()
     if (typeof cleanup === 'function') cleanups.push(cleanup)
@@ -1352,10 +1354,17 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
     window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
     document,
     MutationObserver: class {
+      constructor(callback) {
+        this.callback = callback
+        observers.push(this)
+      }
       observe() {}
       disconnect() {}
     },
-    requestAnimationFrame() { return 1 },
+    requestAnimationFrame(callback) {
+      frames.push(callback)
+      return frames.length
+    },
     cancelAnimationFrame() {},
     setTimeout,
     clearTimeout,
@@ -1420,6 +1429,30 @@ test('only real visible endpoints are force-revealed after hidden old turns are 
   assert.equal(root.children
     .filter(child => child.getAttribute('data-chat-turn') === '2')
     .some(child => child.getAttribute('data-dshcl-model-hidden') === '1'), false)
+  const oldTail = root.children.find(child => (
+    child.getAttribute('data-chat-turn') === '2'
+    && child.getAttribute('data-chat-flow-kind') === 'turn-tail'
+  ))
+  assert.equal(oldTail?.hasAttribute('data-dshcl-reveal'), true)
+  const newTail = new FakeElement({
+    'data-chat-turn': '2',
+    'data-chat-flow-key': '2-tail-latest',
+    'data-chat-flow-kind': 'turn-tail',
+  })
+  newTail.parent = root
+  root.children.push(newTail)
+  frames.length = 0
+  for (const observer of observers) {
+    observer.callback([{ type: 'attributes', target: root.children[0], attributeName: 'data-chat-turn' }])
+  }
+  while (frames.length > 0) {
+    const callbacks = frames.splice(0)
+    for (const callback of callbacks) callback(0)
+  }
+  assert.equal(oldTail.hasAttribute('data-dshcl-reveal'), false,
+    'the previously revealed tail stops being a force-reveal endpoint')
+  assert.equal(newTail.hasAttribute('data-dshcl-reveal'), true,
+    'the new last visible row becomes the force-reveal endpoint')
   for (const cleanup of cleanups.splice(0)) cleanup()
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-reveal')), false)
   assert.equal(root.children.some(child => child.hasAttribute('data-dshcl-hidden')), false)
@@ -1596,6 +1629,16 @@ test('the running status hides once the current turn has a visible assistant res
   }
   assert.equal(runningStatus.hidden, true,
     'the running status hides once the current turn has a visible assistant response')
+  const toolCall = addRow(1, 'tool-call')
+  toolCall.nodeType = 1
+  toolCall.matches = () => true
+  for (const observer of observers) {
+    observer.callback([{ type: 'childList', addedNodes: [toolCall], removedNodes: [] }])
+  }
+  assert.equal(frames.length, 0,
+    'adding a tool-call row does not schedule a transcript patch while only the running status is managed')
+  assert.equal(runningStatus.hidden, true,
+    'ignoring a tool-call row keeps the visible reply in effect')
   addRow(1, 'turn-tail')
   for (const observer of observers) {
     observer.callback([{
