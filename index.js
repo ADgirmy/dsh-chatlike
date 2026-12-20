@@ -3324,6 +3324,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   async function edit(body) {
     const sessionId = requireSessionId(body.sessionId)
     const messageId = requireBodyString(body.messageId, 'messageId')
+    const requestedPromptRequestId = optionalPromptRequestId(body.promptRequestId)
     if (typeof body.text !== 'string') throw new HttpError(400, 'invalid', 'text must be a string')
     if (body.regenerate !== undefined && typeof body.regenerate !== 'boolean') {
       throw new HttpError(400, 'invalid', 'regenerate must be a boolean')
@@ -3528,7 +3529,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     }
     try {
       const auto = await regenerate(
-        { sessionId, messageId: saved.autoTarget },
+        {
+          sessionId,
+          messageId: saved.autoTarget,
+          ...(requestedPromptRequestId === undefined ? {} : { promptRequestId: requestedPromptRequestId }),
+        },
         { replaceFirstBranch2: true },
       )
       return {
@@ -4432,6 +4437,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   async function regenerate(body, options = {}) {
     const sessionId = requireSessionId(body.sessionId)
     const messageId = requireBodyString(body.messageId, 'messageId')
+    const requestedPromptRequestId = optionalPromptRequestId(body.promptRequestId)
     await ensureReady()
     const started = await withSessionLock(sessionId, async () => {
       assertNoGeneration(sessionId)
@@ -4510,7 +4516,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           .filter(turn => typeof turn === 'number' && turn > 0))]
         const prefixLastSeq = startIndex > 0 ? nodes[startIndex - 1] : null
         const operationId = randomUUID()
-        const promptRequestId = randomUUID()
+        const promptRequestId = requestedPromptRequestId ?? randomUUID()
         const plan = {
           sessionId,
           operationId,
@@ -6101,6 +6107,15 @@ function requireBodyString(value, name) {
     throw new HttpError(400, 'invalid', `${name} must be a non-empty string`)
   }
   return value.trim()
+}
+
+function optionalPromptRequestId(value) {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string'
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(value)) {
+    throw new HttpError(400, 'invalid', 'promptRequestId must be a UUID')
+  }
+  return value
 }
 
 function requireSessionId(value) {

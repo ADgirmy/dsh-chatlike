@@ -1244,6 +1244,8 @@ test('branch and regeneration work keeps the composer editable instead of raisin
   assert.equal(block, undefined)
   assert.equal(accelerateCalls, 1)
   assert.ok(source.includes('[data-conversation-session][data-dshcl-composer-busy="1"] [data-composer-card] button[class$="_primary"]'))
+  assert.ok(source.includes('[data-conversation-session][data-dshcl-native-settling="1"] [data-chat-flow] [data-dshcl-reveal="1"] [class*="_actions"]'))
+  assert.ok(source.includes("root.setAttribute?.('data-dshcl-native-settling', '1')"))
   assert.equal(source.includes("? t('composer.continueBusy')"), false)
   assert.equal(source.includes("if (event.key !== 'Enter' || event.shiftKey) return"), true)
   assert.equal(source.includes("document.addEventListener('keydown', onKeyDown, true)"), true)
@@ -1796,6 +1798,84 @@ test('a ready native branch unlocks the regeneration wait without waiting for th
   assert.equal(switched.ok, true)
   assert.equal(branchSwitches, 1)
   assert.equal(controller.get().pending, null)
+  controller.dispose()
+})
+
+test('a Chatlike native prompt is filtered out of the native inbox projection', async () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [], generation: null,
+    messages: {
+      a2: { role: 'assistant', turn: 2, text: 'old answer', canRegenerate: true },
+    },
+  }
+  const pending = {
+    ok: true, writable: true, busy: true, hiddenTurns: [], supersededTurns: [],
+    generation: { pending: true, mode: 'native', targetMessageId: 'a2' },
+    messages: initial.messages,
+  }
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  let resolvePosted
+  const posted = new Promise((resolve) => { resolvePosted = resolve })
+  let promptRequestId
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/regenerate' && init?.method === 'POST') {
+      const body = JSON.parse(init.body)
+      promptRequestId = body.promptRequestId
+      resolvePosted()
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const store = {
+    value: undefined,
+    apply(key, value) {
+      if (key === 'inbox') this.value = value
+    },
+    get(key) {
+      return key === 'inbox' ? this.value : undefined
+    },
+  }
+  plugin.apply({
+    get(name) {
+      if (name !== 'sessions') return undefined
+      return { binding: () => ({ session: { projections: store } }) }
+    },
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  void controller.regenerate('a2')
+  await posted
+  assert.match(promptRequestId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  store.apply('inbox', {
+    'next-turn': [
+      { source: { kind: 'user', rpcId: promptRequestId } },
+      { source: { kind: 'user', rpcId: 'queued-by-human' } },
+    ],
+    'next-step': [{ source: { kind: 'user', rpcId: promptRequestId } }],
+  }, 1)
+  assert.deepEqual(store.value['next-turn'].map(row => row.source.rpcId), ['queued-by-human'])
+  assert.deepEqual(store.value['next-step'], [])
+  store.apply('inbox', {
+    'next-turn': [{ source: { kind: 'user', rpcId: 'another-human-message' } }],
+    'next-step': [],
+  }, 2)
+  assert.deepEqual(store.value['next-turn'].map(row => row.source.rpcId), ['another-human-message'])
   controller.dispose()
 })
 

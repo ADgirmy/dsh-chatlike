@@ -1193,6 +1193,7 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 [data-dshcl-hidden="1"]{display:none!important}
+[data-conversation-session][data-dshcl-native-settling="1"] [data-chat-flow] [data-dshcl-reveal="1"] [class*="_actions"]{visibility:hidden!important}
 [data-dshcl-model-hidden="1"] :is([data-text-interaction-source],[data-dshcl-variant-content],[data-dshcl-variant-bubble]){filter:grayscale(1);opacity:.55}
 [data-chat-flow][data-dshcl-switch-fade="out"]{opacity:0;transition:opacity 80ms ease}
 [data-chat-flow][data-dshcl-switch-fade="in"]{opacity:1;transition:opacity 140ms ease}
@@ -3140,6 +3141,89 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return info?.branch2?.total ?? 1
     }
 
+    function newPromptRequestId() {
+      const cryptoApi = typeof globalThis === 'object' ? globalThis.crypto : undefined
+      if (cryptoApi !== undefined && typeof cryptoApi.randomUUID === 'function') {
+        try {
+          return cryptoApi.randomUUID()
+        } catch {
+          // Fall through to the local UUID formatter.
+        }
+      }
+      let bytes
+      if (cryptoApi !== undefined && typeof cryptoApi.getRandomValues === 'function') {
+        bytes = new Uint8Array(16)
+        try {
+          cryptoApi.getRandomValues(bytes)
+        } catch {
+          bytes = undefined
+        }
+      }
+      if (bytes === undefined) {
+        bytes = new Uint8Array(16)
+        for (let index = 0; index < bytes.length; index += 1) {
+          bytes[index] = Math.floor(Math.random() * 256)
+        }
+      }
+      bytes[6] = (bytes[6] & 0x0f) | 0x40
+      bytes[8] = (bytes[8] & 0x3f) | 0x80
+      const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+    }
+
+    const INBOX_PROMPT_FILTER = Symbol.for('dsh-chatlike.inbox-prompt-filter')
+
+    function filterPromptInbox(value, hidden) {
+      if (value === null || value === undefined || typeof value !== 'object' || hidden.size === 0) {
+        return value
+      }
+      let next = value
+      let changed = false
+      for (const key of ['next-turn', 'next-step']) {
+        const rows = value[key]
+        if (!Array.isArray(rows)) continue
+        const filtered = rows.filter(row => !hidden.has(row?.source?.rpcId))
+        if (filtered.length === rows.length) continue
+        if (!changed) {
+          next = { ...value }
+          changed = true
+        }
+        next[key] = filtered
+      }
+      return next
+    }
+
+    // The host admits Chatlike's internal regeneration prompt through the
+    // ordinary inbox. Filter just that request out of the client projection so
+    // DSH's queue/steer dock cannot flash it as user interjection; host-side
+    // prompt execution is unchanged.
+    function suppressPromptRequestInInbox(ctx, sessionId, promptRequestId) {
+      if (typeof promptRequestId !== 'string' || promptRequestId === '') return
+      let store
+      try {
+        store = ctx?.get?.('sessions')?.binding?.(sessionId)?.session?.projections
+      } catch {
+        return
+      }
+      if (store === null || store === undefined || typeof store.apply !== 'function') return
+      let filter = store[INBOX_PROMPT_FILTER]
+      if (filter === undefined || filter === null) {
+        filter = { hidden: new Set() }
+        const originalApply = store.apply
+        try {
+          Object.defineProperty(store, INBOX_PROMPT_FILTER, { value: filter })
+          store.apply = function (key, value, seq) {
+            return originalApply.call(this, key, key === 'inbox'
+              ? filterPromptInbox(value, filter.hidden) : value, seq)
+          }
+        } catch {
+          return
+        }
+      }
+      if (!(filter.hidden instanceof Set)) return
+      filter.hidden.add(promptRequestId)
+    }
+
     function createController(ctx, sessionId) {
       let snapshot = {
         loaded: false,
@@ -3905,7 +3989,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function applyEdit(messageId, text, options = {}) {
         const body = { messageId, text }
-        if (options?.regenerate === true) body.regenerate = true
+        if (options?.regenerate === true) {
+          body.regenerate = true
+          const promptRequestId = newPromptRequestId()
+          suppressPromptRequestInInbox(ctx, sessionId, promptRequestId)
+          body.promptRequestId = promptRequestId
+        }
         if (Array.isArray(options?.attachments)) body.attachments = options.attachments
         if (Array.isArray(options?.images)) body.images = options.images
         if (Array.isArray(options?.blocks)) body.blocks = options.blocks
@@ -3994,9 +4083,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const startedFade = beginEarlySwitchFade()
         try {
           const beforeTotal = branch2TotalOf(snapshot, messageId)
+          const promptRequestId = newPromptRequestId()
+          suppressPromptRequestInInbox(ctx, sessionId, promptRequestId)
           const data = await requestJson('/regenerate', {
             method: 'POST',
-            body: JSON.stringify({ sessionId, messageId }),
+            body: JSON.stringify({ sessionId, messageId, promptRequestId }),
           })
           if (data?.state !== undefined) {
             const finishedImmediately = snapshot.branchSwitchPending === true
@@ -7633,6 +7724,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const errorNoticeId = useRef(null)
       const lastGenerationError = useRef(null)
       const nativePending = state.generation?.pending === true && state.generation?.mode === 'native'
+      // DSH renders the native action row as soon as the turn tail exists.
+      // Hide that last row until Chatlike also has the branch metadata, so the
+      // native controls do not flash alone before the custom controls join.
+      const nativeSettling = nativePending
+        && state.generation?.continuation !== true
+        && state.generation?.ready !== true
       const generationPending = state.generation?.pending === true
       const continuationPending = generationPending && state.generation?.continuation === true
       // Native regeneration and continuation leave the input, permission
@@ -7640,6 +7737,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       // regeneration keep the editor editable too; only Send is disabled.
       const composerBusy = !nativePending
         && ((generationPending && !continuationPending) || state.pending !== null)
+
+      useLayoutEffect(() => {
+        if (typeof document === 'undefined') return undefined
+        for (const root of sessionRoots(sessionId)) {
+          if (nativeSettling) root.setAttribute?.('data-dshcl-native-settling', '1')
+          else root.removeAttribute?.('data-dshcl-native-settling')
+        }
+        return () => {
+          for (const root of sessionRoots(sessionId)) {
+            root.removeAttribute?.('data-dshcl-native-settling')
+          }
+        }
+      }, [sessionId, nativeSettling])
 
       useEffect(() => {
         if (!continuationPending || typeof document === 'undefined') return undefined
@@ -7796,7 +7906,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       useLayoutEffect(() => {
         if (typeof document === 'undefined') return undefined
         if (state.hiddenTurns.length === 0 && branchSwitchKeepTurns === null
-          && modelHiddenTurns.length === 0) return undefined
+          && modelHiddenTurns.length === 0 && !nativeSettling) return undefined
         const hidden = new Set(state.hiddenTurns)
         const modelHidden = new Set(modelHiddenTurns)
         const isHiddenTurn = branchSwitchKeepTurns !== null
@@ -7913,7 +8023,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             return false
           })
           if (!relevant) return
-          if (branchSwitchKeepTurns !== null) patch()
+          if (branchSwitchKeepTurns !== null || nativeSettling) patch()
           else schedule()
         })
         observer.observe(document.body, {
@@ -7939,7 +8049,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }
           }
         }
-      }, [sessionId, hiddenKey, modelHiddenKey])
+      }, [sessionId, hiddenKey, modelHiddenKey, nativeSettling])
 
       useLayoutEffect(() => {
         const hidden = new Set(Array.isArray(state.hiddenTurns) ? state.hiddenTurns : [])

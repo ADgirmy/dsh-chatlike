@@ -1772,12 +1772,14 @@ test('assistant content snapshots preserve full blocks and Markdown verbatim acr
 })
 
 test('editing a user prompt can immediately regenerate through the native agent loop', async () => {
+  const promptRequestId = '223e4567-e89b-42d3-a456-426614174000'
   const harness = createHarness({ native: true })
   const result = await post(harness, 'edit', {
     sessionId: 's1',
     messageId: 'u1',
     text: 'edited first prompt',
     regenerate: true,
+    promptRequestId,
   })
   assert.equal(result.status, 200)
   assert.equal(result.json.ok, true)
@@ -1808,6 +1810,7 @@ test('editing a user prompt can immediately regenerate through the native agent 
   assert.equal(finished.json.messages.a2, undefined)
 
   assert.equal(harness.nativeRequests.length, 1)
+  assert.equal(harness.nativeRequests[0].requestId, promptRequestId)
   assert.deepEqual(harness.nativeRequests[0].content, [
     { type: 'text', text: 'edited first prompt' },
   ])
@@ -4215,6 +4218,32 @@ test('native finalization reacts to the agent idle event instead of polling', as
   } finally {
     releaseIdle()
   }
+})
+
+test('native regeneration uses a client-supplied prompt request id', async () => {
+  const promptRequestId = '123e4567-e89b-42d3-a456-426614174000'
+  const harness = createHarness({ native: true })
+  await getState(harness, 's1')
+  const invalid = await post(harness, 'regenerate', {
+    sessionId: 's1',
+    messageId: 'a2',
+    promptRequestId: 'not-a-uuid',
+  })
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.json.code, 'invalid')
+  const started = await post(harness, 'regenerate', {
+    sessionId: 's1',
+    messageId: 'a2',
+    promptRequestId,
+  })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(harness.nativeRequests.length, 1)
+  assert.equal(harness.nativeRequests[0].requestId, promptRequestId)
+  const journal = operationRecords(harness).find(event => event.data?.phase === 'pending')
+  assert.ok(journal)
+  assert.equal(journal.data.plan.promptRequestId, promptRequestId)
 })
 
 test('native regeneration exposes its branch view before the durable settlement flush', async () => {
