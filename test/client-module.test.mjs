@@ -1596,6 +1596,18 @@ test('the running status hides once the current turn has a visible assistant res
   }
   assert.equal(runningStatus.hidden, true,
     'the running status hides once the current turn has a visible assistant response')
+  addRow(1, 'turn-tail')
+  for (const observer of observers) {
+    observer.callback([{
+      type: 'attributes', target: response, attributeName: 'data-chat-group-part',
+    }])
+  }
+  while (frames.length > 0) {
+    const callbacks = frames.splice(0)
+    for (const callback of callbacks) callback(0)
+  }
+  assert.equal(runningStatus.hidden, true,
+    'a later flow row in the same turn keeps the visible reply in effect')
   addRow(2, 'user')
   for (const observer of observers) {
     observer.callback([{

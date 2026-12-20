@@ -9713,33 +9713,37 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               // During ordinary running with no hidden turns, only the running
               // status depends on DOM row visibility. Avoid rebuilding reveal
               // endpoints and walking every group on each tool-call update.
+              // One reverse pass also finds a visible response for the latest
+              // turn, avoiding a second full walk of every flow row.
               const runningStatuses = root.querySelectorAll('[data-chat-running]')
               if (runningStatuses.length === 0) continue
               const flowRows = root.querySelectorAll(
                 '[data-chat-flow-key]:not([data-chat-group-key]):not([data-chat-flow-kind="turn-process"])',
               )
               let latestTurn = null
+              let hasVisibleReply = false
               for (let index = flowRows.length - 1; index >= 0; index -= 1) {
                 const item = flowRows[index]
-                if (item.getAttribute('data-chat-flow-kind') === null) continue
+                const kind = item.getAttribute('data-chat-flow-kind')
+                if (kind === null) continue
                 const turn = Number(item.getAttribute('data-chat-turn'))
                 if (!Number.isFinite(turn)) continue
-                if (item.closest('[hidden]') !== null) continue
-                latestTurn = turn
-                break
-              }
-              let hasVisibleReply = false
-              if (latestTurn !== null) {
-                for (let index = flowRows.length - 1; index >= 0; index -= 1) {
-                  const item = flowRows[index]
-                  if (Number(item.getAttribute('data-chat-turn')) !== latestTurn) continue
-                  if (item.getAttribute('data-chat-group-part') !== 'response'
-                    || item.getAttribute('data-chat-flow-kind') !== 'assistant-step') continue
-                  if (item.closest('[hidden]') === null) {
+                if (latestTurn === null) {
+                  if (item.closest('[hidden]') !== null) continue
+                  latestTurn = turn
+                  if (kind === 'assistant-step'
+                    && item.getAttribute('data-chat-group-part') === 'response') {
                     hasVisibleReply = true
                     break
                   }
+                  continue
                 }
+                if (turn !== latestTurn) continue
+                if (kind !== 'assistant-step'
+                  || item.getAttribute('data-chat-group-part') !== 'response') continue
+                if (item.closest('[hidden]') !== null) continue
+                hasVisibleReply = true
+                break
               }
               for (const running of runningStatuses) {
                 markElement(running, branchSwitchKeepTurns !== null || hasVisibleReply)
