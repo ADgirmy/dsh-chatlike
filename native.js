@@ -166,9 +166,38 @@ export function buildReplayWrites({
   }
 
   const placeOf = (seq) => {
+    const event = bySeq.get(seq)
+    // Explicit turn/step coordinates describe where the content belongs.
+    // A later surface replacement (such as DSH's tool-result pruner) keeps the
+    // original payload coordinates even though it is appended in a later turn.
+    if (typeof event?.data?.turn === 'number') {
+      return {
+        turn: event.data.turn,
+        step: typeof event.data?.step === 'number' ? event.data.step : null,
+      }
+    }
     const placed = placement.get(seq)
     if (placed !== undefined && typeof placed.turn === 'number') return placed
     return { turn: turnFor(seq), step: null }
+  }
+
+  // A call has one final result; later events for the same call are surface
+  // replacements. Keep the newest one so the replay does not advertise a
+  // second result for an already-settled tool lifecycle.
+  const resultKey = (event) => {
+    const callId = event.data?.message?.source?.callId ?? event.data?.callId
+    return typeof callId === 'string'
+      ? JSON.stringify([callId, event.data?.turn ?? null, event.data?.step ?? null])
+      : undefined
+  }
+  const latestResultSeq = new Map()
+  for (const seq of plan.shadowed) {
+    const event = bySeq.get(seq)
+    if (event?.type !== 'tool/result') continue
+    const key = resultKey(event)
+    if (key === undefined) continue
+    const prior = latestResultSeq.get(key)
+    if (prior === undefined || seq > prior) latestResultSeq.set(key, seq)
   }
 
   const copyFromTurn = promptCopied === true ? plan.turn : plan.turn + 1
@@ -176,6 +205,10 @@ export function buildReplayWrites({
   for (const seq of plan.shadowed) {
     const event = bySeq.get(seq)
     if (event === undefined) continue
+    if (event.type === 'tool/result') {
+      const key = resultKey(event)
+      if (key !== undefined && latestResultSeq.get(key) !== seq) continue
+    }
     const place = placeOf(seq)
     if (typeof place.turn !== 'number' || place.turn < copyFromTurn) continue
     let bucket = buckets.get(place.turn)

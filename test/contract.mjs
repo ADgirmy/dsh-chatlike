@@ -19,11 +19,13 @@ import {
 import { buildReplayWrites } from '../native.js'
 import { messageUsageFromSummary, zeroUsageLike } from '../index.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
+import { HEALED_REPLAY_RECORD_TYPE, repairBranchReplayEvents } from '../session-repair.js'
 
 const installRoot = path.resolve(process.env.DSH_INSTALL_DIR, '..')
 const load = relative => import(pathToFileURL(path.join(installRoot, relative)).href)
 const { foldSurface, validateSessionLog } = await load('dsh-session-store/lib/index.js')
-const { SESSION_FORMAT_VERSION } = await load('dsh-session/lib/index.js')
+const { SESSION_FORMAT_VERSION, KNOWN_SESSION_EVENT_TYPES } = await load('dsh-session/lib/index.js')
+const { restoreReleasedV4Artifact } = await load('dsh-session-format-v3-to-v4/lib/index.js')
 const { deriveTurnTokenUsage } = await load('dsh-token-meter/lib/types/client.js')
 
 function event(seq, type, data, extra = {}) {
@@ -221,6 +223,15 @@ function header(id) {
     isSeeded: false,
     agentPreset: 'standard',
   }
+}
+
+function validateStoredV4Log(headerValue, events, inheritedEventCount = 0) {
+  const { type: _physicalType, ...logicalHeader } = headerValue
+  restoreReleasedV4Artifact({
+    header: { delegationDepth: 0, ...logicalHeader },
+    inheritedEventCount,
+    events,
+  }, KNOWN_SESSION_EVENT_TYPES)
 }
 
 testContract('the fixture log is valid', () => {
@@ -544,6 +555,137 @@ testContract('a replayed later turn keeps paired tool calls and remaps tool-resu
   assert.deepEqual(copiedResult.sourceEventSeqs, [copiedCall.seq])
   assert.equal(finalSurface.includes(copiedCall.seq), true)
   assert.equal(finalSurface.includes(copiedResult.seq), true)
+})
+
+testContract('a path switch reuses the newest tool-result replacement under its original turn', () => {
+  const events = fixtureWithToolTail()
+
+  // DSH's tool-result pruner appends the replacement while the next turn is
+  // open but before its first step starts.  The replacement keeps the
+  // original turn/step payload, just like the pruned event in a real log.
+  appendEvent(events, 'turn/start', { turn: 3 })
+  appendEvent(events, 'compaction/prune', {
+    shadowedRange: { start: 12, end: 12 },
+    shadowedSeqs: [12],
+    shadowedTokenCount: 1,
+  })
+  const originalResult = events.find(item => item.seq === 12)
+  appendEvent(events, 'tool/result', {
+    ...originalResult.data,
+    message: {
+      ...originalResult.data.message,
+      content: [{ type: 'text', text: 'pruned result' }],
+    },
+  }, {
+    surfaceOp: { op: 'replace', startSeq: 12, endSeq: 12 },
+    sourceEventSeqs: [12],
+  })
+  appendEvent(events, 'step/start', { turn: 3, step: 1 })
+  appendEvent(events, 'user/message', {
+    id: 'u3',
+    role: 'user',
+    content: [{ type: 'text', text: 'third prompt' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  appendEvent(events, 'assistant/message', {
+    turn: 3,
+    step: 1,
+    message: {
+      id: 'a3',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'third answer' }],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+  }, { surfaceOp: 'append' })
+  appendEvent(events, 'step/end', { turn: 3, step: 1 })
+  appendEvent(events, 'turn/end', { turn: 3, reason: { kind: 'completed' } })
+  validateSessionLog(header('source'), events, undefined, undefined, [])
+
+  // Path switching collects every non-carrier turn-2 event, including both
+  // the original result (12) and its later surface replacement (20).
+  const shadowed = [9, 10, 12, 15, 20]
+  const nextSeq = events.reduce((max, item) => Math.max(max, item.seq), -1) + 1
+  const writes = buildReplayWrites({
+    events,
+    plan: { shadowed, promptSeq: -1, turn: 0 },
+    promptCopied: true,
+    baseTurn: 4,
+    startSeq: nextSeq,
+    operationId: 'op-pruned-tool-result',
+    turnOrder: [2],
+  })
+  const resultWrites = writes.filter(write => write.type === 'tool/result')
+  assert.equal(resultWrites.length, 1)
+  assert.equal(resultWrites[0].data.turn, 4)
+  assert.equal(resultWrites[0].data.message.content[0].text, 'pruned result')
+  assert.equal(writes.some(write => write.type === 'turn/start' && write.data.turn === 5), false)
+
+  appendReplay(events, writes)
+  validateSessionLog(header('source'), events, undefined, undefined, [])
+  validateStoredV4Log(header('source'), events)
+  assert.equal(events.some(item => item.type === 'tool/result'
+    && item.data.message.source?.branchReplayOriginalSeq === 12), false)
+  assert.equal(events.some(item => item.type === 'tool/result'
+    && item.data.message.source?.branchReplayOriginalSeq === 20), true)
+})
+
+testContract('the manual repair neutralizes an orphan replay tool result with valid references', () => {
+  const events = fixtureWithToolTail()
+  appendEvent(events, 'turn/start', { turn: 3 })
+  appendEvent(events, 'step/start', { turn: 3, step: 1 })
+  appendEvent(events, 'tool/result', {
+    turn: 2,
+    step: 1,
+    message: {
+      id: 'tr-orphan',
+      role: 'tool',
+      toolCallId: 'call-1',
+      source: {
+        kind: 'tool',
+        callId: 'call-1',
+        branchReplayBy: 'dsh-chatlike',
+        branchReplayOriginalSeq: 12,
+      },
+      content: [{ type: 'text', text: 'orphan duplicate result' }],
+    },
+  }, { surfaceOp: 'append', sourceEventSeqs: [10] })
+  appendEvent(events, 'step/end', { turn: 3, step: 1 })
+  appendEvent(events, 'turn/end', { turn: 3, reason: { kind: 'completed' } })
+  const shadowed = [9, 10, 12, 15, 20]
+  appendEvent(events, 'compaction/prune', {
+    shadowedRange: { start: 9, end: 20 },
+    shadowedSeqs: shadowed,
+    shadowedTokenCount: 123,
+  })
+  appendEvent(events, 'user/message', shadowCarrier({
+    id: 'repair-mask',
+    operationId: 'repair-op',
+    requestId: 'repair-request',
+    targetPromptSeq: 9,
+    targetAssistantSeq: 15,
+    targetTurn: 2,
+    maskedTurns: [2, 3],
+  }), {
+    surfaceOp: { op: 'replace', startSeq: 9, endSeq: 20 },
+    sourceEventSeqs: shadowed,
+  })
+  assert.throws(
+    () => validateStoredV4Log(header('source'), events),
+    /tool\/result does not match an open turn and step/,
+  )
+
+  const repaired = repairBranchReplayEvents(events, { estimateMessage: () => 7 })
+  assert.equal(repaired.repaired, true)
+  assert.deepEqual(repaired.repairedSeqs, [20])
+  assert.equal(events[20].type, HEALED_REPLAY_RECORD_TYPE)
+  assert.equal(events[20].ignorable, true)
+  assert.deepEqual(events[23].data.shadowedSeqs, [9, 10, 12, 15])
+  assert.equal(events[23].data.shadowedTokenCount, 116)
+  assert.deepEqual(events[24].sourceEventSeqs, [9, 10, 12, 15])
+  assert.deepEqual(events[24].surfaceOp, { op: 'replace', startSeq: 9, endSeq: 15 })
+  validateSessionLog(header('source'), events, undefined, undefined, [])
+  validateStoredV4Log(header('source'), events)
 })
 
 testContract('an unfinished error turn and its replay are accepted', () => {

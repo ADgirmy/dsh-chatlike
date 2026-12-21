@@ -1,5 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { Config, apply, applyReplayUsage, zeroUsageLike } from '../index.js'
 import {
   OPERATION_RECORD_TYPE,
@@ -22,6 +26,7 @@ import {
   shadowCarrier,
 } from '../logic.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
+import { HEALED_REPLAY_RECORD_TYPE, parseSessionLog } from '../session-repair.js'
 
 function event(seq, type, data, extra = {}) {
   return { seq, time: seq, type, data, ...extra }
@@ -600,6 +605,7 @@ function createHarness(options = {}) {
       })
       return seq
     },
+    async validateSessionLog() {},
     async flush() {
       if (options.failFlush === true) return { flushed: false, warning: 'flush denied' }
       return { flushed: true }
@@ -803,6 +809,7 @@ function createHarness(options = {}) {
       },
     },
     ...(options.tokenMeter === undefined ? {} : { tokenMeter: options.tokenMeter }),
+    ...(options.sessionPersistence === undefined ? {} : { sessionPersistence: options.sessionPersistence }),
     ...(options.deepseekAuth === undefined ? {} : { deepseekAuth: options.deepseekAuth }),
     agentDefaultModel: { currentSelection: () => sourceSelection },
   }
@@ -6684,6 +6691,80 @@ test('repair-sessions is a no-op for a healthy conversation', async () => {
     { checked: 1, repaired: 0, skipped: 0 },
   )
   assert.equal(harness.sourceSession.events.length, eventsBefore)
+})
+
+test('repair-sessions rewrites a stored corrupt log only when the manual route runs', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-chatlike-route-repair-'))
+  try {
+    const path = join(directory, 'session.v4.jsonl.zstd')
+    const header = {
+      type: 'session',
+      version: 4,
+      id: 's1',
+      createdAt: 1,
+      cwd: 'C:/work',
+      isSeeded: false,
+      delegationDepth: 0,
+      agentPreset: 'standard',
+    }
+    const events = fixtureEventsWithToolTurn()
+    events.push(
+      event(9, 'turn/start', { turn: 2 }),
+      event(10, 'step/start', { turn: 2, step: 1 }),
+      event(11, 'tool/result', {
+        turn: 1,
+        step: 1,
+        message: {
+          id: 'orphan-result',
+          role: 'tool',
+          toolCallId: 'call-1',
+          source: {
+            kind: 'tool',
+            callId: 'call-1',
+            branchReplayBy: 'dsh-chatlike',
+            branchReplayOriginalSeq: 5,
+          },
+          content: [{ type: 'text', text: 'orphan duplicate result' }],
+        },
+      }, { surfaceOp: 'append', sourceEventSeqs: [4] }),
+      event(12, 'step/end', { turn: 2, step: 1 }),
+      event(13, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
+    )
+    const bytes = Buffer.concat([
+      zstdCompressSync(Buffer.from(`${JSON.stringify(header)}\n`)),
+      zstdCompressSync(Buffer.from(`${events.map(item => JSON.stringify(item)).join('\n')}\n`)),
+    ])
+    await writeFile(path, bytes)
+
+    const sessionPersistence = {
+      async stat(id) {
+        return id === 's1' ? { header, location: { kind: 'jsonl', path } } : undefined
+      },
+    }
+    const harness = createHarness({ events: fixtureEventsWithToolTurn(), sessionPersistence })
+    await getState(harness, 's1')
+    harness.sessions.delete('s1')
+    let resolves = 0
+    const controller = harness.ctx.get('sessionController')
+    controller.resolveAgent = async () => {
+      resolves += 1
+      if (resolves === 1) {
+        return { error: { code: 'gateway/internal', message: 'corrupt stored log' } }
+      }
+      harness.sessions.set('s1', harness.sourceAgent.session)
+      return { agent: harness.sourceAgent }
+    }
+
+    const repaired = await post(harness, 'repair-sessions', {})
+    assert.equal(repaired.status, 200, JSON.stringify(repaired.json))
+    assert.equal(repaired.json.repaired, 1)
+    assert.equal(resolves, 2)
+    const parsed = parseSessionLog(zstdDecompressSync(await readFile(path)).toString('utf8'), 's1')
+    assert.equal(parsed.events[11].type, HEALED_REPLAY_RECORD_TYPE)
+    assert.equal(parsed.events[11].ignorable, true)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('manual export creates every leaf version as a clean ordinary Session', async () => {

@@ -85,6 +85,11 @@ import {
 } from './logic.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from './exporting.js'
 import {
+  createSessionLogValidator,
+  createSessionRepair,
+  originalBranchTemplate,
+} from './session-repair.js'
+import {
   buildReplayWrites,
   findPromptEvent,
   findTurnEnd,
@@ -727,6 +732,7 @@ export function applyReplayUsage(writes, index, sourceMeta) {
 
 function createHostRuntime(ctx) {
   let readyPromise
+  const validateSessionLog = createSessionLogValidator({ ctx, loadHostSessionStore })
   return {
     installProjection() {
       installVariantProjection(ctx)
@@ -773,6 +779,7 @@ function createHostRuntime(ctx) {
       }
       return module.appendPluginRecord(session, OPERATION_RECORD_TYPE, data)
     },
+    validateSessionLog,
     async flush(session) {
       const sessions = ctx.get('sessions')
       if (typeof sessions?.flush === 'function') {
@@ -803,7 +810,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   const sessionQueues = new Map()
   const generations = new Map()
   let exportInFlight = null
-  let repairInFlight = null
   const ALL_GOAL_CAPABILITIES = Object.freeze({
     edit: true, regenerate: true, hide: true, delete: true, branch: true,
   })
@@ -2382,79 +2388,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       targets.push({ seq: exchange.assistantSeq, messageId: exchange.assistantMessageId, text: branch2.text })
     }
     return targets
-  }
-
-  /**
-   * A reply version's own original turn is the template for every later replay
-   * of that version. Its stable assistant message id can occur in several
-   * replay copies after branch operations; the earliest occurrence is the
-   * original turn with that version's reasoning, tool calls and prompt blocks.
-   * Looking up the record's current anchors would instead use whichever other
-   * branch was materialized last and leak that branch's non-text blocks.
-   */
-  function originalBranchTemplate(events, index, branch2) {
-    const messageId = branch2MessageId(branch2)
-    if (isVirtualAnswerMessageId(messageId)) return undefined
-    const snapshot = findLeafSnapshot(events, messageId, index)
-    if (snapshot === undefined) return undefined
-    const messages = surfaceMessages(snapshot.nodes, index)
-    const prompt = messages.find(item => item.role === 'user' && item.turn === snapshot.turn)
-    const answer = messages.find(item => (
-      item.role === 'assistant' && item.turn === snapshot.turn && item.messageId === messageId
-    ))
-    if (prompt === undefined || answer === undefined) return undefined
-    return { sourceTurn: snapshot.turn, userSeq: prompt.seq, assistantSeq: answer.seq }
-  }
-
-  function signatureContent(event) {
-    if (event.type === 'user/message') return event.data?.content
-    if (event.type === 'assistant/message' || event.type === 'tool/result') return event.data?.message?.content
-    return undefined
-  }
-
-  /**
-   * Compare a materialized turn with its original version template. Text on
-   * the edited prompt/closing reply is deliberately ignored: those two text
-   * blocks are the parts a branch edit is allowed to change.
-   */
-  function turnContentSignature(events, index, turn, ignoredTextSeqs, ignoredPromptSeqs = new Set()) {
-    const parts = []
-    for (const event of events) {
-      if (index.turnOf.get(event.seq) !== turn || isPluginCarrier(event)) continue
-      if (event.type !== 'user/message' && event.type !== 'assistant/message' && event.type !== 'tool/result') continue
-      const content = signatureContent(event)
-      if (!Array.isArray(content)) continue
-      let blocks = ignoredTextSeqs.has(event.seq)
-        ? content.filter(block => block?.type !== 'text')
-        : content
-      if (event.type === 'user/message' && ignoredPromptSeqs.has(event.seq)) {
-        blocks = blocks.filter(block => block?.type !== 'image' && block?.type !== 'file')
-      }
-      parts.push([event.type, blocks])
-    }
-    return JSON.stringify(parts)
-  }
-
-  function isStaleBranchTemplate(events, index, record, branch2) {
-    const template = originalBranchTemplate(events, index, branch2)
-    if (template === undefined) return false
-    const currentTurn = index.turnOf.get(record.userSeq)
-    if (typeof currentTurn !== 'number' || currentTurn === template.sourceTurn) return false
-    const originalSignature = turnContentSignature(
-      events,
-      index,
-      template.sourceTurn,
-      new Set([template.userSeq, template.assistantSeq]),
-      new Set([template.userSeq]),
-    )
-    const currentSignature = turnContentSignature(
-      events,
-      index,
-      currentTurn,
-      new Set([record.userSeq, record.assistantSeq]),
-      new Set([record.userSeq]),
-    )
-    return currentSignature !== originalSignature
   }
 
   function hiddenTargetsOrThrow(nodes, index, exchange) {
@@ -5903,103 +5836,24 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return exportInFlight
   }
 
-  async function repairSessionLocked(sessionId) {
-    const agent = await liveAgentFor(ctx, sessionId)
-    const table = await getExchangeTable()
-    let events = [...(await agent.session.readEvents())]
-    if (agent.session.header.origin !== undefined
-      || generations.get(sessionId)?.pending === true
-      || agent.status === 'running' || hasPendingInput(agent)
-      || isBusyEvents(events)
-      || pendingNativeOperations(events, sessionId).length > 0) {
-      return { repaired: false, skipped: true }
-    }
-    let repaired = false
-    for (let pass = 0; pass < 16; pass += 1) {
-      events = [...(await agent.session.readEvents())]
-      const nodes = surfaceNodesFor(ctx, sessionId, events)
-      const index = indexEvents(events)
-      const messages = surfaceMessages(nodes, index)
-      const ensured = await ensureTreeLocked({ sessionId, table, index, messages, repair: true })
-      if (ensured.changed === true) repaired = true
-
-      const promptUseCounts = new Map()
-      for (const event of events) {
-        if (event.type !== 'user/message' || event.surfaceOp !== 'append') continue
-        const id = event.data?.id
-        if (typeof id !== 'string') continue
-        promptUseCounts.set(id, (promptUseCounts.get(id) ?? 0) + 1)
-      }
-      const duplicatedPrompt = messages.find(message => (
-        message.role === 'user' && (promptUseCounts.get(message.messageId) ?? 0) > 1
-      ))
-      if (duplicatedPrompt !== undefined) {
-        const target = await table.get(exchangeKey(sessionId, duplicatedPrompt.seq))
-        if (target?.sessionId === sessionId) {
-          const sync = await syncDescendantsLocked({ sessionId, agent, table, target })
-          if (sync.warnings.length > 0) {
-            logWarn(ctx, `[${PLUGIN_ID}] duplicated prompt id repair reported: ${sync.warnings.join(', ')}`)
-          }
-          repaired = true
-          continue
-        }
-      }
-
-      let staleTarget
-      for (const entry of exchangeEntriesForSession(table, sessionId)) {
-        const record = entry.record
-        if (!nodes.includes(record.userSeq) || !nodes.includes(record.assistantSeq)) continue
-        const promptEvent = index.bySeq.get(record.userSeq)
-        const answerEvent = index.bySeq.get(record.assistantSeq)
-        if (promptEvent?.type !== 'user/message' || answerEvent?.type !== 'assistant/message'
-          || promptEvent.data?.id !== record.userMessageId
-          || answerEvent.data?.message?.id !== record.assistantMessageId) continue
-        const branch1 = activeBranch1Of(record)
-        const branch2 = activeBranch2Of(branch1)
-        if (branch1 === undefined || branch2 === undefined) continue
-        if (!isStaleBranchTemplate(events, index, record, branch2)) continue
-        if (staleTarget === undefined || record.turn < staleTarget.turn) staleTarget = record
-      }
-      if (staleTarget !== undefined) {
-        const sync = await syncDescendantsLocked({ sessionId, agent, table, target: staleTarget })
-        if (sync.warnings.length > 0) {
-          logWarn(ctx, `[${PLUGIN_ID}] stale branch-template repair reported: ${sync.warnings.join(', ')}`)
-        }
-        repaired = true
-        continue
-      }
-      break
-    }
-    return { repaired, skipped: false }
-  }
-
-  async function repairSessionsNow() {
-    const table = await getExchangeTable()
-    const sessionIds = new Set()
-    for (const [, record] of table.entries()) {
-      if (record !== null && typeof record === 'object' && typeof record.sessionId === 'string') {
-        sessionIds.add(record.sessionId)
-      }
-    }
-    let repaired = 0
-    let skipped = 0
-    for (const sessionId of sessionIds) {
-      try {
-        const result = await withSessionLock(sessionId, () => repairSessionLocked(sessionId))
-        if (result.repaired) repaired += 1
-        if (result.skipped) skipped += 1
-      } catch (error) {
-        skipped += 1
-        logWarn(ctx, `[${PLUGIN_ID}] could not repair Session "${sessionId}": ${errorText(error)}`)
-      }
-    }
-    return { checked: sessionIds.size, repaired, skipped }
-  }
+  const sessionRepair = createSessionRepair({
+    ctx,
+    runtime,
+    getExchangeTable,
+    withSessionLock,
+    liveAgentFor: sessionId => liveAgentFor(ctx, sessionId),
+    generations,
+    ensureTreeLocked,
+    syncDescendantsLocked,
+    exchangeEntriesForSession,
+    surfaceNodesFor: (sessionId, events) => surfaceNodesFor(ctx, sessionId, events),
+    pendingNativeOperations,
+    hasPendingInput,
+    logWarn,
+  })
 
   function repairSessions() {
-    if (repairInFlight !== null) return repairInFlight
-    repairInFlight = repairSessionsNow().finally(() => { repairInFlight = null })
-    return repairInFlight
+    return sessionRepair.repairSessions()
   }
 
   /**

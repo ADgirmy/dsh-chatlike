@@ -9,11 +9,15 @@ const begin = '/* dsh-chatlike tiptap runtime begin */\n'
 const end = '/* dsh-chatlike tiptap runtime end */\n'
 const current = await fs.readFile(clientPath, 'utf8')
 let client = current
-if (client.startsWith(begin)) {
-  const at = client.indexOf(end)
-  if (at < 0) throw new Error('client.js has a vendor runtime start marker but no end marker')
-  client = client.slice(at + end.length)
+// Remove every embedded runtime copy. A leftover copy would shadow the new
+// runtime because the last top-level `var` assignment wins.
+while (client.includes(begin)) {
+  const at = client.indexOf(begin)
+  const atEnd = client.indexOf(end, at + begin.length)
+  if (atEnd < 0) throw new Error('client.js has a vendor runtime start marker but no end marker')
+  client = client.slice(0, at) + client.slice(atEnd + end.length)
 }
+client = client.replace(/^\uFEFF/, '')
 
 const result = await build({
   entryPoints: [path.join(root, 'scripts', 'editor-runtime-entry.js')],
