@@ -5,6 +5,14 @@
 ## 中文
 
 
+### 1.4.10 — 2026-12-22
+
+- **分享允许选中多条消息。** 现在分享消息可以选中历史消息生成多消息长图。
+- **树视图允许多选消息进行操作。** 现在树视图中可以多选消息进行批量隐藏或删除。
+- **扩大了新分支的继承范围。** 现在通过编辑消息/续写新生成的分支会继承原消息的token信息。
+
+
+
 ### 1.4.9 — 2026-12-22
 
 - **富文本编辑器支持脚注。** 现在富文本编辑器可以渲染和操作脚注 Markdown。对于含图片或者有多个文本块的消息暂不支持脚注。
@@ -98,7 +106,7 @@
 ### 1.2.1 — 2026-12-18
 
 - **新增实验性功能设置。** 设置分为“通用设置”和“实验性功能”，并新增“允许在模型消息中插入图片”开关（默认关闭，可能不完全受 DSH 支持）。
-- **优化编辑链接和LaTeX公式的体验。** 光标移到链接或公式旁时会自动打开对应工具，可直接原地修改。
+- **优化编辑链接和 LaTeX 公式的体验。** 光标移到链接或公式旁时会自动打开对应工具，可直接原地修改。
 - **修复编辑和分享中的各种问题。** 修复版本切换后点击编辑报错、含图片的消息续写后无法重新生成、分享图片中公式显示与 DSH 不一致等问题。
 
 ### 1.2.0 — 2026-12-18
@@ -157,7 +165,11 @@
 
 ## English
 
+### 1.4.10 — 2026-12-22
 
+- **Sharing now supports selecting multiple messages.** The Share dialog can now select multiple messages from the history to generate a multi-message long image.
+- **The tree view now supports multi-selecting messages for actions.** Multiple messages can now be selected in the tree view for batch hiding or deletion.
+- **Expanded inheritance for new branches.** Branches newly created by editing or continuing a message now inherit the original message's token information.
 
 ### 1.4.9 — 2026-12-22
 

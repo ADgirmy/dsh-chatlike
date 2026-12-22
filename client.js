@@ -662,11 +662,14 @@ window.__ModuleLoader__.load({
       'editor.imageTopLevelOnly': 'Place the cursor in a top-level paragraph before inserting images (not inside a list, quote, table or code block).',
       'editor.imageWarning': 'Experimental: images stay visible in this reply, but DeepSeek requests receive [image] text placeholders and the model cannot see the picture content.',
       'delete.title': 'Delete',
+      'delete.batchTitle': 'Delete selected messages',
       'delete.confirmTitle': 'Delete this message?',
       'delete.confirm': 'Confirm',
       'delete.scope': 'What to delete',
       'delete.option.current': 'Delete this message',
       'delete.option.currentAndDependents': 'Delete this message and its dependent messages',
+      'delete.option.selected': 'Delete selected messages only',
+      'delete.option.selectedAndDependents': 'Delete selected messages and all dependent messages',
       'delete.warning': 'This cannot be undone.',
       'delete.deleting': 'Deleting...',
       'delete.unflushed': 'The current version was removed from this view, but DSH could not confirm its deletion was saved to disk. It may return after a reload or restart.',
@@ -769,7 +772,7 @@ window.__ModuleLoader__.load({
       'settings.quickButtons.share': 'Share',
       'settings.quickButtons.delete': 'Delete',
       'settings.quickButtons.viewInTree': 'View in tree',
-      'settings.quickButtons.gitCommit': 'Git commit',
+      'settings.quickButtons.gitCommit': 'Git bindings',
       'settings.group.general': 'General settings',
       'settings.group.animation': 'Animation',
       'settings.group.experimental': 'Experimental features',
@@ -812,6 +815,9 @@ window.__ModuleLoader__.load({
       'share.includeQuestion': 'Include question',
       'share.showConversationTitle': 'Show conversation title',
       'share.showTurnDetails': 'Show turn details',
+      'share.multiSelect': 'Select messages',
+      'share.messageTurn': 'Turn {turn}',
+      'share.noText': 'No text',
       'share.turnModel': 'Model {model}',
       'share.turnDuration': 'Duration {duration}',
       'share.turnSteps': '{count} steps',
@@ -836,6 +842,18 @@ window.__ModuleLoader__.load({
       'tree.count': '{turns} turns · {prompts} prompts · {answers} replies',
       'tree.expandAll': 'Expand all',
       'tree.collapseAll': 'Collapse all',
+      'tree.multiSelect': 'Multi-select',
+      'tree.multiSelectExit': 'Exit multi-select',
+      'tree.multiSelectCount': '{count} selected',
+      'tree.multiHide': 'Hide selected',
+      'tree.multiShow': 'Restore selected',
+      'tree.multiDelete': 'Delete selected',
+      'tree.batchHiddenDone': 'Hidden {count} versions.',
+      'tree.batchShownDone': 'Restored {count} versions.',
+      'tree.batchSkipped': 'Skipped {count} already in that state.',
+      'tree.batchDeleting': 'Deleting {done}/{total}…',
+      'tree.batchDeletedDone': 'Deleted {count} selected versions.',
+      'tree.batchDeleteNote': 'Selected messages are deleted one at a time. After each deletion, later messages are reattached using the same rules as normal deletion.',
       'tree.expand': 'Expand replies below this answer',
       'tree.collapse': 'Collapse replies below this answer',
       'tree.expandNode': 'Expand this node',
@@ -911,7 +929,7 @@ window.__ModuleLoader__.load({
       'tree.annotationNote': 'Note',
       'tree.annotationFailed': 'Could not save the name and note.',
       'action.gitBind': 'Git bindings',
-      'action.gitBindDescription': 'Git commit',
+      'action.gitBindDescription': 'Git bindings',
       'tree.detailContent': 'Message content',
       'tree.detailGit': 'Git bindings',
       'gitBind.title': 'Git bindings',
@@ -1052,11 +1070,14 @@ window.__ModuleLoader__.load({
       'editor.imageTopLevelOnly': '请先把光标放在顶层段落中再插入图片（不能在列表、引用、表格或代码块内插入）。',
       'editor.imageWarning': '实验性：图片仍会保留在回答里并可见，但发往 DeepSeek 时只会以 [image] 文本占位，模型看不到图片内容。',
       'delete.title': '删除',
+      'delete.batchTitle': '删除选中的消息',
       'delete.confirmTitle': '确认删除消息？',
       'delete.confirm': '确认',
       'delete.scope': '删除范围',
       'delete.option.current': '删除当前消息',
       'delete.option.currentAndDependents': '删除当前以及后续依赖消息',
+      'delete.option.selected': '仅删除选中的消息',
+      'delete.option.selectedAndDependents': '删除选中的消息及所有后续依赖消息',
       'delete.warning': '删除后无法撤销。',
       'delete.deleting': '删除中…',
       'delete.unflushed': '当前版本已从当前视图移除，但无法确认已写入磁盘；刷新页面或重启后可能恢复。',
@@ -1159,7 +1180,7 @@ window.__ModuleLoader__.load({
       'settings.quickButtons.share': '分享',
       'settings.quickButtons.delete': '删除',
       'settings.quickButtons.viewInTree': '在树中查看',
-      'settings.quickButtons.gitCommit': 'git提交',
+      'settings.quickButtons.gitCommit': 'git绑定',
       'settings.group.general': '通用设置',
       'settings.group.animation': '动画',
       'settings.group.experimental': '实验性功能',
@@ -1202,6 +1223,9 @@ window.__ModuleLoader__.load({
       'share.includeQuestion': '包含提问',
       'share.showConversationTitle': '显示会话标题',
       'share.showTurnDetails': '显示本轮详情',
+      'share.multiSelect': '多选消息',
+      'share.messageTurn': '第 {turn} 轮',
+      'share.noText': '无文本',
       'share.turnModel': '模型 {model}',
       'share.turnDuration': '耗时 {duration}',
       'share.turnSteps': '{count} 步',
@@ -1226,6 +1250,18 @@ window.__ModuleLoader__.load({
       'tree.count': '{turns} 轮 · {prompts} 个提问 · {answers} 个回答',
       'tree.expandAll': '展开全部',
       'tree.collapseAll': '收起全部',
+      'tree.multiSelect': '多选',
+      'tree.multiSelectExit': '退出多选',
+      'tree.multiSelectCount': '已选 {count}',
+      'tree.multiHide': '隐藏所选',
+      'tree.multiShow': '恢复所选',
+      'tree.multiDelete': '删除所选',
+      'tree.batchHiddenDone': '已隐藏 {count} 个版本。',
+      'tree.batchShownDone': '已恢复 {count} 个版本。',
+      'tree.batchSkipped': '跳过 {count} 个已处于该状态的版本。',
+      'tree.batchDeleting': '正在删除 {done}/{total}…',
+      'tree.batchDeletedDone': '已删除 {count} 个选中的版本。',
+      'tree.batchDeleteNote': '选中的消息会逐个删除；每删除一个，后续消息都会按现有规则重新接续。',
       'tree.expand': '展开此回答下的后续回复',
       'tree.collapse': '收起此回答下的后续回复',
       'tree.expandNode': '展开此节点',
@@ -1301,7 +1337,7 @@ window.__ModuleLoader__.load({
       'tree.annotationNote': '备注',
       'tree.annotationFailed': '无法保存名称和备注。',
       'action.gitBind': 'git绑定',
-      'action.gitBindDescription': 'git提交',
+      'action.gitBindDescription': 'git绑定',
       'tree.detailContent': '消息内容',
       'tree.detailGit': 'git绑定',
       'gitBind.title': 'git绑定',
@@ -1428,6 +1464,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-continue-stop:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dshcl-continue-stop svg{display:block;width:16px;height:16px}
 .dshcl-backdrop{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1);backdrop-filter:var(--dsw-mask-blur);pointer-events:auto}
+.dshcl-backdrop.dshcl-share-preparing{background:transparent;backdrop-filter:none;pointer-events:none;transform:translateX(-200vw)}
 .dshcl-dialog{box-sizing:border-box;width:min(560px,100%);max-height:min(82vh,720px);overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);padding:20px;box-shadow:var(--dsw-elevation-prominent)}
 .dshcl-dialog h2{margin:0 0 10px;font-size:17px;line-height:1.35;font-weight:600}
 .dshcl-dialog-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px}
@@ -1461,7 +1498,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-share-header h2{margin:0}
 .dshcl-share-header-main{flex:1 1 auto;min-width:0}
 .dshcl-share-stage{position:relative;display:flex;align-items:flex-start;justify-content:center;box-sizing:border-box;min-height:200px;max-height:min(54vh,560px);overflow:auto;overscroll-behavior:contain;padding:18px;border-radius:12px;background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-share-stage-loading{overflow:hidden}
+.dshcl-share-loading{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:linear-gradient(var(--dsw-alias-interactive-bg-hover),var(--dsw-alias-interactive-bg-hover)),var(--dsw-alias-bg-layer-2)}
+.dshcl-share-loading-spinner{display:block;box-sizing:border-box;width:24px;height:24px;border:2px solid var(--dsw-alias-border-l2);border-top-color:var(--dsw-alias-state-business-primary);border-radius:50%;animation:dshcl-share-spin .8s linear infinite}
+.dshcl-share-loading-text{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;text-align:center}
+@keyframes dshcl-share-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.dshcl-share-loading-spinner{animation:none}}
 .dshcl-share-card{box-sizing:border-box;display:flex;flex:none;flex-direction:column;gap:20px;width:760px;min-width:760px;padding:28px 24px 24px;border:1px solid var(--dsw-alias-border-l1);border-radius:18px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-soft);font-family:var(--dsw-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.dshcl-share-message{display:flex;flex-direction:column;gap:16px;min-width:0}
+.dshcl-share-message + .dshcl-share-message{padding-top:16px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .dshcl-share-context{display:flex;flex-direction:column;gap:3px;min-width:0;padding-bottom:14px;border-bottom:.5px solid var(--dsw-alias-border-l2)}
 .dshcl-share-conversation-title{overflow:hidden;color:var(--dsw-alias-label-primary);font-size:16px;font-weight:600;line-height:24px;text-overflow:ellipsis;white-space:nowrap}
 .dshcl-share-turn-details{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:19px;overflow-wrap:anywhere}
@@ -1512,8 +1557,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-share-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;margin-top:8px}
 .dshcl-share-option{display:inline-flex;align-items:center;gap:7px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;cursor:pointer;user-select:none}
 .dshcl-share-option input{width:16px;height:16px;margin:0;accent-color:var(--dsw-alias-brand-primary)}
-.dshcl-share-option input:disabled{cursor:default;opacity:.55}
-.dshcl-share-status{margin-left:auto;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dshcl-share-multiselect-toggle{flex:none;height:24px;margin-left:auto;padding:0 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:22px;cursor:pointer;white-space:nowrap}
+.dshcl-share-multiselect-toggle:hover,.dshcl-share-multiselect-toggle[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-share-multiselect-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.dshcl-share-picker{display:flex;flex-direction:column;gap:2px;max-height:132px;margin-top:10px;padding:4px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);overflow:auto}
+.dshcl-share-message-option{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 6px;border-radius:6px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;cursor:pointer;user-select:none}
+.dshcl-share-message-option:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-share-message-option input{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary)}
+.dshcl-share-message-option input:disabled{opacity:.6;cursor:default}
+.dshcl-share-message-turn{flex:none;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dshcl-share-message-preview{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dshcl-share-footer{margin-top:8px}
 .dshcl-hint{margin-right:auto!important;font-size:12px!important;color:var(--dsw-alias-label-secondary)!important}
 .dshcl-btn{height:32px;padding:0 14px;border:1px solid transparent;border-radius:8px;font:inherit;font-size:13px;cursor:pointer;background:transparent;color:var(--dsw-alias-label-primary)}
@@ -1652,6 +1705,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-tool{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}
 .dshcl-tree-tool:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshcl-tree-tool:disabled{opacity:.45;cursor:default}
+.dshcl-tree-tool.dshcl-tree-tool-danger{color:var(--dsw-alias-state-error-primary)}
+.dshcl-tree-tool.dshcl-tree-tool-danger:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dshcl-tree-multi-count{display:inline-flex;align-items:center;height:28px;padding:0 4px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
+.dshcl-tree-batch-note{flex:1 0 100%;margin-top:2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;text-align:right;overflow-wrap:anywhere}
+.dshcl-tree-batch-note-error{color:var(--dsw-alias-state-error-primary)}
 .dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px 24px;overscroll-behavior-y:none}
 .dshcl-tree-count{max-width:none;margin:0;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .dshcl-tree-search{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap;margin:8px 0 0}
@@ -1707,6 +1765,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-prompt-toggle-spacer{flex:none;width:20px;height:22px;margin-top:4px}
 .dshcl-tree-prompt-button{display:flex;align-items:flex-start;gap:7px;box-sizing:border-box;width:fit-content;max-width:720px;min-width:0;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
 .dshcl-tree-prompt-button:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-tree-prompt-button.dshcl-tree-prompt-focused{background:var(--dsw-alias-interactive-bg-hover)}
 .dshcl-tree-tag{display:inline-flex;flex:none;align-items:center;height:19px;padding:0 5px;border-radius:4px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;white-space:nowrap}
 .dshcl-tree-prompt-text{display:block;flex:0 1 auto;width:fit-content;min-width:0;max-width:100%;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}
 .dshcl-tree-replies{min-width:0;margin-left:4px;padding-left:12px;border-left:1px solid var(--dsw-alias-border-l1)}
@@ -1716,6 +1775,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-answer-toggle{display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1;cursor:pointer}
 .dshcl-tree-answer-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshcl-tree-answer{display:block;flex:0 1 auto;box-sizing:border-box;width:fit-content;max-width:720px;min-width:0;margin:0;padding:6px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.dshcl-tree-answer-shell{position:relative;flex:0 1 auto;width:fit-content;max-width:720px;min-width:0}
+.dshcl-tree-answer-check-wrap{position:absolute;top:4px;right:4px;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;cursor:pointer}
+.dshcl-tree-answer-check{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}
+.dshcl-tree-answer-check-box{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:18px;height:18px;border:1px solid var(--dsw-alias-border-l2);border-radius:5px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-bg-base);font-size:12px;font-weight:700;line-height:1}
+.dshcl-tree-answer-check:checked + .dshcl-tree-answer-check-box{background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
+.dshcl-tree-answer-check:focus-visible + .dshcl-tree-answer-check-box{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.dshcl-tree-answer-check:disabled + .dshcl-tree-answer-check-box{opacity:.45}
+.dshcl-tree-answer-check-wrap:has(.dshcl-tree-answer-check:disabled){cursor:default}
 .dshcl-tree-answer:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dshcl-tree-answer[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover)}
 .dshcl-tree-prompt-button[data-dshcl-tree-current="1"],.dshcl-tree-answer[data-dshcl-tree-current="1"]{border-color:var(--dsw-alias-state-business-primary)}
@@ -8051,6 +8118,31 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
      * renders. Reasoning and tool calls are deliberately not part of a share
      * card; text and answer images keep their original order.
      */
+    function shareableMessage(info) {
+      return typeof info?.text === 'string' && info.text.trim() !== ''
+        || (Array.isArray(info?.content) && info.content.some(block => block?.type === 'image'))
+    }
+
+    function shareMessagePreview(info) {
+      const text = typeof info?.text === 'string' && info.text.trim() !== ''
+        ? info.text
+        : (typeof info?.nativeText === 'string' ? info.nativeText : '')
+      const singleLine = text.replace(/\s+/g, ' ').trim()
+      return singleLine.length > 180 ? `${singleLine.slice(0, 179)}…` : singleLine
+    }
+
+    function shareMessageHasQuestion(message) {
+      const question = typeof message?.question === 'string' ? message.question : ''
+      const attachments = Array.isArray(message?.questionAttachments) ? message.questionAttachments : []
+      return question.trim() !== '' || attachments.length > 0
+    }
+
+    function shareMessageTurnDetails(message) {
+      return message?.turnDetails !== null && typeof message?.turnDetails === 'object'
+        ? message.turnDetails
+        : undefined
+    }
+
     function shareAnswerFromMessage(info, ui, sessionId) {
       const content = Array.isArray(info?.content) ? info.content : undefined
       if (content !== undefined) {
@@ -8225,6 +8317,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
     }
 
+    function shareTurnDetailsWithUsage(details, usage) {
+      const totalTokens = Number.isFinite(usage?.totalTokens) && usage.totalTokens > 0
+        ? usage.totalTokens
+        : undefined
+      if (totalTokens === undefined) return details
+      return { ...(details ?? {}), tokens: totalTokens }
+    }
+
     function shareDurationText(ms, t) {
       const total = Math.max(0, Math.floor(ms / 1000))
       const hours = Math.floor(total / 3600)
@@ -8233,6 +8333,33 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (hours > 0) return t('share.durationHours', { hours, minutes, seconds })
       if (total >= 60) return t('share.durationMinutes', { minutes, seconds })
       return t('share.durationSeconds', { seconds })
+    }
+
+    function shareTurnDetailParts(turnDetails, t) {
+      const parts = []
+      if (turnDetails === null || typeof turnDetails !== 'object') return parts
+      if (typeof turnDetails.model === 'string' && turnDetails.model !== '') {
+        const namedModel = typeof turnDetails.provider === 'string' && turnDetails.provider !== ''
+          ? `${turnDetails.provider}/${turnDetails.model}`
+          : turnDetails.model
+        parts.push(t('share.turnModel', { model: namedModel }))
+      }
+      if (Number.isFinite(turnDetails.durationMs)) {
+        parts.push(t('share.turnDuration', { duration: shareDurationText(turnDetails.durationMs, t) }))
+      }
+      if (Number.isFinite(turnDetails.steps)) {
+        parts.push(t('share.turnSteps', { count: turnDetails.steps }))
+      }
+      if (Number.isFinite(turnDetails.toolCalls) && turnDetails.toolCalls > 0) {
+        parts.push(t('share.turnToolCalls', { count: turnDetails.toolCalls }))
+      }
+      if (Number.isFinite(turnDetails.subagents) && turnDetails.subagents > 0) {
+        parts.push(t('share.turnSubagents', { count: turnDetails.subagents }))
+      }
+      if (Number.isFinite(turnDetails.tokens) && turnDetails.tokens > 0) {
+        parts.push(t('share.turnTokens', { count: Math.round(turnDetails.tokens).toLocaleString() }))
+      }
+      return parts
     }
 
     /**
@@ -10361,46 +10488,67 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         void run()
       }
-      const shareable = typeof info.text === 'string' && info.text.trim() !== ''
-        || (Array.isArray(info.content) && info.content.some(block => block?.type === 'image'))
+      const shareable = shareableMessage(info)
       const startShare = () => {
         if (locked) return
-        const prompt = Number.isInteger(info.turn)
-          ? Object.values(state.messages ?? {}).find(message =>
-            message?.role === 'user' && message.turn === info.turn)
-          : undefined
-        const question = typeof prompt?.text === 'string' ? prompt.text : ''
+        const messageEntries = Object.entries(state.messages ?? {})
+        const prompts = new Map()
+        for (const [, message] of messageEntries) {
+          if (message?.role === 'user' && Number.isInteger(message.turn) && !prompts.has(message.turn)) {
+            prompts.set(message.turn, message)
+          }
+        }
         const ui = typeof getUiConversation === 'function' ? getUiConversation() : undefined
-        const answer = shareAnswerFromMessage(info, ui, sessionId)
-        const questionAttachments = shareQuestionAttachments(prompt?.attachments, ui, sessionId)
         const chatSnapshot = currentChatSnapshot(sessionId, getUiConversation)
-        const nodeKey = chatSnapshot === undefined
-          ? undefined
-          : findChatNodeKey(chatSnapshot, 'assistant', messageId, state.hiddenTurns)
-        const nativeAnswerHtml = shareNativeAnswerHtml(sessionId, nodeKey)
         const summary = typeof getSessionSummary === 'function' ? getSessionSummary() : undefined
         const conversationTitle = typeof summary?.displayTitle === 'string' ? summary.displayTitle : ''
-        const branchKind = info.branchKind ?? 'original'
-        const turnDetails = branchKind === 'original' || branchKind === 'regenerate'
-          ? shareTurnDetailsFromChat(chatSnapshot, nodeKey, info.turn)
+        const resolveImageUrl = typeof ui?.imageUrl === 'function'
+          ? attachment => ui.imageUrl(sessionId, attachment)
           : undefined
+        const buildShareMessage = (id, message) => {
+          const prompt = Number.isInteger(message.turn) ? prompts.get(message.turn) : undefined
+          const answer = shareAnswerFromMessage(message, ui, sessionId)
+          const nodeKey = chatSnapshot === undefined
+            ? undefined
+            : findChatNodeKey(chatSnapshot, 'assistant', id, state.hiddenTurns)
+          const turnDetails = shareTurnDetailsWithUsage(
+            shareTurnDetailsFromChat(chatSnapshot, nodeKey, message.turn),
+            message.usage,
+          )
+          return {
+            messageId: id,
+            turn: message.turn,
+            preview: shareMessagePreview(message),
+            question: typeof prompt?.text === 'string' ? prompt.text : '',
+            questionAttachments: shareQuestionAttachments(prompt?.attachments, ui, sessionId),
+            nativeAnswerHtml: shareNativeAnswerHtml(sessionId, nodeKey),
+            html: answer.html,
+            plainText: answer.plainText,
+            rawText: typeof message.text === 'string' ? message.text : '',
+            images: answer.images,
+            unfinished: message.unfinished === true,
+            turnDetails,
+          }
+        }
+        const shareMessages = []
+        for (const [id, message] of messageEntries) {
+          if (message?.role !== 'assistant' || !shareableMessage(message)) continue
+          shareMessages.push(buildShareMessage(id, message))
+        }
+        if (!shareMessages.some(message => message.messageId === messageId)) {
+          shareMessages.push(buildShareMessage(messageId, info))
+        }
+        shareMessages.sort((a, b) => {
+          const aTurn = Number.isInteger(a.turn) ? a.turn : Number.MAX_SAFE_INTEGER
+          const bTurn = Number.isInteger(b.turn) ? b.turn : Number.MAX_SAFE_INTEGER
+          return aTurn - bTurn
+        })
         dialog.set({
           kind: 'share',
           messageId,
-          question,
-          questionAttachments,
-          nativeAnswerHtml,
           conversationTitle,
-          turnDetails,
-          html: answer.html,
-          plainText: answer.plainText,
-          rawText: typeof info.text === 'string' ? info.text : '',
-          images: answer.images,
-          unfinished: info.unfinished === true,
-          createdAt: info.createdAt,
-          resolveImageUrl: typeof ui?.imageUrl === 'function'
-            ? attachment => ui.imageUrl(sessionId, attachment)
-            : undefined,
+          shareMessages,
+          resolveImageUrl,
         })
       }
       const toggleHidden = () => {
@@ -12075,19 +12223,41 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
-    function ShareDialog({ active, close, t }) {
-      const questionText = typeof active?.question === 'string' ? active.question : ''
-      const questionAttachments = Array.isArray(active?.questionAttachments) ? active.questionAttachments : []
-      const hasQuestion = questionText.trim() !== '' || questionAttachments.length > 0
+    function ShareDialog({ active, close, t, onPreviewReady }) {
+      const legacyMessage = {
+        messageId: active?.messageId ?? 'share-message',
+        turn: active?.turn,
+        preview: typeof active?.rawText === 'string' ? active.rawText : '',
+        question: typeof active?.question === 'string' ? active.question : '',
+        questionAttachments: Array.isArray(active?.questionAttachments) ? active.questionAttachments : [],
+        nativeAnswerHtml: active?.nativeAnswerHtml,
+        html: active?.html,
+        plainText: active?.plainText,
+        rawText: active?.rawText,
+        images: active?.images,
+        unfinished: active?.unfinished === true,
+        turnDetails: active?.turnDetails,
+      }
+      const branchMessages = (Array.isArray(active?.shareMessages) && active.shareMessages.length > 0
+        ? active.shareMessages
+        : [legacyMessage]).map((message, index) => ({
+        ...message,
+        messageId: message?.messageId ?? `share-message-${index}`,
+      }))
+      const currentSelectedId = branchMessages.some(message => message.messageId === active?.messageId)
+        ? active?.messageId
+        : branchMessages[0]?.messageId
       const conversationTitle = typeof active?.conversationTitle === 'string' ? active.conversationTitle : ''
       const hasConversationTitle = conversationTitle.trim() !== ''
-      const turnDetails = active?.turnDetails !== null && typeof active?.turnDetails === 'object'
-        ? active.turnDetails
-        : undefined
-      const hasTurnDetails = turnDetails !== undefined
-      const [includeQuestion, setIncludeQuestion] = useState(hasQuestion)
+      const branchHasQuestion = branchMessages.some(shareMessageHasQuestion)
+      const branchHasTurnDetailText = branchMessages.some(message =>
+        shareTurnDetailParts(shareMessageTurnDetails(message), t).length > 0)
+      const [selectedMessageIds, setSelectedMessageIds] = useState(() =>
+        new Set(currentSelectedId === undefined || currentSelectedId === null ? [] : [currentSelectedId]))
+      const [messagePickerOpen, setMessagePickerOpen] = useState(false)
+      const [includeQuestion, setIncludeQuestion] = useState(branchHasQuestion)
       const [showConversationTitle, setShowConversationTitle] = useState(hasConversationTitle)
-      const [showTurnDetails, setShowTurnDetails] = useState(hasTurnDetails)
+      const [showTurnDetails, setShowTurnDetails] = useState(branchHasTurnDetailText)
       const [previewUrl, setPreviewUrl] = useState(null)
       const [rendering, setRendering] = useState(true)
       const [exporting, setExporting] = useState(false)
@@ -12095,15 +12265,25 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const [resolvedImages, setResolvedImages] = useState({})
       const cardRef = useRef(null)
       const cancelRef = useRef(null)
+      const revealedRef = useRef(false)
 
-      useEffect(() => {
-        cancelRef.current?.focus()
-      }, [])
+      const selectedMessages = branchMessages.filter(message =>
+        selectedMessageIds.has(message.messageId))
+      const selectedQuestionAttachments = selectedMessages.flatMap(message =>
+        Array.isArray(message.questionAttachments) ? message.questionAttachments : [])
+      const selectedMessageViews = selectedMessages.map(message => ({
+        message,
+        hasQuestion: shareMessageHasQuestion(message),
+        turnDetailParts: shareTurnDetailParts(shareMessageTurnDetails(message), t),
+      }))
+      const hasQuestion = selectedMessageViews.some(view => view.hasQuestion)
+      const hasTurnDetailText = selectedMessageViews.some(view => view.turnDetailParts.length > 0)
+      const hasSelectedMessages = selectedMessageViews.length > 0
 
       useEffect(() => {
         if (!includeQuestion) return undefined
         let alive = true
-        for (const item of questionAttachments) {
+        for (const item of selectedQuestionAttachments) {
           if (item?.type !== 'image' || item.src !== undefined) continue
           const attachmentId = item.attachment?.attachmentId
           if (typeof attachmentId !== 'string' || attachmentId === ''
@@ -12123,43 +12303,31 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             .catch(() => remember(''))
         }
         return () => { alive = false }
-      }, [active, includeQuestion, questionAttachments, resolvedImages])
+      }, [active, includeQuestion, selectedMessageIds, resolvedImages])
 
-      const pendingQuestionImage = includeQuestion && questionAttachments.some((item) => {
+      const pendingQuestionImage = includeQuestion && selectedQuestionAttachments.some((item) => {
         if (item?.type !== 'image' || item.src !== undefined) return false
         const attachmentId = item.attachment?.attachmentId
         return typeof attachmentId === 'string' && attachmentId !== ''
           && !Object.prototype.hasOwnProperty.call(resolvedImages, attachmentId)
       })
 
-      const turnDetailParts = []
-      if (hasTurnDetails) {
-        if (typeof turnDetails.model === 'string' && turnDetails.model !== '') {
-          const namedModel = typeof turnDetails.provider === 'string' && turnDetails.provider !== ''
-            ? `${turnDetails.provider}/${turnDetails.model}`
-            : turnDetails.model
-          turnDetailParts.push(t('share.turnModel', { model: namedModel }))
-        }
-        if (Number.isFinite(turnDetails.durationMs)) {
-          turnDetailParts.push(t('share.turnDuration', { duration: shareDurationText(turnDetails.durationMs, t) }))
-        }
-        if (Number.isFinite(turnDetails.steps)) {
-          turnDetailParts.push(t('share.turnSteps', { count: turnDetails.steps }))
-        }
-        if (Number.isFinite(turnDetails.toolCalls) && turnDetails.toolCalls > 0) {
-          turnDetailParts.push(t('share.turnToolCalls', { count: turnDetails.toolCalls }))
-        }
-        if (Number.isFinite(turnDetails.subagents) && turnDetails.subagents > 0) {
-          turnDetailParts.push(t('share.turnSubagents', { count: turnDetails.subagents }))
-        }
-        if (Number.isFinite(turnDetails.tokens) && turnDetails.tokens > 0) {
-          turnDetailParts.push(t('share.turnTokens', { count: Math.round(turnDetails.tokens).toLocaleString() }))
-        }
-      }
-      const hasTurnDetailText = turnDetailParts.length > 0
-
       useEffect(() => {
+        if (!hasSelectedMessages) {
+          setRendering(false)
+          setPreviewUrl(null)
+          setError(null)
+          return undefined
+        }
         let alive = true
+        const markReady = () => {
+          if (typeof onPreviewReady === 'function') onPreviewReady(active)
+          if (revealedRef.current) return
+          revealedRef.current = true
+          setTimeout(() => {
+            if (alive && cancelRef.current !== null) cancelRef.current.focus()
+          }, 0)
+        }
         setRendering(true)
         setPreviewUrl(null)
         setError(null)
@@ -12191,17 +12359,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               backgroundColor,
             })
             if (!alive) return
+            if (typeof Image === 'function') {
+              await new Promise((resolve) => {
+                const image = new Image()
+                image.onload = resolve
+                image.onerror = resolve
+                image.src = dataUrl
+              })
+            }
+            if (!alive) return
             setPreviewUrl(dataUrl)
             setRendering(false)
+            markReady()
           } catch {
             if (!alive) return
             setRendering(false)
             setError(t('share.error'))
+            markReady()
           }
         }
         void run()
         return () => { alive = false }
-      }, [active, includeQuestion, showConversationTitle, showTurnDetails, pendingQuestionImage, resolvedImages])
+      }, [active, includeQuestion, showConversationTitle, showTurnDetails, pendingQuestionImage, resolvedImages, onPreviewReady, selectedMessageIds, hasSelectedMessages])
 
       const changeIncludeQuestion = (event) => {
         setIncludeQuestion(event.target.checked)
@@ -12224,8 +12403,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setError(null)
       }
 
+      const toggleShareMessage = (messageId, checked) => {
+        if (checked) {
+          if (selectedMessageIds.has(messageId)) return
+        } else if (!selectedMessageIds.has(messageId)) {
+          return
+        }
+        const next = new Set(selectedMessageIds)
+        if (checked) next.add(messageId)
+        else next.delete(messageId)
+        setSelectedMessageIds(next)
+        setPreviewUrl(null)
+        setRendering(next.size > 0)
+        setError(null)
+      }
+
       const exportImage = () => {
-        if (previewUrl === null || exporting) return
+        if (!hasSelectedMessages || previewUrl === null || exporting) return
         setExporting(true)
         try {
           const link = document.createElement('a')
@@ -12239,18 +12433,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
 
-      const cardChildren = []
-      if ((showConversationTitle && hasConversationTitle) || (showTurnDetails && hasTurnDetailText)) {
-        cardChildren.push(h('header', { key: 'context', className: 'dshcl-share-context' },
-          showConversationTitle && hasConversationTitle
-            ? h('div', { className: 'dshcl-share-conversation-title' }, conversationTitle)
-            : null,
-          showTurnDetails && hasTurnDetailText
-            ? h('div', { className: 'dshcl-share-turn-details' }, turnDetailParts.join(' · '))
-            : null,
-        ))
-      }
-      if (includeQuestion && hasQuestion) {
+      const renderQuestionSection = (view, key) => {
+        if (!includeQuestion || !view.hasQuestion) return null
+        const message = view.message
+        const questionAttachments = Array.isArray(message.questionAttachments)
+          ? message.questionAttachments
+          : []
+        const questionText = typeof message.question === 'string' ? message.question : ''
         const attachmentNodes = questionAttachments.map((item, index) => {
           if (item?.type === 'image' && item.attachment !== undefined) {
             const attachment = item.attachment
@@ -12292,37 +12481,73 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
           return null
         }).filter(Boolean)
-        cardChildren.push(h('section', { key: 'question', className: 'dshcl-share-question' },
+        return h('section', { key, className: 'dshcl-share-question' },
           attachmentNodes.length > 0 ? h('div', { className: 'dshcl-share-attachments' }, attachmentNodes) : null,
           questionText !== '' ? h('div', { className: 'dshcl-share-bubble' }, questionText) : null,
-        ))
+        )
       }
-      cardChildren.push(h('section', { key: 'answer', className: 'dshcl-share-answer' },
-        active.unfinished === true
+      const renderAnswerSection = (message, key) => h('section', { key, className: 'dshcl-share-answer' },
+        message.unfinished === true
           ? h('div', { className: 'dshcl-share-unfinished' }, t('unfinished.badge'))
           : null,
-        typeof active.nativeAnswerHtml === 'string' && active.nativeAnswerHtml !== ''
+        typeof message.nativeAnswerHtml === 'string' && message.nativeAnswerHtml !== ''
           ? h('div', {
             className: 'dshcl-share-native-answer',
-            dangerouslySetInnerHTML: { __html: active.nativeAnswerHtml },
+            dangerouslySetInnerHTML: { __html: message.nativeAnswerHtml },
           })
-          : active.plainText !== null && active.plainText !== undefined
-            ? h('div', { className: 'dshcl-share-plain' }, active.plainText)
+          : message.plainText !== null && message.plainText !== undefined
+            ? h('div', { className: 'dshcl-share-plain' }, message.plainText)
             : h(ShareAnswerPreview, {
-              html: active.html,
-              plainText: active.rawText ?? '',
-              images: active.images,
+              html: message.html,
+              plainText: message.rawText ?? '',
+              images: message.images,
               resolveImageUrl: active.resolveImageUrl,
               t,
             }),
-      ))
+      )
+      const renderTurnDetails = (parts, key) => h('div', {
+        key,
+        className: 'dshcl-share-turn-details',
+      }, parts.join(' · '))
+
+      const cardChildren = []
+      const singleMessageView = selectedMessageViews.length === 1 ? selectedMessageViews[0] : null
+      if ((showConversationTitle && hasConversationTitle)
+        || (singleMessageView !== null && showTurnDetails && singleMessageView.turnDetailParts.length > 0)) {
+        cardChildren.push(h('header', { key: 'context', className: 'dshcl-share-context' },
+          showConversationTitle && hasConversationTitle
+            ? h('div', { className: 'dshcl-share-conversation-title' }, conversationTitle)
+            : null,
+          singleMessageView !== null && showTurnDetails && singleMessageView.turnDetailParts.length > 0
+            ? renderTurnDetails(singleMessageView.turnDetailParts, 'turn-details')
+            : null,
+        ))
+      }
+      if (singleMessageView !== null) {
+        const question = renderQuestionSection(singleMessageView, 'question')
+        if (question !== null) cardChildren.push(question)
+        cardChildren.push(renderAnswerSection(singleMessageView.message, 'answer'))
+      } else {
+        for (const view of selectedMessageViews) {
+          const messageChildren = []
+          if (showTurnDetails && view.turnDetailParts.length > 0) {
+            messageChildren.push(renderTurnDetails(view.turnDetailParts, 'turn-details'))
+          }
+          const question = renderQuestionSection(view, 'question')
+          if (question !== null) messageChildren.push(question)
+          messageChildren.push(renderAnswerSection(view.message, 'answer'))
+          cardChildren.push(h('section', {
+            key: `message-${view.message.messageId}`,
+            className: 'dshcl-share-message',
+          }, ...messageChildren))
+        }
+      }
       const shareOptions = h('div', { className: 'dshcl-share-options' },
         hasQuestion
           ? h('label', { className: 'dshcl-share-option' },
             h('input', {
               type: 'checkbox',
               checked: includeQuestion,
-              disabled: rendering || exporting,
               onChange: changeIncludeQuestion,
             }),
             h('span', null, t('share.includeQuestion')),
@@ -12333,7 +12558,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             h('input', {
               type: 'checkbox',
               checked: showConversationTitle,
-              disabled: rendering || exporting,
               onChange: changeShowConversationTitle,
             }),
             h('span', null, t('share.showConversationTitle')),
@@ -12344,19 +12568,54 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             h('input', {
               type: 'checkbox',
               checked: showTurnDetails,
-              disabled: rendering || exporting,
               onChange: changeShowTurnDetails,
             }),
             h('span', null, t('share.showTurnDetails')),
           )
           : null,
-        rendering ? h('span', { className: 'dshcl-share-status', role: 'status' }, t('share.rendering')) : null,
+        h('button', {
+          type: 'button',
+          className: 'dshcl-share-multiselect-toggle',
+          'aria-expanded': messagePickerOpen ? 'true' : 'false',
+          onClick: () => setMessagePickerOpen(open => !open),
+        }, t('share.multiSelect')),
       )
+      const messagePicker = messagePickerOpen
+        ? h('div', {
+          className: 'dshcl-share-picker',
+          role: 'group',
+          'aria-label': t('share.multiSelect'),
+        },
+          ...branchMessages.map((message) => {
+            const checked = selectedMessageIds.has(message.messageId)
+            const preview = typeof message.preview === 'string' && message.preview.trim() !== ''
+              ? message.preview
+              : (typeof message.question === 'string' && message.question.trim() !== ''
+                ? message.question
+                : t('share.noText'))
+            return h('label', {
+              key: message.messageId,
+              className: 'dshcl-share-message-option',
+            },
+              h('input', {
+                type: 'checkbox',
+                checked,
+                onChange: event => toggleShareMessage(message.messageId, event.target.checked),
+              }),
+              Number.isInteger(message.turn)
+                ? h('span', { className: 'dshcl-share-message-turn' },
+                  t('share.messageTurn', { turn: message.turn }))
+                : null,
+              h('span', { className: 'dshcl-share-message-preview' }, preview),
+            )
+          }))
+        : null
       return h('div', { className: 'dshcl-share-dialog-content' },
         h('div', { className: 'dshcl-dialog-header dshcl-share-header' },
           h('div', { className: 'dshcl-share-header-main' },
             h('h2', { id: 'dshcl-dialog-title' }, t('share.title')),
             shareOptions,
+            messagePicker,
           ),
           h(HoverTip, { label: t('dialog.close') },
             h('button', {
@@ -12367,16 +12626,26 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }, '×')),
         ),
         h('div', {
-          className: 'dshcl-share-stage',
-          'aria-busy': rendering ? 'true' : 'false',
+          className: `dshcl-share-stage${hasSelectedMessages && rendering ? ' dshcl-share-stage-loading' : ''}`,
+          'aria-busy': hasSelectedMessages && rendering ? 'true' : 'false',
         },
-          h('div', {
-            ref: cardRef,
-            className: 'dshcl-share-card',
-            style: previewUrl === null ? undefined : { display: 'none' },
-            'aria-hidden': previewUrl === null ? undefined : 'true',
-          }, ...cardChildren),
-          previewUrl === null ? null : h('img', {
+          hasSelectedMessages
+            ? h('div', {
+              ref: cardRef,
+              className: 'dshcl-share-card',
+              style: previewUrl === null ? undefined : { display: 'none' },
+              'aria-hidden': rendering || previewUrl !== null ? 'true' : undefined,
+            }, ...cardChildren)
+            : null,
+          hasSelectedMessages && rendering && previewUrl === null
+            ? h('div', {
+              className: 'dshcl-share-loading',
+              role: 'status',
+            },
+              h('span', { className: 'dshcl-share-loading-spinner', 'aria-hidden': 'true' }),
+              h('span', { className: 'dshcl-share-loading-text' }, t('share.rendering')))
+            : null,
+          !hasSelectedMessages || previewUrl === null ? null : h('img', {
             className: 'dshcl-share-image',
             src: previewUrl,
             alt: t('share.previewAlt'),
@@ -12393,7 +12662,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           h('button', {
             type: 'button',
             className: 'dshcl-btn dshcl-btn-primary',
-            disabled: rendering || previewUrl === null || exporting,
+            disabled: !hasSelectedMessages || rendering || previewUrl === null || exporting,
             'aria-busy': exporting ? 'true' : undefined,
             onClick: exportImage,
           }, t('share.exportImage')),
@@ -12410,19 +12679,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const [error, setError] = useState(null)
       const [completed, setCompleted] = useState(false)
       const [deleteMode, setDeleteMode] = useState(null)
+      const [shareReady, setShareReady] = useState(null)
       const previousFocus = useRef(null)
       const textareaRef = useRef(null)
       const cancelRef = useRef(null)
       const completedCloseRef = useRef(null)
       const dialogRef = useRef(null)
-      const simpleDelete = active?.kind === 'delete' && active.hasChildren !== true
+      const batchDelete = active?.kind === 'delete' && active.batch === true
+      const simpleDelete = active?.kind === 'delete' && active.hasChildren !== true && !batchDelete
       const resolvedDeleteMode = simpleDelete ? 'only' : deleteMode
+      const sharePreparing = active?.kind === 'share' && shareReady !== active
 
       useEffect(() => {
         setBusy(false)
         setError(null)
         setCompleted(false)
         setDeleteMode(null)
+        if (active?.kind !== 'share') setShareReady(null)
         if (active?.kind === 'edit') setText(active.text ?? '')
         else setText('')
         if (active !== null) {
@@ -12468,7 +12741,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }, [completed])
 
       useEffect(() => {
-        if (active === null) return undefined
+        if (active === null || sharePreparing) return undefined
         const onKeyDown = (event) => {
           if (event.isComposing) return
           if (event.key === 'Escape' && !busy) {
@@ -12494,7 +12767,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => { window.removeEventListener('keydown', onKeyDown, true) }
-      }, [active, busy, dialog])
+      }, [active, busy, dialog, sharePreparing])
 
       const close = () => {
         if (!busy) dialog.set(null)
@@ -12735,13 +13008,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       } else if (active?.kind === 'gitRefs') {
         body = h(GitRefsDialog, { key: active.branch2Id, active, close, t, focusRef: cancelRef })
       } else if (active?.kind === 'share') {
-        body = h(ShareDialog, { key: active.messageId, active, close, t })
+        body = h(ShareDialog, {
+          key: active.messageId,
+          active,
+          close,
+          t,
+          onPreviewReady: setShareReady,
+        })
       } else if (active?.kind === 'delete') {
         body = h(React.Fragment, null,
           simpleDelete
             ? h('h2', { id: 'dshcl-dialog-title' }, t('delete.confirmTitle'))
             : h('div', { className: 'dshcl-dialog-header' },
-              h('h2', { id: 'dshcl-dialog-title' }, t('delete.title')),
+              h('h2', { id: 'dshcl-dialog-title' }, t(batchDelete ? 'delete.batchTitle' : 'delete.title')),
               h(HoverTip, { label: t('dialog.close') },
                 h('button', {
                   type: 'button',
@@ -12772,7 +13051,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 'aria-labelledby': 'dshcl-delete-only-title',
                 onChange: () => { setDeleteMode('only') },
               }),
-              h('span', { id: 'dshcl-delete-only-title', className: 'dshcl-delete-option-title' }, t('delete.option.current')),
+              h('span', { id: 'dshcl-delete-only-title', className: 'dshcl-delete-option-title' }, t(batchDelete ? 'delete.option.selected' : 'delete.option.current')),
             ),
             h('label', {
               className: 'dshcl-delete-option',
@@ -12787,7 +13066,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 'aria-labelledby': 'dshcl-delete-subtree-title',
                 onChange: () => { setDeleteMode('subtree') },
               }),
-              h('span', { id: 'dshcl-delete-subtree-title', className: 'dshcl-delete-option-title' }, t('delete.option.currentAndDependents')),
+              h('span', { id: 'dshcl-delete-subtree-title', className: 'dshcl-delete-option-title' }, t(batchDelete ? 'delete.option.selectedAndDependents' : 'delete.option.currentAndDependents')),
             ),
           ),
           completed ? null : h('p', {
@@ -12860,7 +13139,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return h(React.Fragment, null,
         h('style', { 'data-dshcl-style': '1' }, CSS),
         active === null || body === null ? null : h('div', {
-          className: 'dshcl-backdrop',
+          className: `dshcl-backdrop${sharePreparing ? ' dshcl-share-preparing' : ''}`,
+          'aria-hidden': sharePreparing ? 'true' : undefined,
+          inert: sharePreparing ? '' : undefined,
           onMouseDown: (event) => {
             if (event.target === event.currentTarget) close()
           },
@@ -13319,6 +13600,44 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
       if (tree !== null && typeof tree === 'object') branchTreeModelCache.set(tree, model)
       return model
+    }
+
+    function branchTreeBatchNodes(model, ids, options = {}) {
+      if (model === null || model === undefined) return []
+      const wanted = new Set(ids ?? [])
+      const skipDescendants = options !== undefined && options !== null && options.skipDescendants === true
+      const selected = []
+      const seenRecords = new Set()
+      const visit = (record, selectedAncestor) => {
+        if (record === undefined || record === null || seenRecords.has(record.id)) return
+        seenRecords.add(record.id)
+        for (const branch1 of record.branch1s ?? []) {
+          for (const branch2 of branch1.branch2s ?? []) {
+            const node = model.byBranch2?.get(branch2.id)
+            const actionable = wanted.has(branch2.id) && node !== undefined
+              && node.reachable === true && node.branch2.goalLocked !== true
+            if (actionable && (!skipDescendants || selectedAncestor !== true)) selected.push(node)
+            const child = model.childByBranch2?.get(branch2.id)
+            if (child !== undefined) visit(child, selectedAncestor === true || actionable)
+          }
+        }
+      }
+      for (const root of model.roots ?? []) visit(root, false)
+      return selected
+    }
+
+    function branchTreeVisibilityTargets(nodes, hidden) {
+      const targets = []
+      let skipped = 0
+      for (const node of Array.isArray(nodes) ? nodes : []) {
+        if ((node?.branch2?.hidden === true) === (hidden === true)) skipped += 1
+        else targets.push(node)
+      }
+      return { targets, skipped }
+    }
+
+    function branchTreeDeleteTargets(model, ids, mode) {
+      return branchTreeBatchNodes(model, ids, { skipDescendants: mode === 'subtree' })
     }
 
     function branchTreeHasParallelPrompts(record) {
@@ -14130,6 +14449,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const [search, setSearch] = useState(() => branchTreeEmptySearch())
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const [detailTab, setDetailTab] = useState('content')
+      const [multiSelect, setMultiSelect] = useState(false)
+      const [selectedIds, setSelectedIds] = useState(() => new Set())
       const loadSequence = useRef(0)
       const scrolledTree = useRef(null)
       const treePaneRef = useRef(null)
@@ -14214,6 +14535,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setOverflowingTexts(new Set())
         setSearch(branchTreeEmptySearch())
         setDetailTab('content')
+        setMultiSelect(false)
+        setSelectedIds(new Set())
         collapsedInitialized.current = false
         setActionError(null)
         setStatus(null)
@@ -14346,10 +14669,37 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const searchActive = branchTreeSearchActive(search)
       const searchFilterCount = branchTreeSearchFilterCount(search)
       const searchHits = searchActive ? branchTreeSearchMatches(model, search.query, search) : []
+      const selectedNodes = multiSelect ? branchTreeBatchNodes(model, selectedIds) : []
+      const batchHide = branchTreeVisibilityTargets(selectedNodes, true)
+      const batchShow = branchTreeVisibilityTargets(selectedNodes, false)
+      const hasBatchSelectable = [...model.byBranch2.values()].some(node =>
+        node.reachable === true && node.branch2.goalLocked !== true)
+      const multiSelectDisabled = loading || switching !== null
+        || (!multiSelect && (mutationBlocked || !hasBatchSelectable))
       const pickNode = (branch2Id) => {
         setSelectedId(branch2Id)
         setActionError(null)
         setStatus(null)
+      }
+      const toggleMultiSelect = () => {
+        if (multiSelectDisabled) return
+        setMultiSelect(current => !current)
+        setSelectedIds(new Set())
+        setStatus(null)
+        setActionError(null)
+      }
+      const toggleBatchSelection = (branch2Id) => {
+        if (!multiSelect || loading || mutationBlocked || switching !== null) return
+        const node = model.byBranch2.get(branch2Id)
+        if (node === undefined || node.reachable !== true || node.branch2.goalLocked === true) return
+        setSelectedIds(current => {
+          const next = new Set(current)
+          if (next.has(branch2Id)) next.delete(branch2Id)
+          else next.add(branch2Id)
+          return next
+        })
+        setStatus(null)
+        setActionError(null)
       }
       const revealSearchHit = (hit) => {
         if (hit === undefined || hit === null) return
@@ -14405,6 +14755,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const replyTextExpanded = expandedTexts.has(replyTextKey)
         const replyMeasureKey = `node:${replyTextKey}`
         const replyText = branch2.text ?? branch2.fullText
+        const promptIndex = record.branch1s.indexOf(branch1) + 1
+        const selectAria = t('tree.selectAria', { prompt: promptIndex, reply: replyIndex + 1 })
+        const batchNode = model.byBranch2.get(branch2.id)
+        const batchCheckDisabled = batchNode === undefined || batchNode.reachable !== true
+          || branch2.goalLocked === true || loading || mutationBlocked || switching !== null
         return h(React.Fragment, { key: branch2.id },
           h('div', { className: 'dshcl-tree-answer-row' },
             branchToggle
@@ -14418,55 +14773,72 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 }, expanded ? '▾' : '▸'))
               : h('span', { className: 'dshcl-tree-answer-spacer', 'aria-hidden': 'true' }),
             h('div', {
-              role: 'button',
-              tabIndex: 0,
-              className: `dshcl-tree-answer${branch2.hidden === true ? ' dshcl-tree-answer-hidden' : ''}`,
-              'data-dshcl-tree-answer-id': branch2.id,
-              'aria-pressed': isSelected ? 'true' : 'false',
-              'aria-label': t('tree.selectAria', {
-                prompt: (record.branch1s.indexOf(branch1) + 1), reply: replyIndex + 1,
-              }),
-              'data-dshcl-tree-current': isHighlighted ? '1' : undefined,
-              'aria-current': isHighlighted ? 'true' : undefined,
-              onClick: () => pickNode(branch2.id),
-              onKeyDown: (event) => {
-                if (event.target !== event.currentTarget) return
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                pickNode(branch2.id)
-              },
+              className: 'dshcl-tree-answer-shell',
             },
-              h('span', { className: 'dshcl-tree-answer-head' },
-                h('span', { className: 'dshcl-tree-answer-index' }, t('tree.replyVersion', {
-                  index: replyIndex + 1, total: branch1.branch2s.length,
-                })),
-                typeof branch2.name === 'string' && branch2.name !== ''
-                  ? h(HoverTip, { label: branch2.name },
-                    h('span', { className: 'dshcl-tree-name' }, branch2.name))
-                  : null,
-                branch2.goalLocked === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.goalLocked')) : null,
-                branch2.hidden === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.hidden')) : null,
-                branch2.unfinished === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.unfinished')) : null,
+              h('div', {
+                role: 'button',
+                tabIndex: 0,
+                className: `dshcl-tree-answer${branch2.hidden === true ? ' dshcl-tree-answer-hidden' : ''}`,
+                'data-dshcl-tree-answer-id': branch2.id,
+                'aria-pressed': isSelected ? 'true' : 'false',
+                'aria-label': selectAria,
+                'data-dshcl-tree-current': isHighlighted ? '1' : undefined,
+                'aria-current': isHighlighted ? 'true' : undefined,
+                onClick: () => pickNode(branch2.id),
+                onKeyDown: (event) => {
+                  if (event.target !== event.currentTarget) return
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  pickNode(branch2.id)
+                },
+              },
+                h('span', { className: 'dshcl-tree-answer-head' },
+                  h('span', { className: 'dshcl-tree-answer-index' }, t('tree.replyVersion', {
+                    index: replyIndex + 1, total: branch1.branch2s.length,
+                  })),
+                  typeof branch2.name === 'string' && branch2.name !== ''
+                    ? h(HoverTip, { label: branch2.name },
+                      h('span', { className: 'dshcl-tree-name' }, branch2.name))
+                    : null,
+                  branch2.goalLocked === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.goalLocked')) : null,
+                  branch2.hidden === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.hidden')) : null,
+                  branch2.unfinished === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.unfinished')) : null,
+                ),
+                h('span', { className: 'dshcl-tree-answer-text-wrap' },
+                  h('span', {
+                    className: `dshcl-tree-answer-text${replyTextExpanded
+                      ? ' dshcl-tree-text-expanded' : ' dshcl-tree-text-collapsed'}`,
+                    ref: (node) => {
+                      if (node === null || node === undefined) textMeasureRefs.current.delete(replyMeasureKey)
+                      else textMeasureRefs.current.set(replyMeasureKey, node)
+                    },
+                  }, typeof replyText === 'string' && replyText !== '' ? replyText : t('tree.noText')),
+                  replyTextExpanded || overflowingTexts.has(replyMeasureKey)
+                    ? h('button', {
+                      type: 'button',
+                      className: 'dshcl-tree-text-toggle',
+                      'aria-expanded': replyTextExpanded ? 'true' : 'false',
+                      'aria-label': replyTextExpanded ? t('tree.textLess') : t('tree.textMore'),
+                      onClick: (event) => toggleTextExpanded(replyTextKey, event),
+                    }, replyTextExpanded ? t('tree.textLess') : t('tree.textMore'))
+                    : null,
+                ),
               ),
-              h('span', { className: 'dshcl-tree-answer-text-wrap' },
-                h('span', {
-                  className: `dshcl-tree-answer-text${replyTextExpanded
-                    ? ' dshcl-tree-text-expanded' : ' dshcl-tree-text-collapsed'}`,
-                  ref: (node) => {
-                    if (node === null || node === undefined) textMeasureRefs.current.delete(replyMeasureKey)
-                    else textMeasureRefs.current.set(replyMeasureKey, node)
-                  },
-                }, typeof replyText === 'string' && replyText !== '' ? replyText : t('tree.noText')),
-                replyTextExpanded || overflowingTexts.has(replyMeasureKey)
-                  ? h('button', {
-                    type: 'button',
-                    className: 'dshcl-tree-text-toggle',
-                    'aria-expanded': replyTextExpanded ? 'true' : 'false',
-                    'aria-label': replyTextExpanded ? t('tree.textLess') : t('tree.textMore'),
-                    onClick: (event) => toggleTextExpanded(replyTextKey, event),
-                  }, replyTextExpanded ? t('tree.textLess') : t('tree.textMore'))
-                  : null,
-              ),
+              multiSelect
+                ? h('label', { className: 'dshcl-tree-answer-check-wrap' },
+                  h('input', {
+                    type: 'checkbox',
+                    className: 'dshcl-tree-answer-check',
+                    checked: selectedIds.has(branch2.id),
+                    disabled: batchCheckDisabled,
+                    'aria-label': selectAria,
+                    onChange: () => toggleBatchSelection(branch2.id),
+                  }),
+                  h('span', {
+                    className: 'dshcl-tree-answer-check-box',
+                    'aria-hidden': 'true',
+                  }, '✓'))
+                : null,
             ),
           ),
           child !== undefined && expanded
@@ -14489,6 +14861,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const promptBranch = branchTreeShouldIndentReplies(record, branch1)
             const promptCollapsed = promptBranch && collapsed.has(`prompt:${branch1.id}`)
             const isPromptHighlighted = branch1.active === true && branchTreeHasParallelPrompts(record)
+            const promptFocused = selected !== null
+              && selected.record?.id === record.id
+              && selected.branch1?.id === branch1.id
             const promptTextKey = `prompt:${branch1.id}`
             const promptTextExpanded = expandedTexts.has(promptTextKey)
             const promptMeasureKey = `node:${promptTextKey}`
@@ -14508,7 +14883,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 h('div', {
                   role: 'button',
                   tabIndex: 0,
-                  className: 'dshcl-tree-prompt-button',
+                  className: `dshcl-tree-prompt-button${promptFocused ? ' dshcl-tree-prompt-focused' : ''}`,
                   'data-dshcl-tree-prompt-id': branch1.id,
                   'aria-current': isPromptHighlighted ? 'true' : undefined,
                   'data-dshcl-tree-current': isPromptHighlighted ? '1' : undefined,
@@ -14646,6 +15021,88 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             await reloadAfterAction()
             if (result?.flushed === true) setStatus(t('tree.deletedDone'))
             return result
+          },
+          reload: reloadAfterAction,
+        })
+      }
+
+      const runBatchVisibility = async (hidden) => {
+        if (mutationBlocked || switching !== null) return
+        const batch = branchTreeVisibilityTargets(selectedNodes, hidden)
+        if (batch.targets.length === 0) return
+        setSwitching(hidden ? 'batch:hide' : 'batch:show')
+        setActionError(null)
+        setStatus(t('tree.visibilityBusy'))
+        let completed = 0
+        try {
+          for (const node of batch.targets) {
+            const result = await requestJson('/tree-visibility', {
+              method: 'POST',
+              body: JSON.stringify({ sessionId, branch2Id: node.branch2.id, hidden }),
+            })
+            if (result?.ok !== true) throw new Error(result?.error?.message ?? 'tree-visibility failed')
+            completed += 1
+          }
+          await reloadAfterAction()
+          let message = t(hidden ? 'tree.batchHiddenDone' : 'tree.batchShownDone', { count: completed })
+          if (batch.skipped > 0) message += ` ${t('tree.batchSkipped', { count: batch.skipped })}`
+          setStatus(message)
+          setSelectedIds(new Set())
+        } catch (error) {
+          if (completed > 0) await reloadAfterAction().catch(() => {})
+          else void loadTree()
+          setStatus(null)
+          setActionError(`${t('tree.actionFailed')} ${localizedError(error, t)}`)
+        } finally {
+          setSwitching(null)
+        }
+      }
+
+      const deleteSelectedBatch = () => {
+        if (mutationBlocked || switching !== null || selectedNodes.length === 0) return
+        if (dialog === undefined || dialog === null || typeof dialog.set !== 'function') {
+          setActionError(t('tree.actionFailed'))
+          return
+        }
+        const requestedIds = new Set(selectedIds)
+        const requestedCount = selectedNodes.length
+        dialog.set({
+          kind: 'delete',
+          source: 'tree',
+          batch: true,
+          sessionId,
+          hasChildren: true,
+          treeNote: t('tree.batchDeleteNote'),
+          submit: async (mode) => {
+            const targets = branchTreeDeleteTargets(model, requestedIds, mode)
+            if (targets.length === 0) return { flushed: true }
+            setSwitching(mode === 'subtree' ? 'batch:delete:subtree' : 'batch:delete:only')
+            setActionError(null)
+            setStatus(t('tree.batchDeleting', { done: 0, total: targets.length }))
+            let completed = 0
+            let flushed = true
+            try {
+              for (const node of targets) {
+                const result = await requestJson('/tree-delete', {
+                  method: 'POST',
+                  body: JSON.stringify({ sessionId, branch2Id: node.branch2.id, mode }),
+                })
+                if (result?.ok !== true) throw new Error(result?.error?.message ?? 'tree-delete failed')
+                flushed = flushed && result?.flushed === true
+                completed += 1
+                setStatus(t('tree.batchDeleting', { done: completed, total: targets.length }))
+              }
+              await reloadAfterAction()
+              setStatus(t('tree.batchDeletedDone', { count: requestedCount }))
+              setSelectedIds(new Set())
+              return { flushed }
+            } catch (error) {
+              setStatus(null)
+              setActionError(`${t('tree.actionFailed')} ${localizedError(error, t)}`)
+              throw error
+            } finally {
+              setSwitching(null)
+            }
           },
           reload: reloadAfterAction,
         })
@@ -14828,8 +15285,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         selected.branch2.tokens !== null && selected.branch2.tokens !== undefined
           ? h('div', { className: 'dshcl-tree-detail-label' }, t('tree.tokens', { count: selected.branch2.tokens }))
           : null,
-        actionError === null ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'alert' }, actionError),
-        status === null ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'status' }, status),
+        actionError === null || multiSelect ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'alert' }, actionError),
+        status === null || multiSelect ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'status' }, status),
         h('div', { className: 'dshcl-tree-detail-action' },
           selected.branch2.goalLocked === true
             ? h('span', { className: 'dshcl-tree-tag' }, t('error.goalLocked'))
@@ -15177,6 +15634,56 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 setCollapsed(next)
               },
             }, t('tree.collapseAll')),
+            multiSelect
+              ? [
+                h('span', {
+                  key: 'multi-count',
+                  className: 'dshcl-tree-multi-count',
+                  'aria-live': 'polite',
+                }, t('tree.multiSelectCount', { count: selectedNodes.length })),
+                h('button', {
+                  key: 'multi-hide',
+                  type: 'button',
+                  className: 'dshcl-tree-tool',
+                  disabled: loading || mutationBlocked || switching !== null || batchHide.targets.length === 0,
+                  onClick: () => { void runBatchVisibility(true) },
+                }, t('tree.multiHide')),
+                h('button', {
+                  key: 'multi-show',
+                  type: 'button',
+                  className: 'dshcl-tree-tool',
+                  disabled: loading || mutationBlocked || switching !== null || batchShow.targets.length === 0,
+                  onClick: () => { void runBatchVisibility(false) },
+                }, t('tree.multiShow')),
+                h('button', {
+                  key: 'multi-delete',
+                  type: 'button',
+                  className: 'dshcl-tree-tool dshcl-tree-tool-danger',
+                  disabled: loading || mutationBlocked || switching !== null || selectedNodes.length === 0,
+                  onClick: deleteSelectedBatch,
+                }, t('tree.multiDelete')),
+                h('button', {
+                  key: 'multi-toggle',
+                  type: 'button',
+                  className: 'dshcl-tree-tool',
+                  disabled: multiSelectDisabled,
+                  onClick: toggleMultiSelect,
+                }, t('tree.multiSelectExit')),
+                actionError !== null || status !== null
+                  ? h('div', {
+                    key: 'batch-note',
+                    className: `dshcl-tree-batch-note${actionError !== null ? ' dshcl-tree-batch-note-error' : ''}`,
+                    role: actionError !== null ? 'alert' : 'status',
+                  }, actionError ?? status)
+                  : null,
+              ]
+              : h('button', {
+                key: 'multi-toggle',
+                type: 'button',
+                className: 'dshcl-tree-tool',
+                disabled: multiSelectDisabled,
+                onClick: toggleMultiSelect,
+              }, t('tree.multiSelect')),
           ),
         ),
         h('div', { className: 'dshcl-tree-scroll' },
@@ -15662,15 +16169,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         uiPreferences,
       },
       __chatlikeShare: {
+        ShareDialog,
         shareAnswerFromMessage,
         shareQuestionAttachments,
         shareFileMeta,
         shareImagePosition,
         shareTurnDetailsFromChat,
+        shareableMessage,
+        shareMessagePreview,
+        shareMessageHasQuestion,
+        shareMessageTurnDetails,
+        shareTurnDetailParts,
+        shareTurnDetailsWithUsage,
       },
       __chatlikeTree: {
         branchTreeModel, branchTreeHasParallelPrompts, branchTreeHasParallelReplies,
         branchTreeShouldIndentReplies, branchTreeShouldIndentChild,
+        branchTreeBatchNodes, branchTreeVisibilityTargets, branchTreeDeleteTargets,
         branchTreeToggleCollapsed,
         branchTreeRestoreCollapsed, branchTreeResolveSelection,
         branchTreeFilteredRailItems, branchTreeApplyNavigationFilter, branchTreeApplyOutlineFilter,

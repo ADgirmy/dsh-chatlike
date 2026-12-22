@@ -1715,6 +1715,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           answerVersionCount,
           unfinished,
           branchKind: branch2?.kind ?? 'original',
+          ...(branch2?.usage === undefined ? {} : { usage: structuredClone(branch2.usage) }),
           hidden,
           hasChildren: branch2 !== undefined && childBranch2Ids.has(branch2.id),
           nonTextBlocks: nonTextCount(assistantContent),
@@ -3674,11 +3675,13 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         if (overwriteEditedModel) {
           overwriteEditedBranch2Id = activeBranch2IdOf(base)
         }
+        const inheritedUsage = activeBranch2Of(activeBranch1Of(base))?.usage
         next = addBranch2(base, {
           id: randomUUID(),
           text: body.text,
           kind: 'edit',
           now,
+          ...(inheritedUsage === undefined ? {} : { usage: inheritedUsage }),
           content: nextContent,
           ...(editedAssistantImageTexts === undefined ? {} : { imageTexts: editedAssistantImageTexts }),
         })
@@ -4896,10 +4899,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       }
       const carriedTexts = carriedImageTexts(base, nextContent)
       const overwriteOldBranch2Id = plan.overwrite === true ? activeBranch2IdOf(base) : undefined
+      const inheritedUsage = activeBranch2Of(activeBranch1Of(base))?.usage
       const next = addBranch2(base, {
         id: randomUUID(),
         text: extractText(nextContent),
         kind,
+        ...(inheritedUsage === undefined ? {} : { usage: inheritedUsage }),
         content: nextContent,
         now: Date.now(),
         ...(carriedTexts === undefined ? {} : { imageTexts: carriedTexts }),
@@ -4983,7 +4988,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     branch1.activeBranch2Id = active.id
     active.kind = 'continue'
     active.createdAt = Date.now()
-    delete active.usage
     active.text = extractText(sourceContent)
     active.content = structuredClone(sourceContent)
     if (priorImageTexts === undefined) delete active.imageTexts

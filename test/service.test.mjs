@@ -2033,6 +2033,38 @@ test('editing an assistant reply creates branch2 under the active branch1', asyn
   assert.equal(harness.records.get('s1:9').parentBranch2Id, record.branch1s[0].branch2s[0].id)
 })
 
+test('editing a reply inherits the replaced version usage', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const record = harness.records.get('s1:3')
+  const withUsage = structuredClone(record)
+  const usage = {
+    uncachedInputTokens: 100,
+    outputTokens: 20,
+    cacheReadTokens: 30,
+    cacheWriteTokens: 0,
+    totalTokens: 150,
+  }
+  activeBranch2Of(activeBranch1Of(withUsage)).usage = structuredClone(usage)
+  harness.records.set(record.id, withUsage)
+
+  const result = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a1',
+    text: 'rewritten first answer',
+  })
+  assert.equal(result.status, 200, JSON.stringify(result.json))
+  const edited = harness.records.get('s1:3').branch1s[0].branch2s
+    .find(branch => branch.kind === 'edit')
+  assert.ok(edited)
+  assert.deepEqual(edited.usage, usage)
+  assert.deepEqual(result.json.state.messages.a1.usage, usage)
+  const tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const treeEdit = tree.records.flatMap(record => record.branch1s.flatMap(branch1 => branch1.branch2s))
+    .find(branch => branch.kind === 'edit')
+  assert.equal(treeEdit.tokens, usage.totalTokens)
+})
+
 test('editModelOverwrite keeps the normal edit path, removes the old branch, and inherits its version number', async () => {
   const harness = createHarness({ config: { editModelOverwrite: true } })
   const before = await getState(harness, 's1')
@@ -3181,6 +3213,43 @@ test('continue sends the selected assistant content as a prefix and saves a new 
   assert.equal(call.messages.at(-1).role, 'assistant')
   assert.deepEqual(call.messages.at(-1).content, [{ type: 'text', text: 'second answer' }])
   assert.equal(call.messages.filter(message => message.role === 'user').length, 2)
+})
+
+test('continuing a reply keeps the replaced version usage on the continuation branch', async () => {
+  const harness = createHarness({
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  await getState(harness, 's1')
+  const record = harness.records.get('s1:9')
+  const withUsage = structuredClone(record)
+  const usage = {
+    uncachedInputTokens: 80,
+    outputTokens: 15,
+    cacheReadTokens: 20,
+    cacheWriteTokens: 0,
+    totalTokens: 115,
+  }
+  activeBranch2Of(activeBranch1Of(withUsage)).usage = structuredClone(usage)
+  harness.records.set(record.id, withUsage)
+
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200, JSON.stringify(started.json))
+  assert.equal(started.json.pending, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  const branches = harness.records.get('s1:9').branch1s[0].branch2s
+  assert.equal(branches.length, 2)
+  assert.equal(branches[0].kind, 'original')
+  assert.equal(branches[1].kind, 'continue')
+  assert.deepEqual(branches[0].usage, usage)
+  assert.deepEqual(branches[1].usage, usage)
+  assert.deepEqual(finished.json.messages.a2.usage, usage)
+  const tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const treeRecord = tree.records.find(record => record.turn === 2)
+  assert.equal(treeRecord.branch1s[0].branch2s.find(branch => branch.kind === 'continue').tokens, usage.totalTokens)
 })
 
 test('continueOverwrite keeps the normal continuation path, removes the old branch, and inherits its version number', async () => {

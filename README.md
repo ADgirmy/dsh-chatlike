@@ -6,7 +6,7 @@
 
 - **聊天端会话的操作和功能：** 编辑提问或回答、重新生成、续写、切换分支、隐藏／恢复或删除。
 - **原生的操作体验：** 操作界面复用 DSH 原生输入框，UI，流式动画等，不使用突兀的新开窗口或提示，获得接近原生 DSH 使用体验。
-- **分支树：** 可查看整个会话的分支结构，并提供搜索、筛选、快速定位、命名与备注预览等功能。
+- **分支树：** 可查看整个会话的分支结构，并提供搜索、筛选、多选批量操作、快速定位、命名与备注预览等功能。
 - **简易动画：** 可开启消息切换动画或生成流式动画，使对话体验更流畅。
 - **自定义设置：** 可设置每一个按钮的启用状态，以及动画的启用等，自定义你的Chatlike体验。
 
@@ -75,11 +75,11 @@ dsh plugin --profile web remove dsh-chatlike
 
 ### 分支树
 
-树视图可以预览该会话的全部消息，以及各个分支的依赖结构。支持搜索、筛选、快速定位、隐藏／恢复、删除和版本命名／备注。已离开当前会话表面的历史片段仅只读预览。
+树视图可以预览该会话的全部消息，以及各个分支的依赖结构。支持搜索、筛选、快速定位、隐藏／恢复、删除、版本命名／备注，以及多选批量隐藏／恢复／删除。已离开当前会话表面的历史片段仅只读预览。
 
 ### 分享回答为图片
 
-回答操作栏的分享可导出 PNG，可选择包含提问、会话标题和本轮详情；优先使用 DSH 已渲染的正文，保留原生排版。
+回答操作栏的分享可导出 PNG，可选择包含提问、会话标题和本轮详情；优先使用 DSH 已渲染的正文，保留原生排版。分享窗口可点击“多选消息”勾选当前分支的多个回答，并生成包含每条回答及其提问、本轮详情的长图；三个勾选项统一控制所有选中的回答。也可以不勾选任何消息，此时不生成预览图，且“导出图片”按钮禁用。续写或编辑模型消息产生的新版本会继承被替换版本的 token 用量等本轮详情。
 
 ### 设置
 
@@ -119,7 +119,7 @@ Get chat-client-like controls and experience in DSH: edit messages, regenerate r
 
 - **Chat-client conversation controls:** Edit prompts or replies, regenerate, continue, switch branches, hide/restore, or delete.
 - **Native interaction experience:** The controls reuse DSH's native composer, UI, streaming animation, and more, without abrupt new windows or notices, giving an experience close to native DSH.
-- **Branch tree:** View the branch structure of the entire conversation, with search, filtering, quick navigation, version naming, and note previews.
+- **Branch tree:** View the branch structure of the entire conversation, with search, filtering, multi-select batch operations, quick navigation, version naming, and note previews.
 - **Simple animations:** Enable message switch animations or streaming animations for a smoother conversation experience.
 - **Custom settings:** Configure whether each button is enabled, whether animations are on, and more to customize your Chatlike experience.
 
@@ -188,11 +188,11 @@ Continuation uses the complete content of the current reply as an assistant pref
 
 ### Branch tree
 
-The Tree view previews all messages in the conversation and the dependency structure of each branch. It supports search, filtering, quick navigation, hide/restore, deletion, and version naming/notes. Historical fragments that have left the current conversation surface are read-only previews.
+The Tree view previews all messages in the conversation and the dependency structure of each branch. It supports search, filtering, quick navigation, hide/restore, deletion, version naming/notes, and multi-select batch hide, restore, and delete. Historical fragments that have left the current conversation surface are read-only previews.
 
 ### Share a reply as an image
 
-The Share action in the reply action bar can export a PNG, optionally including the prompt, conversation title, and current-turn details; it prefers DSH's already-rendered body to preserve native formatting.
+The Share action in the reply action bar can export a PNG, optionally including the prompt, conversation title, and current-turn details; it prefers DSH's already-rendered body to preserve native formatting. Use Select messages in the share window to pick multiple replies from the current branch and render a long image with each reply's own prompt and turn details; the three checkboxes apply to every selected reply. No message may be selected; then no preview is generated and Export image is disabled. New versions created by continuing or editing a model reply inherit the replaced version's turn details, including token usage.
 
 ### Settings
 

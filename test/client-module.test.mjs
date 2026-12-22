@@ -91,7 +91,12 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('edit.save'))
   assert.ok(enKeys.includes('delete.option.current'))
   assert.ok(enKeys.includes('delete.option.currentAndDependents'))
+  assert.ok(enKeys.includes('delete.batchTitle'))
+  assert.ok(enKeys.includes('delete.option.selected'))
+  assert.ok(enKeys.includes('delete.option.selectedAndDependents'))
   assert.ok(enKeys.includes('delete.scope'))
+  assert.ok(enKeys.includes('tree.multiSelect'))
+  assert.ok(enKeys.includes('tree.batchDeleteNote'))
   assert.ok(enKeys.includes('error.visibilityFailed'))
   assert.ok(enKeys.includes('error.visibilityFlush'))
   assert.ok(enKeys.includes('notice.regenerateAbortedKept'))
@@ -119,10 +124,10 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(en['markdown.codeBlockTitle'], 'Code block')
   assert.equal(en['action.gitBind'], 'Git bindings')
   assert.equal(zh['action.gitBind'], 'git绑定')
-  assert.equal(en['action.gitBindDescription'], 'Git commit')
-  assert.equal(zh['action.gitBindDescription'], 'git提交')
-  assert.equal(en['settings.quickButtons.gitCommit'], 'Git commit')
-  assert.equal(zh['settings.quickButtons.gitCommit'], 'git提交')
+  assert.equal(en['action.gitBindDescription'], 'Git bindings')
+  assert.equal(zh['action.gitBindDescription'], 'git绑定')
+  assert.equal(en['settings.quickButtons.gitCommit'], 'Git bindings')
+  assert.equal(zh['settings.quickButtons.gitCommit'], 'git绑定')
   assert.equal(en['tree.searchPlaceholder'].includes('commit hashes'), true)
   assert.equal(zh['tree.searchPlaceholder'].includes('commit 哈希'), true)
   assert.equal(en['tree.detailContent'], 'Message content')
@@ -169,6 +174,15 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(en['delete.title'], 'Delete')
   assert.equal(en['delete.option.current'], 'Delete this message')
   assert.equal(en['delete.option.currentAndDependents'], 'Delete this message and its dependent messages')
+  assert.equal(en['delete.batchTitle'], 'Delete selected messages')
+  assert.equal(en['delete.option.selected'], 'Delete selected messages only')
+  assert.equal(en['delete.option.selectedAndDependents'], 'Delete selected messages and all dependent messages')
+  assert.equal(zh['delete.batchTitle'], '删除选中的消息')
+  assert.equal(zh['delete.option.selected'], '仅删除选中的消息')
+  assert.equal(zh['delete.option.selectedAndDependents'], '删除选中的消息及所有后续依赖消息')
+  assert.equal(en['tree.multiSelect'], 'Multi-select')
+  assert.equal(zh['tree.multiSelect'], '多选')
+  assert.equal(en['tree.batchDeleteNote'], 'Selected messages are deleted one at a time. After each deletion, later messages are reattached using the same rules as normal deletion.')
   assert.equal(zh['action.hideTurn'], '隐藏')
   assert.equal(zh['action.showTurn'], '显示')
   assert.equal(zh['action.deleteTurn'], '删除')
@@ -196,7 +210,11 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(zh['share.title'], '分享消息')
   assert.equal(zh['share.exportImage'], '导出图片')
   assert.equal(zh['share.includeQuestion'], '包含提问')
+  assert.equal(zh['share.multiSelect'], '多选消息')
+  assert.equal(zh['share.messageTurn'], '第 {turn} 轮')
+  assert.equal(zh['share.noText'], '无文本')
   assert.ok(enKeys.includes('share.previewAlt'))
+  assert.ok(enKeys.includes('share.multiSelect'))
   assert.equal(source.includes("t('edit.caution.user')"), true)
   for (const removed of [
     'action.editHint',
@@ -324,15 +342,27 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('ShareImageRuntime.toPng'))
   assert.ok(source.includes('shareNativeAnswerHtml(sessionId, nodeKey)'))
   assert.ok(source.includes("className: 'dshcl-share-native-answer'"))
-  assert.ok(source.includes('dangerouslySetInnerHTML: { __html: active.nativeAnswerHtml }'))
+  assert.ok(source.includes('dangerouslySetInnerHTML: { __html: message.nativeAnswerHtml }'))
   assert.ok(source.includes('.dshcl-share-card .dshcl-share-answer :not(pre)>code{overflow-wrap:normal;word-break:normal}'))
   assert.ok(source.includes('skipFonts: false'))
   assert.equal(source.includes('skipFonts: true'), false)
-  assert.ok(source.includes('shareTurnDetailsFromChat(chatSnapshot, nodeKey, info.turn)'))
-  assert.ok(source.includes("branchKind === 'original' || branchKind === 'regenerate'"))
+  assert.ok(source.includes('shareTurnDetailsWithUsage('))
+  assert.ok(source.includes('shareTurnDetailsFromChat(chatSnapshot, nodeKey, message.turn)'))
+  assert.ok(source.includes('message.usage'))
+  assert.equal(source.includes("branchKind === 'original' || branchKind === 'regenerate'"), false)
   assert.ok(source.includes("className: 'dshcl-share-context'"))
   assert.ok(source.includes("t('share.showConversationTitle')"))
   assert.ok(source.includes("t('share.showTurnDetails')"))
+  assert.ok(source.includes("className: 'dshcl-share-picker'"))
+  assert.ok(source.includes("className: 'dshcl-share-message'"))
+  assert.ok(source.includes("className: 'dshcl-share-multiselect-toggle'"))
+  assert.ok(source.includes('.dshcl-share-message{display:flex;flex-direction:column;gap:16px;min-width:0}'))
+  assert.ok(source.includes('.dshcl-share-message + .dshcl-share-message{padding-top:16px;border-top:.5px solid var(--dsw-alias-border-l2)}'))
+  assert.ok(source.includes('.dshcl-share-message-preview{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'))
+  assert.ok(source.includes('if (!hasSelectedMessages)'))
+  assert.ok(source.includes('hasSelectedMessages && rendering && previewUrl === null'))
+  assert.ok(source.includes('!hasSelectedMessages || rendering || previewUrl === null || exporting'))
+  assert.equal(source.includes('disabled: checked && selectedMessageIds.size <= 1'), false)
   assert.ok(source.includes('function editorContextTarget(editor)'))
   assert.ok(source.includes('if (context !== null) next.context = context'))
   assert.ok(source.includes('editorInputRequestFromContext(context)'))
@@ -425,6 +455,7 @@ test('the branch tree model connects reply versions to child turns and marks the
     branchTreeModel, branchTreeHasParallelPrompts, branchTreeHasParallelReplies,
     branchTreeShouldIndentReplies, branchTreeShouldIndentChild,
     branchTreeToggleCollapsed, branchTreeRestoreCollapsed, branchTreeResolveSelection,
+    branchTreeBatchNodes, branchTreeVisibilityTargets, branchTreeDeleteTargets,
     branchTreeEmptySearch, branchTreeSearchFilterCount, branchTreeSearchActive,
     branchTreeSearchEntries, branchTreeSearchMatches, branchTreeSearchRevealKeys,
     branchTreeApplyAnnotation, branchTreeApplyGitRefs, branchTreeNoteLine,
@@ -651,6 +682,36 @@ test('the branch tree model connects reply versions to child turns and marks the
   assert.equal(branchTreeNoteLine(''), '')
   assert.equal(branchTreeNoteLine(undefined), '')
   assert.equal(branchTreeNoteLine('hello'), '//hello')
+  assert.deepEqual(
+    Array.from(branchTreeBatchNodes(model, ['a3', 'a4', 'a2', 'a1', 'a5', 'missing']), node => node.branch2.id),
+    ['a1', 'a4', 'a2', 'a3'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeDeleteTargets(model, ['a3', 'a4', 'a2', 'a1'], 'only'), node => node.branch2.id),
+    ['a1', 'a4', 'a2', 'a3'],
+  )
+  assert.deepEqual(
+    Array.from(branchTreeDeleteTargets(model, ['a3', 'a4', 'a2', 'a1'], 'subtree'), node => node.branch2.id),
+    ['a1', 'a2', 'a3'],
+  )
+  const lockedTree = structuredClone(tree)
+  lockedTree.records[0].branch1s[0].branch2s[1].goalLocked = true
+  const lockedModel = branchTreeModel(lockedTree)
+  assert.deepEqual(
+    Array.from(branchTreeBatchNodes(lockedModel, ['a2', 'a1']), node => node.branch2.id),
+    ['a1'],
+  )
+  const visibilityNodes = [
+    { branch2: { id: 'v1', hidden: false } },
+    { branch2: { id: 'v2', hidden: true } },
+    { branch2: { id: 'v3', hidden: true } },
+  ]
+  const hideTargets = branchTreeVisibilityTargets(visibilityNodes, true)
+  assert.deepEqual(Array.from(hideTargets.targets, node => node.branch2.id), ['v1'])
+  assert.equal(hideTargets.skipped, 2)
+  const showTargets = branchTreeVisibilityTargets(visibilityNodes, false)
+  assert.deepEqual(Array.from(showTargets.targets, node => node.branch2.id), ['v2', 'v3'])
+  assert.equal(showTargets.skipped, 1)
   const focusTree = structuredClone(tree)
   focusTree.records[0].branch1s[0].branch2s[0].messageId = 'assistant-a1'
   focusTree.records[1].branch1s[0].branch2s[0].messageId = 'assistant-a4'
@@ -750,6 +811,8 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     },
     { chatModeOnly: false },
     'content',
+    false,
+    new Set(),
   ]
   let hookIndex = 0
   const layoutEffects = []
@@ -832,11 +895,13 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.ok(source.includes('dshcl-tree-annotation'))
   const promptButton = nodes.find(node => node.props?.role === 'button'
     && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-prompt-button'))
+  assert.equal(String(promptButton.props.className).split(' ').includes('dshcl-tree-prompt-focused'), true)
   assert.equal(promptButton.props['data-dshcl-tree-current'], undefined)
   assert.equal(promptButton.props['aria-current'], undefined)
   assert.equal(JSON.stringify(rendered).includes('tree.current'), false)
   assert.ok(source.includes('.dshcl-tree-prompt-button[data-dshcl-tree-current="1"],.dshcl-tree-answer[data-dshcl-tree-current="1"]{border-color:var(--dsw-alias-state-business-primary)}'))
   assert.ok(source.includes('.dshcl-tree-answer[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover)}'))
+  assert.ok(source.includes('.dshcl-tree-prompt-button.dshcl-tree-prompt-focused{background:var(--dsw-alias-interactive-bg-hover)}'))
   assert.equal(source.includes('.dshcl-tree-prompt-button[aria-pressed="true"]'), false)
   assert.equal(source.includes('dshcl-tree-pill-current'), false)
   assert.ok(source.includes('.dshcl-tree-children{min-width:0;margin-top:2px;margin-left:12px;padding-left:12px;border-left:1px solid var(--dsw-alias-border-l1)}'))
@@ -1005,6 +1070,219 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     String(child?.props?.className ?? '').split(' ').includes('dshcl-tree-filter-chips')), true)
   assert.equal(heading.children.some(child =>
     String(child?.props?.className ?? '').split(' ').includes('dshcl-tree-search-results')), true)
+
+  hookIndex = 0
+  hookValues[14] = true
+  hookValues[15] = new Set(['a1'])
+  let batchDialog = null
+  const multiView = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+    dialog: { set: value => { batchDialog = value } },
+  })
+  nodes.length = 0
+  visit(multiView)
+  assert.equal(hookIndex, hookValues.length)
+  const buttonWithText = text => nodes.find(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes(text))
+  const checkboxes = nodes.filter(node => node.type === 'input'
+    && String(node.props?.className ?? '').split(' ').includes('dshcl-tree-answer-check'))
+  assert.equal(checkboxes.length, 2)
+  assert.equal(checkboxes[0].props.checked, true)
+  assert.equal(checkboxes[1].props.checked, false)
+  assert.equal(checkboxes[0].props.disabled, false)
+  assert.equal(buttonWithText('tree.multiSelectExit') !== undefined, true)
+  assert.equal(buttonWithText('tree.multiHide').props.disabled, false)
+  assert.equal(buttonWithText('tree.multiShow').props.disabled, true)
+  assert.equal(buttonWithText('tree.multiDelete').props.disabled, false)
+  assert.equal(String(buttonWithText('tree.multiDelete').props.className).split(' ').includes('dshcl-tree-tool-danger'), true)
+  const selectedCount = nodes.find(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-multi-count'))
+  assert.equal(selectedCount.children.includes('tree.multiSelectCount'), true)
+  buttonWithText('tree.multiDelete').props.onClick()
+  assert.equal(batchDialog.kind, 'delete')
+  assert.equal(batchDialog.batch, true)
+  assert.equal(batchDialog.hasChildren, true)
+  assert.equal(batchDialog.treeNote, 'tree.batchDeleteNote')
+  assert.equal(typeof batchDialog.submit, 'function')
+  assert.ok(source.includes('.dshcl-tree-answer-shell{position:relative;'))
+  assert.ok(source.includes('.dshcl-tree-answer-check-wrap{position:absolute;top:4px;right:4px;'))
+  assert.equal(source.includes('.dshcl-tree-answer-shell-multi .dshcl-tree-answer{padding-right:30px}'), false)
+  assert.ok(source.includes('.dshcl-tree-batch-note{flex:1 0 100%;'))
+  assert.ok(source.includes('.dshcl-tree-tool.dshcl-tree-tool-danger{color:var(--dsw-alias-state-error-primary)}'))
+
+  hookIndex = 0
+  hookValues[14] = false
+  hookValues[15] = new Set()
+  const normalView = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  nodes.length = 0
+  visit(normalView)
+  assert.equal(buttonWithText('tree.multiSelect') !== undefined, true)
+  assert.equal(nodes.some(node => String(node.props?.className ?? '').split(' ').includes('dshcl-tree-answer-check')), false)
+  assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.multiHide')), false)
+})
+
+test('branch tree multi-select batches skip already hidden or visible versions and delete in tree order', async () => {
+  let loaded
+  const snapshot = {
+    ok: true,
+    writable: true,
+    busy: false,
+    roots: ['r1'],
+    totals: { exchanges: 2, branch1s: 2, branch2s: 3 },
+    records: [
+      {
+        id: 'r1', turn: 1, active: true, parentBranch2Id: null,
+        branch1s: [{
+          id: 'p1', active: true, activeBranch2Id: 'a1', text: 'prompt one', attachmentCount: 0,
+          branch2s: [
+            { id: 'a1', kind: 'original', active: true, hidden: false, text: 'answer one' },
+            { id: 'a2', kind: 'edit', active: false, hidden: true, text: 'answer two' },
+          ],
+        }],
+      },
+      {
+        id: 'r2', turn: 2, active: true, parentBranch2Id: 'a1',
+        branch1s: [{
+          id: 'c1', active: true, activeBranch2Id: 'a3', text: 'child prompt', attachmentCount: 0,
+          branch2s: [
+            { id: 'a3', kind: 'original', active: true, hidden: true, text: 'child answer' },
+          ],
+        }],
+      },
+    ],
+  }
+  const liveState = { writable: true, busy: false, generation: null }
+  const fetchCalls = []
+  const fakeFetch = async (url, init) => {
+    const requestPath = String(url)
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    fetchCalls.push({ path: requestPath, body })
+    let data
+    if (requestPath.endsWith('/tree')) data = structuredClone(snapshot)
+    else if (requestPath.endsWith('/tree-visibility')) data = { ok: true }
+    else if (requestPath.endsWith('/tree-delete')) data = { ok: true, flushed: true }
+    else data = { ok: true }
+    return { ok: true, status: 200, json: async () => data }
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+    fetch: fakeFetch,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const hookValues = [
+    snapshot, false, null, null, new Set(), null, null, null, liveState, new Set(), new Set(),
+    {
+      query: '', turnFrom: '', turnTo: '', dateFrom: '', dateTo: '',
+      role: 'all', attachments: false, shape: 'all', current: false, statuses: [],
+    },
+    { chatModeOnly: false },
+    'content',
+    true,
+    new Set(['a1', 'a2', 'a3']),
+  ]
+  let hookIndex = 0
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState() { return [hookValues[hookIndex++], () => {}] },
+    useEffect() {},
+    useLayoutEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const component = registrations.find(item => item.key === 'conversation.view').value.component
+  let batchDialog = null
+  const renderTree = (selected) => {
+    hookValues[15] = selected
+    hookIndex = 0
+    return component({
+      sessionId: 'session-x',
+      controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+      t: key => key,
+      dialog: { set: value => { batchDialog = value } },
+    })
+  }
+  const collect = (tree) => {
+    const nodes = []
+    const visit = value => {
+      if (Array.isArray(value)) { for (const item of value) visit(item); return }
+      if (value === null || typeof value !== 'object') return
+      nodes.push(value)
+      visit(value.children)
+    }
+    visit(tree)
+    return nodes
+  }
+  const findButton = (nodes, text) => nodes.find(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes(text))
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  const waitForTreeReload = async () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (fetchCalls.some(call => call.path.endsWith('/tree'))) {
+        await tick()
+        return
+      }
+      await tick()
+    }
+    throw new Error('tree reload did not complete')
+  }
+
+  fetchCalls.length = 0
+  const hideButton = findButton(collect(renderTree(new Set(['a1', 'a2', 'a3']))), 'tree.multiHide')
+  assert.ok(hideButton)
+  hideButton.props.onClick()
+  await waitForTreeReload()
+  const hideCalls = fetchCalls.filter(call => call.path.endsWith('/tree-visibility'))
+  assert.deepEqual(hideCalls.map(call => call.body.branch2Id), ['a1'])
+  assert.equal(hideCalls[0].body.hidden, true)
+
+  fetchCalls.length = 0
+  const showButton = findButton(collect(renderTree(new Set(['a1', 'a2', 'a3']))), 'tree.multiShow')
+  assert.ok(showButton)
+  showButton.props.onClick()
+  await waitForTreeReload()
+  const showCalls = fetchCalls.filter(call => call.path.endsWith('/tree-visibility'))
+  assert.deepEqual(showCalls.map(call => call.body.branch2Id), ['a3', 'a2'])
+  assert.equal(showCalls.every(call => call.body.hidden === false), true)
+
+  fetchCalls.length = 0
+  batchDialog = null
+  const deleteButton = findButton(collect(renderTree(new Set(['a1', 'a3']))), 'tree.multiDelete')
+  assert.ok(deleteButton)
+  deleteButton.props.onClick()
+  assert.ok(batchDialog)
+  await batchDialog.submit('only')
+  const onlyCalls = fetchCalls.filter(call => call.path.endsWith('/tree-delete'))
+  assert.deepEqual(onlyCalls.map(call => call.body), [
+    { sessionId: 'session-x', branch2Id: 'a1', mode: 'only' },
+    { sessionId: 'session-x', branch2Id: 'a3', mode: 'only' },
+  ])
+
+  fetchCalls.length = 0
+  await batchDialog.submit('subtree')
+  const subtreeCalls = fetchCalls.filter(call => call.path.endsWith('/tree-delete'))
+  assert.deepEqual(subtreeCalls.map(call => call.body), [
+    { sessionId: 'session-x', branch2Id: 'a1', mode: 'subtree' },
+  ])
 })
 
 test('hiding a version no longer disables edit, regenerate, or unfinished retry actions', () => {
@@ -4541,10 +4819,20 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
       a1: {
         role: 'assistant', turn: 1, hidden: false, text: 'reply',
         canEdit: true, canRegenerate: true, canContinue: true, canHide: true, canDelete: true,
+        usage: { totalTokens: 11 },
       },
       u2: {
         role: 'user', turn: 2, hidden: false, text: 'unfinished prompt',
         hostActions: false, unfinished: true, canContinue: true, canHide: true, canDelete: true,
+      },
+      u3: {
+        role: 'user', turn: 3, hidden: false, text: 'second prompt',
+        canHide: true, canDelete: true,
+      },
+      a2: {
+        role: 'assistant', turn: 3, hidden: false, text: 'second reply',
+        canEdit: true, canRegenerate: true, canHide: true, canDelete: true,
+        usage: { totalTokens: 22 },
       },
     },
   }
@@ -4707,15 +4995,38 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   assert.equal(actionChatSubscriptions, 0,
     'ordinary assistant actions do not subscribe every message to chat snapshot updates')
   assert.equal(activeDialog.kind, 'share')
-  assert.equal(activeDialog.html.includes('reply'), true)
-  assert.equal(activeDialog.question, 'prompt')
-  assert.equal(activeDialog.questionAttachments.length, 1)
-  assert.equal(activeDialog.questionAttachments[0].type, 'image')
+  assert.deepEqual(
+    Array.from(activeDialog.shareMessages, message => message.messageId),
+    ['a1', 'a2'],
+  )
+  assert.equal(activeDialog.shareMessages[0].html.includes('reply'), true)
+  assert.equal(activeDialog.shareMessages[0].question, 'prompt')
+  assert.equal(activeDialog.shareMessages[0].questionAttachments.length, 1)
+  assert.equal(activeDialog.shareMessages[0].questionAttachments[0].type, 'image')
+  assert.equal(activeDialog.shareMessages[0].preview, 'reply')
+  assert.equal(activeDialog.shareMessages[1].question, 'second prompt')
+  assert.equal(activeDialog.shareMessages[1].preview, 'second reply')
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(activeDialog.shareMessages[0].turnDetails)),
+    { tokens: 11 },
+  )
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(activeDialog.shareMessages[1].turnDetails)),
+    { tokens: 22 },
+  )
   activeDialog.conversationTitle = 'Conversation title'
-  activeDialog.turnDetails = { model: 'model-x', provider: 'provider-y', steps: 1, durationMs: 1000 }
+  activeDialog.shareMessages[0].turnDetails = {
+    model: 'model-x', provider: 'provider-y', steps: 1, durationMs: 1000,
+  }
   const shareView = renderDialog()
+  const shareBackdrop = findNode(shareView, node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-backdrop'))
+  assert.equal(String(shareBackdrop.props.className).split(' ').includes('dshcl-share-preparing'), true)
+  assert.equal(shareBackdrop.props['aria-hidden'], 'true')
+  assert.equal(shareBackdrop.props.inert, '')
   const shareElement = findNode(shareView, node => node.props?.active === activeDialog)
   assert.equal(typeof shareElement?.type, 'function')
+  assert.equal(typeof shareElement.props.onPreviewReady, 'function')
   const shareContent = shareElement.type(shareElement.props)
   assert.ok(Array.from(visibleText(shareContent)).includes('share.title'))
   assert.ok(Array.from(visibleText(shareContent)).includes('share.exportImage'))
@@ -4726,8 +5037,29 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
   const shareOptions = findNode(shareHeader, node => node.props?.className === 'dshcl-share-options')
   assert.ok(shareOptions)
   assert.deepEqual(Array.from(visibleText(shareOptions)), [
-    'share.includeQuestion', 'share.showConversationTitle', 'share.showTurnDetails', 'share.rendering',
+    'share.includeQuestion', 'share.showConversationTitle', 'share.showTurnDetails', 'share.multiSelect',
   ])
+  assert.equal(Array.from(visibleText(shareContent)).includes('share.rendering'), true)
+  const shareOptionInputs = []
+  const collectInputs = (tree) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return
+    if (Array.isArray(tree)) { for (const item of tree) collectInputs(item); return }
+    if (tree.type === 'input') shareOptionInputs.push(tree)
+    collectInputs(tree.children)
+  }
+  collectInputs(shareOptions)
+  assert.equal(shareOptionInputs.length, 3)
+  assert.equal(shareOptionInputs.every(input => input.props.disabled !== true), true)
+  const shareCard = findNode(shareContent, node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-share-card'))
+  assert.equal(shareCard.props['aria-hidden'], 'true')
+  assert.ok(findNode(shareContent, node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-share-loading')))
+  assert.ok(source.includes('.dshcl-share-stage-loading{overflow:hidden}'))
+  assert.ok(source.includes('.dshcl-share-loading{position:absolute;inset:0;'))
+  assert.ok(source.includes('image.onload = resolve'))
+  assert.ok(source.includes('.dshcl-backdrop.dshcl-share-preparing{background:transparent;backdrop-filter:none;pointer-events:none;transform:translateX(-200vw)}'))
+  assert.ok(source.includes('onPreviewReady(active)'))
   assert.ok(source.includes('.dshcl-share-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;margin-top:8px}'))
 
   let bridgeChatSubscriptions = 0
@@ -4850,6 +5182,26 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
     'delete.warning', 'dialog.cancel', 'action.deleteTurn',
   ])
   assert.equal(findNode(scopedDeleteContent, node => node.props?.type === 'radio') !== undefined, true)
+  activeDialog = null
+
+  // Batch deletion always offers both scopes, even when no selected row has children.
+  activeDialog = {
+    kind: 'delete', sessionId: 'session-x', batch: true, hasChildren: false,
+    treeNote: 'tree.batchDeleteNote',
+    submit: async () => ({ flushed: true }),
+    reload: async () => {},
+  }
+  const batchDeleteView = renderDialog()
+  const batchDeleteContent = findNode(batchDeleteView, node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-dialog'))
+  assert.equal(batchDeleteContent.props.className.includes('dshcl-dialog-confirm'), false)
+  assert.deepEqual(Array.from(visibleText(batchDeleteContent)), [
+    'delete.batchTitle', '×', 'tree.batchDeleteNote', 'delete.scope',
+    'delete.option.selected', 'delete.option.selectedAndDependents',
+    'delete.warning', 'dialog.cancel', 'action.deleteTurn',
+  ])
+  assert.equal(findNode(batchDeleteContent, node => node.props?.type === 'radio') !== undefined, true)
+  assert.equal(findNode(batchDeleteContent, node => node.type === 'fieldset') !== undefined, true)
   activeDialog = null
 
   // Message actions hand the dialog the child flag that came from state.
@@ -7271,6 +7623,192 @@ test('share turn details read native model, duration, steps and turn counters', 
   })
   assert.equal(helpers.shareTurnDetailsFromChat(snapshot, 'assistant-node', 5), undefined)
   assert.equal(helpers.shareTurnDetailsFromChat(undefined, 'assistant-node', 3), undefined)
+})
+
+test('share message helpers expose one-line previews, question and detail availability', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const helpers = loaded.factory(() => reactStub()).__chatlikeShare
+  assert.equal(helpers.shareableMessage({ text: 'reply' }), true)
+  assert.equal(helpers.shareableMessage({ text: '  ', content: [] }), false)
+  assert.equal(helpers.shareableMessage({ text: '', content: [{ type: 'image', attachment: {} }] }), true)
+  assert.equal(helpers.shareMessagePreview({ text: 'line one\n\nline two' }), 'line one line two')
+  assert.equal(helpers.shareMessageHasQuestion({ question: 'q' }), true)
+  assert.equal(helpers.shareMessageHasQuestion({ questionAttachments: [{ type: 'image' }] }), true)
+  assert.equal(helpers.shareMessageHasQuestion({ question: '   ', questionAttachments: [] }), false)
+  const details = {
+    model: 'm', provider: 'p', durationMs: 2000, steps: 2,
+    toolCalls: 1, subagents: 0, tokens: 1234,
+  }
+  assert.equal(helpers.shareMessageTurnDetails({ turnDetails: details }), details)
+  assert.equal(helpers.shareMessageTurnDetails({}), undefined)
+  assert.deepEqual(Array.from(helpers.shareTurnDetailParts(details, key => key)), [
+    'share.turnModel',
+    'share.turnDuration',
+    'share.turnSteps',
+    'share.turnToolCalls',
+    'share.turnTokens',
+  ])
+  assert.deepEqual(Array.from(helpers.shareTurnDetailParts(undefined, key => key)), [])
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(helpers.shareTurnDetailsWithUsage({ model: 'm' }, { totalTokens: 50 }))),
+    { model: 'm', tokens: 50 },
+  )
+  assert.equal(helpers.shareTurnDetailsWithUsage(undefined, { totalTokens: 0 }), undefined)
+})
+
+test('share dialog multi-selects current-branch messages and applies options to every selected reply', async () => {
+  let loaded
+  const states = []
+  const refs = []
+  let hookIndex = 0
+  let tree
+  let rootProps
+  let scheduled = false
+  let ShareDialog
+  const render = () => {
+    hookIndex = 0
+    tree = ShareDialog(rootProps)
+  }
+  const scheduleRender = () => {
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(() => {
+      scheduled = false
+      render()
+    })
+  }
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState(initial) {
+      const index = hookIndex++
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial
+      return [states[index], (value) => {
+        const next = typeof value === 'function' ? value(states[index]) : value
+        if (Object.is(next, states[index])) return
+        states[index] = next
+        scheduleRender()
+      }]
+    },
+    useEffect() { hookIndex += 1 },
+    useRef(initial) {
+      const index = hookIndex++
+      if (!(index in refs)) refs[index] = { current: initial }
+      return refs[index]
+    },
+  }
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const helpers = loaded.factory(() => react).__chatlikeShare
+  ShareDialog = helpers.ShareDialog
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const findNode = (node, predicate) => {
+    if (node === null || node === undefined || typeof node !== 'object') return undefined
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const found = findNode(child, predicate)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (predicate(node)) return node
+    return node.children === undefined ? undefined : findNode(node.children, predicate)
+  }
+  const findNodes = (node, predicate) => {
+    if (node === null || node === undefined || typeof node !== 'object') return []
+    if (Array.isArray(node)) return node.flatMap(child => findNodes(child, predicate))
+    return [...(predicate(node) ? [node] : []), ...findNodes(node.children, predicate)]
+  }
+  const visibleText = (node) => {
+    if (typeof node === 'string') return [node]
+    if (node === null || node === undefined || typeof node !== 'object') return []
+    if (Array.isArray(node)) return node.flatMap(visibleText)
+    return node.children === undefined ? [] : visibleText(node.children)
+  }
+  const message = (messageId, turn, label, answer, question) => ({
+    messageId,
+    turn,
+    preview: label,
+    question,
+    questionAttachments: [],
+    nativeAnswerHtml: `<p>${answer}</p>`,
+    html: `<p>${answer}</p>`,
+    plainText: null,
+    rawText: answer,
+    images: [],
+    unfinished: false,
+    turnDetails: { model: 'm', provider: 'p', steps: 1, durationMs: 1000 },
+  })
+  rootProps = {
+    active: {
+      messageId: 'a2',
+      conversationTitle: '',
+      resolveImageUrl: undefined,
+      shareMessages: [
+        message('a1', 1, 'first reply', 'first answer', 'first prompt'),
+        message('a2', 2, 'second reply', 'second answer', 'second prompt'),
+      ],
+    },
+    close() {},
+    t: key => key,
+    onPreviewReady() {},
+  }
+  render()
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-answer').length, 1)
+  const toggle = findNode(tree, node =>
+    node.props?.className === 'dshcl-share-multiselect-toggle')
+  assert.ok(toggle)
+  toggle.props.onClick()
+  await flush()
+  const pickerNow = () => findNode(tree, node => node.props?.className === 'dshcl-share-picker')
+  const optionFor = (preview) => findNodes(pickerNow(), node =>
+    node.type === 'label' && node.props?.className === 'dshcl-share-message-option')
+    .find(node => visibleText(node).includes(preview))
+  const secondRow = optionFor('second reply')
+  const firstRow = optionFor('first reply')
+  assert.ok(firstRow)
+  assert.ok(secondRow)
+  assert.notEqual(findNode(secondRow, node => node.type === 'input').props.disabled, true)
+  assert.notEqual(findNode(firstRow, node => node.type === 'input').props.disabled, true)
+
+  findNode(optionFor('first reply'), node => node.type === 'input').props.onChange({ target: { checked: true } })
+  await flush()
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-message').length, 2)
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-question').length, 2)
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-answer').length, 2)
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-turn-details').length, 2)
+
+  const optionLabel = findNodes(tree, node =>
+    node.type === 'label' && node.props?.className === 'dshcl-share-option')
+    .find(node => visibleText(node).includes('share.includeQuestion'))
+  assert.ok(optionLabel)
+  findNode(optionLabel, node => node.type === 'input').props.onChange({ target: { checked: false } })
+  await flush()
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-message').length, 2)
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-question').length, 0)
+
+  findNode(optionFor('second reply'), node => node.type === 'input').props.onChange({ target: { checked: false } })
+  await flush()
+  findNode(optionFor('first reply'), node => node.type === 'input').props.onChange({ target: { checked: false } })
+  await flush()
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-message').length, 0)
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-card').length, 0)
+  assert.equal(findNode(tree, node => node.props?.className === 'dshcl-share-loading'), undefined)
+  assert.equal(findNode(tree, node =>
+    node.type === 'button' && String(node.props?.className ?? '').includes('dshcl-btn-primary')).props.disabled, true)
+
+  findNode(optionFor('first reply'), node => node.type === 'input').props.onChange({ target: { checked: true } })
+  await flush()
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-card').length, 1)
+  assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-answer').length, 1)
 })
 
 test('chat node lookup excludes hidden-turn replay duplicates and prefers the visible copy', () => {
