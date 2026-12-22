@@ -1,6 +1,6 @@
 {
   "name": "dsh-chatlike",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "author": "adgirmy",
   "license": "MIT",
   "homepage": "https://github.com/ADgirmy/dsh-chatlike#readme",
@@ -74,6 +74,7 @@
   },
   "devDependencies": {
     "@tiptap/core": "3.35.2",
+    "@tiptap/extension-document": "3.35.2",
     "@tiptap/extension-image": "3.35.2",
     "@tiptap/extension-mathematics": "3.35.2",
     "@tiptap/extension-table": "3.35.2",
@@ -82,6 +83,7 @@
     "@tiptap/starter-kit": "3.35.2",
     "esbuild": "0.28.2",
     "html-to-image": "1.11.13",
-    "katex": "0.18.10"
+    "katex": "0.18.10",
+    "tiptap-footnotes": "4.0.1"
   }
 }

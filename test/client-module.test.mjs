@@ -130,12 +130,14 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(en['markdown.wrapLines'], 'Wrap lines')
   assert.equal(en['markdown.unwrapLines'], 'Do not wrap lines')
   assert.equal(en['markdown.footnotes'], 'Footnotes')
+  assert.equal(en['editor.footnote'], 'Insert footnote')
   assert.equal(zh['markdown.copy'], '复制')
   assert.equal(zh['markdown.copied'], '复制成功')
   assert.equal(zh['markdown.codeBlockTitle'], '代码块')
   assert.equal(zh['markdown.wrapLines'], '自动换行')
   assert.equal(zh['markdown.unwrapLines'], '取消自动换行')
   assert.equal(zh['markdown.footnotes'], '脚注')
+  assert.equal(zh['editor.footnote'], '插入脚注')
   assert.equal(en['tree.tab'], 'Tree')
   assert.equal(zh['tree.tab'], '树')
   assert.equal(en['tree.textMore'], 'Expand')
@@ -6062,7 +6064,10 @@ test('inline editor serialization reads DSH-rendered code, table alignment, and 
     markdownToEditorHtml('Math $x + y$ is editable visually.').html,
     '<p>Math <span data-type="inline-math" data-latex="x + y"></span> is editable visually.</p>',
   )
-  assert.equal(markdownToEditorHtml('a footnote[^1] stays source-only'), null)
+  assert.equal(
+    markdownToEditorHtml('a footnote[^1] stays source-only').html,
+    '<p>a footnote[^1] stays source-only</p>',
+  )
   assert.equal(markdownToEditorHtml('[reference][id]\n\n[id]: https://example.com').html,
     '<p><a href="https://example.com">reference</a></p>')
 })
@@ -6087,9 +6092,10 @@ test('unsupported Markdown is kept as raw blocks in the visual editor', () => {
 
   const footnotes = parse('Text[^1].\n\n[^1]: First note.\n[^2]: Unused note.')
   assert.equal(footnotes?.ok, true)
-  assert.equal(footnotes.html.includes(`${rawOpen}Text[^1].</div>`), true)
-  assert.equal(footnotes.html.includes(`${rawOpen}[^1]: First note.\n[^2]: Unused note.</div>`), true)
-  assert.equal(editorHtmlToMarkdown(footnotes.html), 'Text[^1].\n\n[^1]: First note.\n[^2]: Unused note.')
+  assert.equal(footnotes.html.includes('<p>Text<sup data-dshcl-footnote-ref="1">1</sup>.</p>'), true)
+  assert.equal(footnotes.html.includes(`${rawOpen}[^2]: Unused note.</div>`), true)
+  assert.equal(footnotes.html.includes('<ol class="footnotes"><li data-id="1"><p>First note.</p></li></ol>'), true)
+  assert.equal(editorHtmlToMarkdown(footnotes.html), 'Text[^1].\n\n[^2]: Unused note.\n\n[^1]: First note.')
 
   const nested = parse('- first <b>raw</b>\n- second **bold**\n\n| A | B |\n| --- | --- |\n| x | <i>y</i> |\n\n> before <i>quote</i>')
   assert.equal(nested?.ok, true)
@@ -6107,6 +6113,285 @@ test('unsupported Markdown is kept as raw blocks in the visual editor', () => {
 
   assert.equal(parse('**bold**').html, '<p><strong>bold</strong></p>')
   assert.equal(editorHtmlToMarkdown('<div data-dshcl-raw-markdown="1" class="dshcl-raw-markdown">raw *text*</div>'), 'raw *text*')
+})
+
+test('footnote Markdown renders editable Tiptap nodes and round-trips', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const {
+    markdownToEditorHtml, editorHtmlToMarkdown,
+    editorBlocksFromEditorHtml, editorVisualHtmlFromBlocks,
+  } = loaded.factory(() => reactStub()).__chatlikeEditor
+
+  const simple = markdownToEditorHtml('Text[^1].\n\n[^1]: First note.')
+  assert.equal(simple.ok, true)
+  assert.equal(
+    simple.html,
+    '<p>Text<sup data-dshcl-footnote-ref="1">1</sup>.</p>\n'
+      + '<ol class="footnotes"><li data-id="1"><p>First note.</p></li></ol>',
+  )
+  assert.equal(editorHtmlToMarkdown(simple.html), 'Text[^1].\n\n[^1]: First note.')
+
+  const multiple = markdownToEditorHtml('A[^a] B[^B] A again[^A].\n\n[^a]: Alpha.\n[^b]: Beta.')
+  assert.equal(multiple.html.includes(
+    'A<sup data-dshcl-footnote-ref="a">1</sup> B<sup data-dshcl-footnote-ref="b">2</sup>'
+      + ' A again<sup data-dshcl-footnote-ref="a">1</sup>.',
+  ), true)
+  assert.equal(multiple.html.includes(
+    '<li data-id="a"><p>Alpha.</p></li>\n<li data-id="b"><p>Beta.</p></li>',
+  ), true)
+  assert.equal(
+    editorHtmlToMarkdown(multiple.html),
+    'A[^a] B[^b] A again[^a].\n\n[^a]: Alpha.\n[^b]: Beta.',
+  )
+
+  const paragraphs = markdownToEditorHtml(
+    'Text[^1].\n\n[^1]: First paragraph.\n\n    Second paragraph.',
+  )
+  assert.equal(paragraphs.html.includes(
+    '<li data-id="1"><p>First paragraph.</p>\n<p>Second paragraph.</p></li>',
+  ), true)
+  assert.equal(
+    editorHtmlToMarkdown(paragraphs.html),
+    'Text[^1].\n\n[^1]: First paragraph.\n\n    Second paragraph.',
+  )
+
+  const nested = markdownToEditorHtml('Text[^1].\n\n[^1]: Note[^2].\n[^2]: Nested.')
+  assert.equal(nested.html.includes(
+    '<li data-id="1"><p>Note<sup data-dshcl-footnote-ref="2">2</sup>.</p></li>',
+  ), true)
+  assert.equal(
+    editorHtmlToMarkdown(nested.html),
+    'Text[^1].\n\n[^1]: Note[^2].\n[^2]: Nested.',
+  )
+
+  assert.equal(
+    markdownToEditorHtml('Missing[^x].').html,
+    '<p>Missing[^x].</p>',
+  )
+
+  const math = markdownToEditorHtml('Text.\n\n$$\n[^1]: not a footnote\n$$')
+  assert.equal(math.html.includes('data-type="block-math"'), true)
+  assert.equal(math.html.includes('<ol class="footnotes">'), false)
+  const fenced = markdownToEditorHtml('```\n[^1]: not a footnote\n```')
+  assert.equal(fenced.html.includes('<pre'), true)
+  assert.equal(fenced.html.includes('<ol class="footnotes">'), false)
+
+  const generatedId = '550e8400-e29b-41d4-a716-446655440000'
+  assert.equal(
+    editorHtmlToMarkdown(
+      `<p>Text<sup data-dshcl-footnote-ref="${generatedId}">1</sup>.</p>\n`
+        + `<ol class="footnotes"><li data-id="${generatedId}"><p>Note.</p></li></ol>`,
+    ),
+    'Text[^1].\n\n[^1]: Note.',
+  )
+
+  const blocks = editorBlocksFromEditorHtml(simple.html)
+  assert.equal(blocks.length, 1)
+  assert.equal(blocks[0].type, 'text')
+  assert.equal(blocks[0].text, 'Text[^1].\n\n[^1]: First note.')
+  const visual = editorVisualHtmlFromBlocks(blocks, [])
+  assert.equal(visual.includes('data-dshcl-footnote-ref="1"'), true)
+  assert.equal(visual.includes('<ol class="footnotes">'), true)
+})
+
+test('footnote Tiptap nodes keep numeric ids as strings when parsing HTML', () => {
+  const context = { window: { __ModuleLoader__: { load() {} } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, context, { filename: 'client.js' })
+  const runtime = context.__DshChatlikeTiptap
+  assert.equal(typeof runtime.DshFootnote, 'object')
+  assert.equal(typeof runtime.DshFootnoteReference, 'object')
+  assert.equal(typeof runtime.DshFootnoteBackrefs, 'object')
+  assert.equal(typeof runtime.DshFootnoteEditing, 'object')
+
+  const footnoteAttributes = runtime.DshFootnote.config.addAttributes.call(runtime.DshFootnote)
+  const footnoteId = footnoteAttributes['data-id'].parseHTML({
+    getAttribute: name => name === 'data-id' ? '1' : null,
+  })
+  assert.equal(footnoteId, '1')
+  assert.equal(typeof footnoteId, 'string')
+
+  const referenceAttributes = runtime.DshFootnoteReference.config.addAttributes.call(
+    runtime.DshFootnoteReference,
+  )
+  const referenceId = referenceAttributes['data-id'].parseHTML({
+    getAttribute: name => name === 'data-dshcl-footnote-ref' ? '1' : null,
+  })
+  assert.equal(referenceId, '1')
+  assert.equal(typeof referenceId, 'string')
+})
+
+test('footnote insertion helper guards invalid selections and picks a unique label', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const { editorCanInsertFootnote, editorInsertFootnote } = loaded.factory(() => reactStub()).__chatlikeEditor
+
+  const position = (name, options = {}) => ({
+    parent: { inlineContent: options.inlineContent !== false },
+    depth: 1,
+    marks: () => options.marks ?? [],
+    node: () => ({ type: { name } }),
+  })
+  const doc = (nodes = []) => ({
+    descendants(callback) {
+      for (const node of nodes) callback(node, 0)
+    },
+  })
+  const guardEditor = (options = {}) => ({
+    isDestroyed: options.destroyed === true,
+    state: {
+      doc: doc(options.nodes ?? []),
+      selection: {
+        $from: position(options.fromName ?? 'paragraph', { inlineContent: options.fromInline }),
+        $to: position(options.toName ?? 'paragraph', {
+          inlineContent: options.toInline,
+          marks: options.marks,
+        }),
+      },
+    },
+  })
+
+  assert.equal(editorCanInsertFootnote(guardEditor(), 0), true)
+  assert.equal(editorCanInsertFootnote(guardEditor({ destroyed: true }), 0), false)
+  assert.equal(editorCanInsertFootnote(guardEditor({ fromInline: false }), 0), false)
+  assert.equal(editorCanInsertFootnote(guardEditor({ toInline: false }), 0), false)
+  assert.equal(editorCanInsertFootnote(
+    guardEditor({ marks: [{ type: { name: 'code' } }] }), 0,
+  ), false)
+  assert.equal(editorCanInsertFootnote(guardEditor({ toName: 'codeBlock' }), 0), false)
+  assert.equal(editorCanInsertFootnote(guardEditor({ toName: 'dshRawMarkdown' }), 0), false)
+  assert.equal(editorCanInsertFootnote(
+    guardEditor({ nodes: [{ type: { name: 'image' }, attrs: {} }] }),
+  ), false)
+
+  const inserted = []
+  let focused = null
+  const insertEditor = {
+    isDestroyed: false,
+    state: {
+      doc: doc([
+        { type: { name: 'footnote' }, attrs: { 'data-id': '1' } },
+        { type: { name: 'footnoteReference' }, attrs: { 'data-id': '2' } },
+        {
+          type: { name: 'dshRawMarkdown' },
+          attrs: {},
+          textContent: '[^3]: reserved\n\n[^4]: reserved too',
+        },
+      ]),
+      selection: {
+        $from: position('paragraph'),
+        $to: position('paragraph'),
+        to: 42,
+      },
+    },
+    chain() {
+      const chain = {
+        focus() { return chain },
+        insertContentAt(at, content) {
+          inserted.push({ at, content })
+          return chain
+        },
+        run() { return true },
+      }
+      return chain
+    },
+    commands: {
+      focusFootnote(id) { focused = id },
+    },
+  }
+  assert.equal(editorInsertFootnote(insertEditor), true)
+  assert.equal(inserted.length, 1)
+  assert.equal(inserted[0].at, 42)
+  assert.equal(inserted[0].content.type, 'footnoteReference')
+  assert.equal(inserted[0].content.attrs['data-id'], '5')
+  assert.equal(focused, '5')
+})
+
+test('footnote editing shortcuts remove a footnote from its first paragraph', () => {
+  const context = { window: { __ModuleLoader__: { load() {} } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, context, { filename: 'client.js' })
+  const extension = context.__DshChatlikeTiptap.DshFootnoteEditing
+  const shortcuts = extension.config.addKeyboardShortcuts.call(extension)
+  assert.deepEqual(Object.keys(shortcuts).sort(), [
+    'Backspace', 'Delete', 'Mod-Backspace', 'Shift-Backspace',
+  ])
+
+  const position = (options = {}) => ({
+    parentOffset: options.parentOffset ?? 0,
+    depth: 3,
+    parent: { content: { size: options.parentContentSize ?? 0 } },
+    node: depth => {
+      if (depth === 3) return { type: { name: 'paragraph' } }
+      if (depth === 2) return options.inFootnote === false
+        ? { type: { name: 'footnotes' } }
+        : { type: { name: 'footnote' }, attrs: { 'data-id': 'a' } }
+      return { type: { name: depth === 0 ? 'doc' : 'footnotes' } }
+    },
+    index: depth => depth === 2 ? (options.index ?? 0) : 0,
+  })
+  const makeEditor = (selection, references = []) => {
+    const deletions = []
+    const tr = {
+      doc: {
+        descendants(callback) {
+          for (const [pos, id] of references) {
+            callback({
+              type: { name: 'footnoteReference' },
+              attrs: { 'data-id': id },
+              nodeSize: 1,
+            }, pos)
+          }
+        },
+      },
+      delete(from, to) { deletions.push([from, to]) },
+    }
+    return {
+      deletions,
+      editor: {
+        state: { selection },
+        commands: { command(build) { return build({ tr }) } },
+      },
+    }
+  }
+  const selection = (options = {}) => ({
+    empty: options.empty !== false,
+    $from: position(options),
+  })
+
+  const backspace = makeEditor(selection(), [[5, 'a'], [12, 'a']])
+  assert.equal(shortcuts.Backspace({ editor: backspace.editor }), true)
+  assert.deepEqual(backspace.deletions, [[12, 13], [5, 6]])
+  assert.equal(shortcuts['Mod-Backspace']({ editor: makeEditor(selection(), [[3, 'a']]).editor }), true)
+  assert.equal(shortcuts['Shift-Backspace']({
+    editor: makeEditor(selection({ parentContentSize: 4 }), [[3, 'a']]).editor,
+  }), true)
+  assert.equal(shortcuts.Backspace({
+    editor: makeEditor(selection({ parentOffset: 1 }), [[3, 'a']]).editor,
+  }), false)
+  assert.equal(shortcuts.Backspace({
+    editor: makeEditor(selection({ index: 1 }), [[3, 'a']]).editor,
+  }), false)
+  assert.equal(shortcuts.Backspace({
+    editor: makeEditor(selection({ inFootnote: false }), [[3, 'a']]).editor,
+  }), false)
+  assert.equal(shortcuts.Backspace({
+    editor: makeEditor(selection({ empty: false }), [[3, 'a']]).editor,
+  }), false)
+  assert.equal(shortcuts.Delete({
+    editor: makeEditor(selection({ parentContentSize: 0 }), [[3, 'a']]).editor,
+  }), true)
+  assert.equal(shortcuts.Delete({
+    editor: makeEditor(selection({ parentContentSize: 4 }), [[3, 'a']]).editor,
+  }), false)
+  assert.equal(shortcuts.Backspace({ editor: makeEditor(selection(), []).editor }), false)
 })
 
 test('source mode builds source and visual documents on the same editor surface', () => {
@@ -6653,6 +6938,12 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.h6'))
   assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.horizontalRule'))
   assert.ok(toolButtons.some(button => button.props['aria-label'] === 'editor.clearFormatting'))
+  const footnoteButton = toolButtons.find(button => button.props['aria-label'] === 'editor.footnote')
+  assert.ok(footnoteButton)
+  assert.equal(footnoteButton.children[0], '†')
+  assert.equal(footnoteButton.props.disabled, true)
+  assert.equal(findAll(editorTree, node => node.type?.name === 'HoverTip'
+    && node.props?.label === 'editor.footnote').length, 1)
   assert.equal(source.includes('editor.can().undo()'), true)
   assert.equal(source.includes('chain.toggleBulletList()'), true)
   assert.equal(source.includes('chain.addRowBefore()'), true)
@@ -6758,6 +7049,8 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(inlineEditorSource.includes('dshcl-inline-source-input'), false)
   assert.equal(inlineEditorSource.includes('sourceImageBlocks'), false)
   assert.equal(inlineEditorSource.includes('TiptapRuntime.DshSourceMarkdown'), true)
+  assert.equal(inlineEditorSource.includes('TiptapRuntime.DshFootnotes.configure'), true)
+  assert.equal(inlineEditorSource.includes('TiptapRuntime.DshFootnoteReference'), true)
   assert.equal(inlineEditorSource.includes('editorSourceDocFromBlocks(blocks, imageNodes)'), true)
   assert.equal(inlineEditorSource.includes('editorVisualHtmlFromBlocks(blocks, imageNodes)'), true)
   assert.equal(inlineEditorSource.includes('editorDocumentMode(currentEditor.state.doc)'), true)
@@ -6765,7 +7058,9 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(inlineEditorSource.includes('handlePaste'), true)
   assert.equal(inlineEditorSource.includes('editor.sourceWithImages'), false)
   assert.equal(inlineEditorSource.includes('scheduleModeNormalization'), true)
-  assert.equal(inlineEditorSource.includes("trailingNode: { notAfter: ['dshSourceMarkdown'] }"), true)
+  assert.equal(inlineEditorSource.includes(
+    "trailingNode: { notAfter: ['dshSourceMarkdown', 'footnotes'] }",
+  ), true)
   assert.equal(inlineEditorSource.includes("setMeta('addToHistory', false)"), true)
   assert.equal(inlineEditorSource.includes('if (nextMode !== modeRef.current) updateEditorMode(nextMode)'), false)
   assert.equal(inlineEditorSource.includes('captureInlineScrollState()'), true)
@@ -6795,6 +7090,11 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal((source.match(/TiptapRuntime\.TaskItem\.configure\(\{ nested: true \}\)/g) ?? []).length, 2)
   assert.equal(source.includes("key: 'split-paragraph'"), true)
   assert.equal(source.includes('runRich(chain => chain.splitBlock())'), true)
+  const actionStart = source.indexOf('const actionTools =')
+  const actionEnd = source.indexOf('const tableTools =', actionStart)
+  assert.ok(actionStart >= 0 && actionEnd > actionStart)
+  assert.equal(source.slice(actionStart, actionEnd).includes("key: 'split-paragraph'"), false)
+  assert.equal((source.match(/key: 'split-paragraph'/g) ?? []).length, 1)
   assert.equal(source.includes("marks: [{ type: 'link', attrs: { href: url, title } }]"), true)
   assert.equal(source.includes('removeLinkRequest'), false)
   assert.equal(findAll(editorTree, node => node.props?.['aria-label'] === 'editor.blockGroup'
@@ -6816,12 +7116,16 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes('let nativeMarkdownClass ='), true)
   assert.equal(source.includes('editor.view.dom.classList.add(name)'), true)
   assert.equal(source.includes("root.className = nativeMarkdownClass === ''"), true)
-  assert.equal(source.includes('markdownToEditorHtml(block.text, undefined, { rawUnsupported: true })'), true)
+  assert.equal(source.includes('markdownToEditorHtml(block.text, undefined, {'), true)
+  assert.equal(source.includes('disableFootnotes: true'), true)
+  assert.equal(source.includes('disableFootnotes,'), true)
   assert.equal(source.includes('markdownToEditorHtml(initialText, undefined, { rawUnsupported: true })'), true)
   assert.equal(source.includes('markdownToEditorHtml(candidate, undefined, { rawUnsupported: true })'), false)
   assert.equal(source.includes('markdownToEditorHtml(draftRef.current, undefined, { rawUnsupported: true })'), true)
   assert.equal(source.includes('TiptapRuntime.DshRawMarkdown'), true)
   assert.equal((source.match(/TiptapRuntime\.DshRawMarkdown/g) ?? []).length, 2)
+  assert.equal((source.match(/TiptapRuntime\.DshFootnoteBackrefs/g) ?? []).length, 2)
+  assert.equal((source.match(/TiptapRuntime\.DshFootnoteEditing/g) ?? []).length, 1)
   assert.equal((source.match(/TiptapRuntime\.DshSourceMarkdown/g) ?? []).length, 1)
   assert.equal(source.includes('dshRawMarkdown'), true)
   assert.equal((source.match(/\/\* dsh-chatlike tiptap runtime begin \*\//g) ?? []).length, 1)

@@ -5,6 +5,12 @@
 ## 中文
 
 
+### 1.4.9 — 2026-12-22
+
+- **富文本编辑器支持脚注。** 现在富文本编辑器可以渲染和操作脚注 Markdown。对于含图片或者有多个文本块的消息暂不支持脚注。
+
+
+
 ### 1.4.8 — 2026-12-21
 
 - **新增消息手动绑定 Git commit 功能。** 每个消息可在git绑定里手动绑定commit hash。目前只支持手动绑定，未做自动快照。该功能可关闭。
@@ -152,6 +158,10 @@
 ## English
 
 
+
+### 1.4.9 — 2026-12-22
+
+- **The rich-text editor now supports footnotes.** The rich-text editor can now render and edit footnote Markdown. Footnotes are not yet supported for messages with images or multiple text blocks.
 
 ### 1.4.8 — 2026-12-21
 
