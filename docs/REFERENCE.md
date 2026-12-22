@@ -10,7 +10,7 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 
 现在分支是**嵌套对话树**，不再只是每轮各自独立的版本：
 
-- 一个分支1是一个提问版本，它的分支2是该提问下的回答版本。
+- 一个分支1是一个提问，它的分支2是该提问下的回答。
 - **每个分支2拥有在它之后发送的后续轮次**；后续轮次又有自己的分支1、分支2 和更多后代，逐层嵌套。
 - 切换任一版本（分支1或分支2）时，这个版本的整棵后续子树一起进入当前显示路径；切换点之前的公共祖先保持不变，同一层的其他版本及其子树隐藏。
 - 旧子树不删除。切回旧版本时，它上次选中的完整后代路径会恢复。
@@ -288,7 +288,7 @@ Chatlike 为 DSH 带来类似 DeepSeek Chat 的对话体验：在同一个对话
 
 ### 兼容性与验证
 
-- DSH `0.3.0-rc.4`（desktop profile），插件版本 `1.4.7`。
+- DSH `0.3.0-rc.4`（desktop profile），插件版本 `1.4.8`。
 - 自己实现依赖 DSH 内部接口：`sessionController.prompt`、surface-replace、`agent.phase` 轮次同步、会话消息投影、存储域、插件日志记录（`appendPluginRecord`）和槽位 owner 的 `TurnLocation` 结构；DSH 升级后可能需要适配。
 - **树视图轮次导航过滤依赖的是 DSH 运行时内部结构，不是公开稳定的插件 API。** 为避免用 DOM `hidden` 隐藏残留轮次破坏轮次导航虚拟列表的索引和间距，客户端直接包装 Chat 快照的 `navigation.items()`，并直接访问 `ProjectionValueStore.apply()`／`rows`／`changed()` 来过滤 `turnOutline` 值、再通过 `conversation.snapshot.set()` 触发 Chat 重读；组件卸载或隐藏集合变化时会还原这些临时包装。这些对象、私有字段和方法没有 DSH 的跨版本兼容承诺，DSH 升级后必须重新验证轮次导航的隐藏、还原、索引和间距。
 - **更早历史分页过滤依赖 DSH 的 Session 事件窗口内部 API。** Chatlike 包装会话绑定的 `eventSource.prepend`，在页进入 DSH Conversation 组装前按隐藏回合集合丢弃事件，并依赖 DSH 的 turn/step 事件坐标判断回合归属；`eventSource`、事件坐标、分页缓存及 `loadThrough` 行为没有跨版本兼容承诺，DSH 升级后需要重新验证正常“加载更早”、隐藏旧分支不出现、分页游标和 `hasMore` 行为。
@@ -583,7 +583,7 @@ The Share action first calls `shareNativeAnswerHtml(sessionId, nodeKey)`: it clo
 
 ### Compatibility and verification
 
-- DSH `0.3.0-rc.4` (desktop profile); plugin version `1.4.7`.
+- DSH `0.3.0-rc.4` (desktop profile); plugin version `1.4.8`.
 - The implementation depends on internal DSH surfaces: `sessionController.prompt`, surface replacement, `agent.phase` turn sync, message projections, storage domains, plugin log records (`appendPluginRecord`), and the `TurnLocation` slot-owner structure. A DSH upgrade may require changes.
 - **The Tree turn-rail filter depends on DSH runtime internals, not a stable public plugin API.** To avoid DOM `hidden` markers breaking the turn navigator virtualizer’s indices and spacing, the client wraps the Chat snapshot’s `navigation.items()`, directly accesses `ProjectionValueStore.apply()` / `rows` / `changed()` to filter the `turnOutline` value, and uses `conversation.snapshot.set()` to make Chat re-read; the temporary wrappers are restored when the component unmounts or the hidden set changes. These objects, private fields, and methods have no DSH cross-version compatibility promise, so each DSH upgrade must re-verify rail hiding, restoration, indices, and spacing.
 - **Filtering older history depends on DSH's internal Session event-window API.** Chatlike wraps the session binding's `eventSource.prepend` to drop events before DSH's Conversation assembler sees an older page, and uses DSH turn/step event coordinates to attribute those events to turns. `eventSource`, its event coordinates, pagination buffers, and `loadThrough` behavior have no cross-version compatibility promise; each DSH upgrade must re-verify normal “Load earlier”, hidden old branches staying out, pagination cursors, and `hasMore`.

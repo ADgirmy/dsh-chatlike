@@ -765,6 +765,84 @@ test('exchange records keep optional prompt and reply names and notes', () => {
   assert.throws(() => parseExchangeRecord(wrongType), error => error.code === 'invalid-exchange-record')
 })
 
+test('exchange records keep optional explicit Git references on reply versions', () => {
+  const exchange = createExchangeRecord({
+    id: 's1:3', sessionId: 's1', turn: 1, userSeq: 3, userMessageId: 'u1',
+    assistantSeq: 4, assistantMessageId: 'a1', userText: 'prompt', assistantText: 'answer',
+    branch1Id: 'b1-a', branch2Id: 'b2-a', now: 100,
+  })
+  exchange.branch1s[0].branch2s[0].gitRefs = [
+    {
+      id: 'ref-a',
+      repo: '  /repo/a  ',
+      commit: '  1234  ',
+      subject: 'first subject',
+      committedAt: 123,
+      name: '  Main commit  ',
+      note: '  line one\nline two  ',
+    },
+    {
+      id: 'ref-b',
+      repo: '/repo/b',
+      commit: 'abcd',
+      name: '   ',
+      note: '',
+    },
+  ]
+
+  const parsed = parseExchangeRecord(exchange)
+  assert.deepEqual(parsed.branch1s[0].branch2s[0].gitRefs, [
+    {
+      id: 'ref-a',
+      repo: '/repo/a',
+      commit: '1234',
+      subject: 'first subject',
+      committedAt: 123,
+      name: 'Main commit',
+      note: 'line one\nline two',
+    },
+    {
+      id: 'ref-b',
+      repo: '/repo/b',
+      commit: 'abcd',
+    },
+  ])
+  assert.deepEqual(parseExchangeRecord(JSON.parse(JSON.stringify(parsed))), parsed)
+
+  const nextBranch2 = addBranch2(parsed, {
+    id: 'b2-b', text: 'another answer', kind: 'edit', now: 110,
+  })
+  const nextBranch1 = activeBranch1Of(nextBranch2)
+  assert.equal(nextBranch1.branch2s[0].gitRefs[0].id, 'ref-a')
+  assert.equal(nextBranch1.branch2s[1].gitRefs, undefined)
+
+  const copiedPrompt = addBranch1(nextBranch2, {
+    id: 'b1-b', branch2Id: 'b2-copy', text: 'edited prompt', now: 120,
+  })
+  const copied = activeBranch1Of(copiedPrompt)
+  assert.equal(copied.branch2s[0].gitRefs, undefined)
+
+  const empty = structuredClone(parsed)
+  empty.branch1s[0].branch2s[0].gitRefs = []
+  assert.equal('gitRefs' in parseExchangeRecord(empty).branch1s[0].branch2s[0], false)
+
+  const tooLongName = structuredClone(parsed)
+  tooLongName.branch1s[0].branch2s[0].gitRefs[0].name = 'x'.repeat(81)
+  assert.throws(() => parseExchangeRecord(tooLongName), error => error.code === 'invalid-exchange-record')
+  const tooLongNote = structuredClone(parsed)
+  tooLongNote.branch1s[0].branch2s[0].gitRefs[0].note = 'x'.repeat(2001)
+  assert.throws(() => parseExchangeRecord(tooLongNote), error => error.code === 'invalid-exchange-record')
+  const duplicateId = structuredClone(parsed)
+  duplicateId.branch1s[0].branch2s[0].gitRefs[1].id = 'ref-a'
+  assert.throws(() => parseExchangeRecord(duplicateId), error => error.code === 'invalid-exchange-record')
+  const emptyRepo = structuredClone(parsed)
+  emptyRepo.branch1s[0].branch2s[0].gitRefs[0].repo = '   '
+  assert.throws(() => parseExchangeRecord(emptyRepo), error => error.code === 'invalid-exchange-record')
+  const wrongShape = structuredClone(parsed)
+  wrongShape.branch1s[0].branch2s[0].gitRefs = 'not an array'
+  assert.throws(() => parseExchangeRecord(wrongShape), error => error.code === 'invalid-exchange-record')
+})
+
 test('hidden state belongs to the selected question+answer pair', () => {
   const exchange = createExchangeRecord({
     id: 's1:3',

@@ -466,6 +466,17 @@ window.__ModuleLoader__.load({
       }
       return nativeMarkdownSupport
     }
+    let nativeCreatePortal
+    function getCreatePortal() {
+      if (nativeCreatePortal !== undefined) return nativeCreatePortal
+      try {
+        const reactDom = require('react-dom')
+        nativeCreatePortal = typeof reactDom?.createPortal === 'function' ? reactDom.createPortal : null
+      } catch {
+        nativeCreatePortal = null
+      }
+      return nativeCreatePortal
+    }
     function markdownLabelsFor(t) {
       if (typeof t !== 'function') return FALLBACK_MARKDOWN_LABELS
       const label = (key, fallback) => {
@@ -498,6 +509,7 @@ window.__ModuleLoader__.load({
     const SWITCH_ANIMATION_FIELD = 'switchAnimation'
     const STREAM_ANIMATION_FIELD = 'streamAnimation'
     const QUICK_BUTTONS_FIELD = 'quickButtons'
+    const QUICK_BUTTON_GIT_COMMIT_FIELD = 'quickButtonGitCommit'
     const DEFAULT_ENABLED_QUICK_BUTTONS = [
       'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
     ]
@@ -509,6 +521,7 @@ window.__ModuleLoader__.load({
       SWITCH_ANIMATION_FIELD,
       STREAM_ANIMATION_FIELD,
       QUICK_BUTTONS_FIELD,
+      QUICK_BUTTON_GIT_COMMIT_FIELD,
       ASSISTANT_IMAGE_INSERTION_ENABLED_FIELD,
       ASSISTANT_IMAGE_TEXT_ENABLED_FIELD,
     ]
@@ -755,6 +768,7 @@ window.__ModuleLoader__.load({
       'settings.quickButtons.share': 'Share',
       'settings.quickButtons.delete': 'Delete',
       'settings.quickButtons.viewInTree': 'View in tree',
+      'settings.quickButtons.gitCommit': 'Git commit',
       'settings.group.general': 'General settings',
       'settings.group.animation': 'Animation',
       'settings.group.experimental': 'Experimental features',
@@ -864,7 +878,7 @@ window.__ModuleLoader__.load({
       'tree.selectAria': 'Select reply {reply} of prompt {prompt}',
       'tree.textMore': 'Expand',
       'tree.textLess': 'Collapse',
-      'tree.searchPlaceholder': 'Search prompts and replies…',
+      'tree.searchPlaceholder': 'Search prompts, replies, commit hashes, names, and notes…',
       'tree.searchFilter': 'Filter search results',
       'tree.searchAll': 'All messages',
       'tree.searchCurrent': 'Current branch only',
@@ -895,6 +909,26 @@ window.__ModuleLoader__.load({
       'tree.annotationName': 'Short name',
       'tree.annotationNote': 'Note',
       'tree.annotationFailed': 'Could not save the name and note.',
+      'action.gitBind': 'Git bindings',
+      'action.gitBindDescription': 'Git commit',
+      'tree.detailContent': 'Message content',
+      'tree.detailGit': 'Git bindings',
+      'gitBind.title': 'Git bindings',
+      'gitBind.add': 'Add reference',
+      'gitBind.edit': 'Edit reference',
+      'gitBind.empty': 'No Git bindings yet.',
+      'gitBind.repo': 'Repository path',
+      'gitBind.commit': 'Commit',
+      'gitBind.name': 'Name',
+      'gitBind.note': 'Note',
+      'gitBind.addButton': 'Add',
+      'gitBind.save': 'Save',
+      'gitBind.saving': 'Saving…',
+      'gitBind.remove': 'Remove',
+      'gitBind.cancel': 'Cancel',
+      'gitBind.noWorkspaceRepo': 'No workspace Git repository detected; enter a repository path manually.',
+      'error.gitRef': 'Could not resolve the Git repository or commit.',
+      'error.gitUnavailable': 'Git is not available.',
     }
 
     const ZH = {
@@ -1123,6 +1157,7 @@ window.__ModuleLoader__.load({
       'settings.quickButtons.share': '分享',
       'settings.quickButtons.delete': '删除',
       'settings.quickButtons.viewInTree': '在树中查看',
+      'settings.quickButtons.gitCommit': 'git提交',
       'settings.group.general': '通用设置',
       'settings.group.animation': '动画',
       'settings.group.experimental': '实验性功能',
@@ -1232,7 +1267,7 @@ window.__ModuleLoader__.load({
       'tree.selectAria': '选择提问 {prompt} 的回答 {reply}',
       'tree.textMore': '展开',
       'tree.textLess': '收起',
-      'tree.searchPlaceholder': '搜索提问和回答…',
+      'tree.searchPlaceholder': '搜索提问、回答、commit 哈希、名称和备注…',
       'tree.searchFilter': '筛选搜索结果',
       'tree.searchAll': '全部消息',
       'tree.searchCurrent': '只看当前分支',
@@ -1263,6 +1298,26 @@ window.__ModuleLoader__.load({
       'tree.annotationName': '短名称',
       'tree.annotationNote': '备注',
       'tree.annotationFailed': '无法保存名称和备注。',
+      'action.gitBind': 'git绑定',
+      'action.gitBindDescription': 'git提交',
+      'tree.detailContent': '消息内容',
+      'tree.detailGit': 'git绑定',
+      'gitBind.title': 'git绑定',
+      'gitBind.add': '添加引用',
+      'gitBind.edit': '编辑引用',
+      'gitBind.empty': '还没有绑定 Git 引用。',
+      'gitBind.repo': '仓库路径',
+      'gitBind.commit': 'Commit',
+      'gitBind.name': '名称',
+      'gitBind.note': '备注',
+      'gitBind.addButton': '添加',
+      'gitBind.save': '保存',
+      'gitBind.saving': '保存中…',
+      'gitBind.remove': '移除',
+      'gitBind.cancel': '取消',
+      'gitBind.noWorkspaceRepo': '未检测到工作区 Git 仓库，请手动填写仓库路径。',
+      'error.gitRef': '无法解析 Git 仓库或提交。',
+      'error.gitUnavailable': 'Git 不可用。',
     }
 
     const CSS = `
@@ -1291,6 +1346,7 @@ html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] 
 .dshcl-actions{display:inline-flex;align-items:center;gap:8px}
 .dshcl-branch-group{display:inline-flex;align-items:center;order:-1}
 .dshcl-tooltip{display:inline-flex;align-items:safe center;gap:8px;position:fixed;z-index:100;width:max-content;box-sizing:border-box;max-width:min(50vw,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:3px 7px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);color:var(--dsw-alias-tooltip-label);font-size:13px;line-height:20px;white-space:pre-line;overflow-wrap:break-word;pointer-events:none;animation:dshcl-tooltip-in 150ms var(--ds-ease-in-out,ease)}
+.dshcl-tooltip[data-portal="1"]{z-index:1100}
 .dshcl-tooltip[data-side="bottom"]{transform:translateX(-50%)}
 .dshcl-tooltip[data-side="top"]{transform:translate(-50%,-100%)}
 .dshcl-tooltip-label{min-width:0}
@@ -1494,6 +1550,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-inline-tool[data-role="inlineCode"]{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .dshcl-inline-tool-separator{width:1px;height:18px;margin:0 3px;background:var(--dsw-alias-border-l2);flex:none}
 .dshcl-inline-toolbar-spacer{flex:1 1 8px}
+.dshcl-inline-locate{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.dshcl-inline-locate:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-inline-locate:disabled{opacity:.4;cursor:default}
+.dshcl-inline-locate:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.dshcl-inline-locate svg{display:block;width:15px;height:15px}
 .dshcl-inline-tool-primary{background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base);font-weight:600}
 .dshcl-inline-tool-primary:hover:not(:disabled){background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base);opacity:.9}
 .dshcl-inline-note,.dshcl-inline-error{margin:0;font-size:12px;line-height:18px}
@@ -1700,6 +1761,45 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-locate-outline{position:fixed;z-index:1000;box-sizing:border-box;border:2px solid var(--dsw-alias-state-business-primary);border-radius:12px;pointer-events:none}
 @media (max-width:820px){.dshcl-tree-header{flex-wrap:wrap;padding:16px 16px 10px}.dshcl-tree-scroll{display:block;overflow-y:auto;padding:0 16px 20px}.dshcl-tree-layout{display:block;min-height:0}.dshcl-tree-tree-pane{height:auto;overflow-y:visible;overflow-x:auto}.dshcl-tree-detail{height:auto;max-height:none;margin-top:14px;overflow:visible}}
 /* Visual editing makes DSH's own Markdown DOM editable instead of replacing it. */
+.dshcl-tree-detail-tabs{display:flex;align-items:center;gap:4px;margin:0 0 12px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.dshcl-tree-detail-tab{height:30px;padding:0 8px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1;cursor:pointer}
+.dshcl-tree-detail-tab:hover{color:var(--dsw-alias-label-primary)}
+.dshcl-tree-detail-tab[aria-selected="true"]{border-bottom-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary);font-weight:600}
+.dshcl-tree-detail-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.dshcl-tree-detail-panel{min-width:0}
+.dshcl-gitbind{display:flex;flex-direction:column;gap:8px;min-width:0;color:var(--dsw-alias-label-primary)}
+.dshcl-gitbind-empty{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
+.dshcl-gitbind-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.55}
+.dshcl-gitbind-list{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
+.dshcl-gitbind-item{min-width:0;padding:8px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2)}
+.dshcl-gitbind-repo{min-width:0;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dshcl-gitbind-meta{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;margin-top:2px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+.dshcl-gitbind-commit{display:inline-block;padding:0 4px;border-radius:4px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:16px}
+.dshcl-gitbind-subject{margin-top:3px;color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.dshcl-gitbind-name{margin-top:4px;color:var(--dsw-alias-label-primary);font-size:12px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+.dshcl-gitbind-note{margin:3px 0 0;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.dshcl-gitbind-item-actions{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-top:7px}
+.dshcl-gitbind-inline-btn{height:24px;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:1;cursor:pointer}
+.dshcl-gitbind-inline-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshcl-gitbind-inline-btn:disabled{opacity:.45;cursor:default}
+.dshcl-gitbind-inline-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.dshcl-gitbind-form{display:flex;flex-direction:column;gap:6px;min-width:0}
+.dshcl-gitbind-item .dshcl-gitbind-form{margin-top:8px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l1)}
+.dshcl-gitbind-fields{display:flex;flex-direction:column;gap:6px}
+.dshcl-gitbind-field{display:flex;flex-direction:column;gap:3px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
+.dshcl-gitbind-field input,.dshcl-gitbind-field textarea{box-sizing:border-box;width:100%;margin:0;padding:5px 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.5}
+.dshcl-gitbind-field textarea{min-height:48px;resize:vertical}
+.dshcl-gitbind-field input:focus,.dshcl-gitbind-field textarea:focus{outline:none;border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 25%,transparent)}
+.dshcl-gitbind-form-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px}
+.dshcl-gitbind .dshcl-btn{height:28px;padding:0 10px;font-size:12px}
+.dshcl-gitbind-add{border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1)}
+.dshcl-gitbind-add > summary{display:flex;align-items:center;min-height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;cursor:pointer;list-style:none}
+.dshcl-gitbind-add > summary::-webkit-details-marker{display:none}
+.dshcl-gitbind-add[open] > summary{border-bottom:1px solid var(--dsw-alias-border-l1)}
+.dshcl-gitbind-add-body{display:flex;flex-direction:column;gap:6px;padding:8px}
+.dshcl-gitbind-error{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.5}
+.dshcl-dialog.dshcl-gitrefs-dialog{width:min(680px,100%);max-height:min(88vh,860px)}
+.dshcl-gitrefs-dialog-content{display:flex;flex-direction:column;min-width:0}
 `
 
     // ---------------------------------------------------------------------
@@ -2811,6 +2911,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       'service-unavailable': 'error.service',
       'storage-unavailable': 'error.storage',
       'storage-failed': 'error.storage',
+      'invalid-git-reference': 'error.gitRef',
+      'git-unavailable': 'error.gitUnavailable',
       network: 'error.network',
       forbidden: 'error.forbidden',
       invalid: 'error.invalid',
@@ -2856,6 +2958,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       switchAnimation: true, streamAnimation: true,
       assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
       enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
+      quickButtonGitCommit: true,
     })
     const messageActionsRunning = createStore({})
     function setMessageActionsRunning(sessionId, running) {
@@ -3476,6 +3579,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const STREAM_SCROLL_FOLLOW_THRESHOLD = 25
     const STREAM_SCROLL_READER_COOLDOWN_MS = 180
     const STREAM_SCROLL_READER_SETTLE_MS = 550
+    const STREAM_SCROLL_SPACER_GRACE_MS = 300
     const STREAM_SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
     const streamingScrollDirect = new WeakMap()
     const streamingScrollFollowing = new WeakMap()
@@ -3550,6 +3654,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const floorNow = () => Math.max(
         0, Number(scroller.scrollHeight ?? 0) - Number(scroller.clientHeight ?? 0),
       )
+      let spacerElement
+      let spacerLookupDone = false
+      const readSpacerHeight = () => {
+        if (!spacerLookupDone || spacerElement?.isConnected === false) {
+          spacerLookupDone = true
+          spacerElement = typeof scroller.querySelector === 'function'
+            ? scroller.querySelector('[data-chat-turn-spacer]') : null
+        }
+        const raw = spacerElement?.style?.height ?? ''
+        if (raw === '') return 0
+        const height = Number.parseFloat(raw)
+        return Number.isFinite(height) ? Math.max(0, height) : 0
+      }
       const nearBottom = (top, floor) => Math.abs(floor - top) <= STREAM_SCROLL_FOLLOW_THRESHOLD
       const foldActive = () => (
         (typeof scroller.querySelector === 'function'
@@ -3602,9 +3719,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const initialFloor = floorNow()
       let lastTargetFloor = initialFloor
       let lastTargetAt = nowMs()
+      let lastSpacerHeight = readSpacerHeight()
+      let spacerGrewAt = -Infinity
       lastRequestedTop = initialTop
       following = active && shouldFollow(initialTop, initialFloor)
       const followingState = () => following
+      const observeSpacerHeight = (at) => {
+        const height = readSpacerHeight()
+        const grew = height > lastSpacerHeight + STREAM_SCROLL_TARGET_EPSILON
+        if (grew) spacerGrewAt = at
+        lastSpacerHeight = height
+        return grew
+      }
 
       const directWrite = (top) => {
         if (disposed) {
@@ -3635,6 +3761,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       function measureTarget(at) {
         const floor = floorNow()
+        observeSpacerHeight(at)
         const elapsed = at - lastTargetAt
         if (elapsed > 0 && elapsed < 2000) {
           const delta = floor - lastTargetFloor
@@ -3980,8 +4107,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           nativeSet(value)
           return
         }
+        const now = nowMs()
+        const spacerGrew = observeSpacerHeight(now)
+        const spacerAdjusted = spacerGrew
+          || (spacerGrewAt >= 0 && now - spacerGrewAt <= STREAM_SCROLL_SPACER_GRACE_MS)
         if (following && followIntent() === false) {
           clearDeferred()
+          if (finishing) {
+            finish()
+            nativeSet(value)
+            return
+          }
           stopFollowing()
           nativeSet(value)
           return
@@ -4004,6 +4140,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             return
           }
         } else if (following && followIntent() === true) {
+          if (finishing) {
+            if (spacerAdjusted) {
+              // Completion reserved fold room and wrote a compensating
+              // position. Keep ownership and ease to the new bottom instead
+              // of jumping there and handing scroll back to DSH.
+              maybeScroll()
+              return
+            }
+            // A non-spacer completion adjustment preserves the visible
+            // content with a non-bottom position; hand ownership back to DSH.
+            finish()
+            nativeSet(value)
+            return
+          }
           // A DSH layout adjustment while it still reports following must not
           // flash the viewport backward; wait for the next follow update.
           return
@@ -6215,22 +6365,40 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return map
     }
 
-    function locateEditedMessage(sessionId, nodeKey, turn) {
+    function locateEditedMessage(sessionId, nodeKey, turn, kind = 'user') {
       if (typeof document === 'undefined') return false
       const roots = sessionRoots(sessionId)
       if (roots.length === 0) return false
+      const assistant = kind === 'assistant'
       let row
       if (typeof nodeKey === 'string' && nodeKey !== '') {
         const rows = rowsByNodeKeyForSession(sessionId).get(nodeKey) ?? []
-        row = rows.find(candidate => candidate.getAttribute('data-chat-flow-kind') === 'user') ?? rows[0]
+        if (assistant) {
+          row = rows.find(candidate => candidate.getAttribute('data-chat-flow-kind') === 'assistant-step'
+            && candidate.getAttribute('data-chat-group-part') === 'response')
+            ?? rows.find(candidate => candidate.getAttribute('data-chat-group-part') === 'response')
+            ?? rows.find(candidate => candidate.getAttribute('data-chat-flow-kind') === 'assistant-step')
+            ?? rows[0]
+        } else {
+          row = rows.find(candidate => candidate.getAttribute('data-chat-flow-kind') === 'user') ?? rows[0]
+        }
       }
       if (row === undefined && Number.isInteger(turn)) {
         for (const root of roots) {
-          for (const candidate of root.querySelectorAll('[data-chat-turn]')) {
-            if (candidate.getAttribute('data-chat-turn') !== String(turn)) continue
-            if (candidate.getAttribute('data-chat-flow-kind') !== 'user') continue
-            row = candidate
-            break
+          if (assistant) {
+            for (const candidate of root.querySelectorAll('[data-chat-turn]')) {
+              if (candidate.getAttribute('data-chat-turn') !== String(turn)) continue
+              if (candidate.getAttribute('data-chat-flow-kind') !== 'assistant-step') continue
+              if (candidate.getAttribute('data-chat-group-part') === 'reasoning') continue
+              row = candidate
+            }
+          } else {
+            for (const candidate of root.querySelectorAll('[data-chat-turn]')) {
+              if (candidate.getAttribute('data-chat-turn') !== String(turn)) continue
+              if (candidate.getAttribute('data-chat-flow-kind') !== 'user') continue
+              row = candidate
+              break
+            }
           }
           if (row !== undefined) break
         }
@@ -6480,16 +6648,55 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       container.appendChild(document.createTextNode(text))
     }
 
+    // DSH's streaming Markdown arm intentionally leaves TeX delimiters literal
+    // until the settled render. Once a formula is complete, the continuation
+    // preview switches to that settled arm so DSH renders it with the native
+    // KaTeX styling. Over-triggering (for example on dollar signs in code) only
+    // gives up the incremental parser for the rest of the preview; it does not
+    // change how DSH parses the document.
+    function containsCompletedMath(text) {
+      if (typeof text !== 'string' || text.length === 0) return false
+      if (!text.includes('$') && !text.includes('\\')) return false
+      let dollarRuns = 0
+      let parenOpen = false
+      let parenClose = false
+      let bracketOpen = false
+      let bracketClose = false
+      for (let index = 0; index < text.length; index += 1) {
+        const char = text[index]
+        if (char === '\\') {
+          const next = text[index + 1]
+          if (next === '(') parenOpen = true
+          else if (next === ')') parenClose = true
+          else if (next === '[') bracketOpen = true
+          else if (next === ']') bracketClose = true
+          index += 1
+          if ((parenOpen && parenClose) || (bracketOpen && bracketClose)) return true
+          continue
+        }
+        if (char !== '$') continue
+        let end = index + 1
+        while (text[end] === '$') end += 1
+        const run = end - index
+        index = end - 1
+        if (run !== 1 && run !== 2) continue
+        dollarRuns += 1
+        if (dollarRuns >= 2) return true
+      }
+      return false
+    }
+
     function paintContinuationMarkdown(state, text, streaming = false, labels = FALLBACK_MARKDOWN_LABELS) {
       if (state.nativeRoot !== undefined) {
         const nextLabels = labels ?? FALLBACK_MARKDOWN_LABELS
+        const nextStreaming = streaming === true && !containsCompletedMath(text)
         if (state.nativeText === text
-          && state.nativeStreaming === streaming
+          && state.nativeStreaming === nextStreaming
           && state.nativeLabels === nextLabels) return
         const render = () => {
           state.nativeRoot.render(h(state.nativeSupport.MarkdownText, {
             text,
-            streaming,
+            streaming: nextStreaming,
             labels: nextLabels,
           }))
         }
@@ -6502,7 +6709,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           render()
         }
         state.nativeText = text
-        state.nativeStreaming = streaming
+        state.nativeStreaming = nextStreaming
         state.nativeLabels = nextLabels
         state.markdownText = text
         state.streamText = undefined
@@ -7030,6 +7237,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
+    function LinkIcon() {
+      return h(Icon, null,
+        h('path', { d: 'M6.2 9.8l3.6-3.6' }),
+        h('path', { d: 'M7.3 4.6l1.2-1.2a2.7 2.7 0 0 1 3.8 3.8l-1.2 1.2' }),
+        h('path', { d: 'M8.7 11.4l-1.2 1.2a2.7 2.7 0 0 1-3.8-3.8l1.2-1.2' }),
+      )
+    }
+
     function RegenerateIcon() {
       return h(Icon, null,
         h('path', { d: 'M13 6.2A5.2 5.2 0 1 0 13.3 9.6' }),
@@ -7083,7 +7298,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return h(Icon, null, h('path', { d: 'M6 3.2L10.8 8 6 12.8' }))
     }
 
-    function IconButton({ label, description, disabled, silentDisabled, ongoing, onClick, children }) {
+    // Shared DSH-styled hover text for Chatlike controls. It keeps the anchor
+    // element in place and portals the bubble so input-dock, tree, and dialog
+    // clipping cannot hide it. Controls whose visible text would repeat the
+    // hint verbatim (for example the source/visual toggle) render without it.
+    function chainEvent(handler, next) {
+      if (typeof handler !== 'function') return next
+      return (event) => {
+        handler(event)
+        next(event)
+      }
+    }
+
+    function HoverTip({ label, description, children }) {
       const [tooltip, setTooltip] = useState(null)
       const tooltipRef = useRef(null)
       useLayoutEffect(() => {
@@ -7107,7 +7334,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setTooltip({ ...tooltip, left, top, side, placed: true })
       }, [tooltip])
       const showTooltip = (event) => {
-        if (event?.pointerType === 'touch') return
+        if (label === undefined || label === null || label === '' || event?.pointerType === 'touch') return
         const target = event?.currentTarget
         if (target === null || target === undefined || typeof target.getBoundingClientRect !== 'function') return
         const rect = target.getBoundingClientRect()
@@ -7125,46 +7352,63 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const hideTooltip = () => {
         setTooltip(current => current === null ? current : null)
       }
-      return h(React.Fragment, null,
-        h('button', {
-          type: 'button',
-          className: 'dshcl-icon-btn',
-          'aria-label': label,
-          'aria-description': description !== undefined && description !== label ? description : undefined,
-          'aria-disabled': disabled === true ? 'true' : undefined,
-          'data-dshcl-silent-disabled': disabled === true && silentDisabled === true ? 'true' : undefined,
-          'data-action-ongoing': ongoing === true ? '' : undefined,
-          onPointerEnter: showTooltip,
-          onPointerLeave: hideTooltip,
-          onPointerDown: (event) => {
+      const child = children !== null && typeof children === 'object' && children.type !== undefined
+        ? children : null
+      let trigger = children
+      if (child !== null && typeof React.cloneElement === 'function') {
+        const childProps = child.props !== null && typeof child.props === 'object' ? child.props : {}
+        const extra = {
+          onPointerEnter: chainEvent(childProps.onPointerEnter, showTooltip),
+          onPointerLeave: chainEvent(childProps.onPointerLeave, hideTooltip),
+          onPointerDown: chainEvent(childProps.onPointerDown, (event) => {
             if (event?.pointerType === 'touch') hideTooltip()
-          },
-          onFocus: (event) => {
+          }),
+          onFocus: chainEvent(childProps.onFocus, (event) => {
             const target = event?.currentTarget
             if (target !== null && target !== undefined && typeof target.matches === 'function'
               && target.matches(':focus-visible') === false) return
             showTooltip(event)
+          }),
+          onBlur: chainEvent(childProps.onBlur, hideTooltip),
+          onClick: chainEvent(childProps.onClick, hideTooltip),
+        }
+        if (description !== undefined && description !== label) extra['aria-description'] = description
+        trigger = React.cloneElement(child, extra)
+      }
+      let tooltipNode = null
+      if (tooltip !== null) {
+        const createPortal = typeof document !== 'undefined' && document.body !== null && document.body !== undefined
+          ? getCreatePortal() : null
+        const bubble = h('span', {
+          ref: tooltipRef,
+          className: 'dshcl-tooltip',
+          role: 'tooltip',
+          'data-side': tooltip.side,
+          'data-portal': createPortal === null ? undefined : '1',
+          style: {
+            left: tooltip.left,
+            top: tooltip.top,
+            visibility: tooltip.placed === true ? 'visible' : 'hidden',
           },
-          onBlur: hideTooltip,
+        }, h('span', { className: 'dshcl-tooltip-label' }, label))
+        tooltipNode = createPortal === null ? bubble : createPortal(bubble, document.body)
+      }
+      return h(React.Fragment, null, trigger, tooltipNode)
+    }
+
+    function IconButton({ label, description, tooltip, disabled, silentDisabled, ongoing, onClick, children }) {
+      return h(HoverTip, { label: tooltip ?? label, description },
+        h('button', {
+          type: 'button',
+          className: 'dshcl-icon-btn',
+          'aria-label': label,
+          'aria-disabled': disabled === true ? 'true' : undefined,
+          'data-dshcl-silent-disabled': disabled === true && silentDisabled === true ? 'true' : undefined,
+          'data-action-ongoing': ongoing === true ? '' : undefined,
           onClick: (event) => {
-            hideTooltip()
             if (disabled !== true && typeof onClick === 'function') onClick(event)
           },
-        }, h('span', { className: 'dshcl-icon', 'aria-hidden': 'true' }, children)),
-        tooltip === null
-          ? null
-          : h('span', {
-            ref: tooltipRef,
-            className: 'dshcl-tooltip',
-            role: 'tooltip',
-            'data-side': tooltip.side,
-            style: {
-              left: tooltip.left,
-              top: tooltip.top,
-              visibility: tooltip.placed === true ? 'visible' : 'hidden',
-            },
-          }, h('span', { className: 'dshcl-tooltip-label' }, label)),
-      )
+        }, h('span', { className: 'dshcl-icon', 'aria-hidden': 'true' }, children)))
     }
 
     function BranchSwitcher({ info, onSwitch, disabled, silentDisabled, t }) {
@@ -9387,52 +9631,55 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           h('span', { className: 'dshcl-editing-badge' }, t('edit.mode.editing')),
           historyTools.length > 0
             ? h('span', { className: 'dshcl-inline-tool-group', role: 'group', 'aria-label': t('editor.historyGroup') },
-              ...historyTools.map(tool => h('button', {
-                key: tool.key, type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.key,
-                title: t(tool.name), 'aria-label': t(tool.name),
-                disabled: busy || tool.disabled === true,
-                onMouseDown: (event) => { event.preventDefault() },
-                onClick: tool.run,
-              }, tool.label)))
+              ...historyTools.map(tool => h(HoverTip, { key: tool.key, label: t(tool.name) },
+                h('button', {
+                  type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.key,
+                  'aria-label': t(tool.name),
+                  disabled: busy || tool.disabled === true,
+                  onMouseDown: (event) => { event.preventDefault() },
+                  onClick: tool.run,
+                }, tool.label))))
             : null,
           historyTools.length > 0 ? h('span', { className: 'dshcl-inline-tool-separator', 'aria-hidden': 'true' }) : null,
           formatting.length > 0
             ? h('span', { className: 'dshcl-inline-tool-group', role: 'group', 'aria-label': t('editor.inlineGroup') },
-              ...formatting.map(tool => h('button', {
-                key: tool.key, type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.role ?? tool.key,
-                title: t(tool.name), 'aria-label': t(tool.name), 'aria-pressed': tool.pressed,
-                disabled: busy || blockKind === 'codeBlock',
-                onMouseDown: (event) => { event.preventDefault() },
-                onClick: tool.run,
-              }, tool.label)))
+              ...formatting.map(tool => h(HoverTip, { key: tool.key, label: t(tool.name) },
+                h('button', {
+                  type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.role ?? tool.key,
+                  'aria-label': t(tool.name), 'aria-pressed': tool.pressed,
+                  disabled: busy || blockKind === 'codeBlock',
+                  onMouseDown: (event) => { event.preventDefault() },
+                  onClick: tool.run,
+                }, tool.label))))
             : null,
           formatting.length > 0 ? h('span', { className: 'dshcl-inline-tool-separator', 'aria-hidden': 'true' }) : null,
           tools.length > 0
             ? h('span', { className: 'dshcl-inline-tool-group', role: 'group', 'aria-label': t('editor.blockGroup') },
-              ...tools.map(tool => h('button', {
-                key: tool.key, type: 'button', className: 'dshcl-inline-tool',
-                title: t(tool.name), 'aria-label': t(tool.name), 'aria-pressed': tool.pressed,
-                disabled: busy,
-                onMouseDown: (event) => { event.preventDefault() },
-                onClick: tool.run,
-              }, tool.label)))
+              ...tools.map(tool => h(HoverTip, { key: tool.key, label: t(tool.name) },
+                h('button', {
+                  type: 'button', className: 'dshcl-inline-tool',
+                  'aria-label': t(tool.name), 'aria-pressed': tool.pressed,
+                  disabled: busy,
+                  onMouseDown: (event) => { event.preventDefault() },
+                  onClick: tool.run,
+                }, tool.label))))
             : null,
           actionTools.length > 0
             ? h('span', { className: 'dshcl-inline-tool-group', role: 'group', 'aria-label': t('editor.actionGroup') },
-              ...actionTools.map(tool => h('button', {
-                key: tool.key, type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.key,
-                title: t(tool.name), 'aria-label': t(tool.name),
-                disabled: busy,
-                onMouseDown: (event) => { event.preventDefault() },
-                onClick: tool.run,
-              }, tool.label)))
+              ...actionTools.map(tool => h(HoverTip, { key: tool.key, label: t(tool.name) },
+                h('button', {
+                  type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.key,
+                  'aria-label': t(tool.name),
+                  disabled: busy,
+                  onMouseDown: (event) => { event.preventDefault() },
+                  onClick: tool.run,
+                }, tool.label))))
             : null,
           mode === 'visual' && assistantImageInsertionEnabled
             ? h(React.Fragment, null,
               h('span', { className: 'dshcl-inline-tool-separator', 'aria-hidden': 'true' }),
               h('label', {
                 className: 'dshcl-inline-tool dshcl-inline-image-add',
-                title: t('editor.addImage'),
                 'aria-disabled': busy || imageBusy ? 'true' : undefined,
               },
               t('editor.addImage'),
@@ -9448,10 +9695,19 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           h('span', { className: 'dshcl-inline-toolbar-spacer' }),
           h('button', {
             type: 'button', className: 'dshcl-inline-tool',
-            title: mode === 'visual' ? t('editor.source') : t('editor.visual'),
             onMouseDown: (event) => { event.preventDefault() },
             onClick: toggleSource,
           }, mode === 'visual' ? t('editor.source') : t('editor.visual')),
+          h(HoverTip, { label: t('edit.mode.locate') },
+            h('button', {
+              type: 'button', className: 'dshcl-inline-locate',
+              'aria-label': t('edit.mode.locate'),
+              onClick: () => {
+                locateEditedMessage(
+                  sessionId, nodeKey, Number.isInteger(info?.turn) ? info.turn : undefined, 'assistant',
+                )
+              },
+            }, h(LocateIcon))),
         ),
         h('div', { className: 'dshcl-inline-actions', role: 'group' },
           h('div', { className: 'dshcl-inline-note' }, t('editor.hint')),
@@ -9468,25 +9724,27 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         tableTools.length > 0
           ? h('div', { className: 'dshcl-inline-subtoolbar', role: 'group', 'aria-label': t('editor.tableGroup') },
             h('span', { className: 'dshcl-inline-subtoolbar-label' }, t('editor.tableGroup')),
-            ...tableTools.map(tool => h('button', {
-              key: tool.key, type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.key,
-              title: t(tool.name), 'aria-label': t(tool.name),
-              'aria-pressed': tool.pressed === true ? 'true' : undefined,
-              disabled: busy || tool.disabled === true,
-              onMouseDown: (event) => { event.preventDefault() },
-              onClick: tool.run,
-            }, tool.label)))
+            ...tableTools.map(tool => h(HoverTip, { key: tool.key, label: t(tool.name) },
+              h('button', {
+                type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.key,
+                'aria-label': t(tool.name),
+                'aria-pressed': tool.pressed === true ? 'true' : undefined,
+                disabled: busy || tool.disabled === true,
+                onMouseDown: (event) => { event.preventDefault() },
+                onClick: tool.run,
+              }, tool.label))))
           : null,
         codeBlockTools.length > 0
           ? h('div', { className: 'dshcl-inline-subtoolbar', role: 'group', 'aria-label': t('editor.codeBlockGroup') },
             h('span', { className: 'dshcl-inline-subtoolbar-label' }, t('editor.codeBlockGroup')),
-            ...codeBlockTools.map(tool => h('button', {
-              key: tool.key, type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.key,
-              title: t(tool.name), 'aria-label': t(tool.name),
-              disabled: busy,
-              onMouseDown: (event) => { event.preventDefault() },
-              onClick: tool.run,
-            }, tool.label)))
+            ...codeBlockTools.map(tool => h(HoverTip, { key: tool.key, label: t(tool.name) },
+              h('button', {
+                type: 'button', className: 'dshcl-inline-tool', 'data-role': tool.key,
+                'aria-label': t(tool.name),
+                disabled: busy,
+                onMouseDown: (event) => { event.preventDefault() },
+                onClick: tool.run,
+              }, tool.label))))
           : null,
         inputRequest !== null
           ? h('form', {
@@ -9572,25 +9830,25 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 h('span', { className: 'dshcl-inline-image-glyph', 'aria-hidden': 'true' }, '▧'),
                 h('span', { className: 'dshcl-inline-image-name' }, name),
                 assistantImageTextEnabled
-                  ? h('input', {
-                    type: 'text',
-                    className: 'dshcl-inline-image-map',
-                    value: typeof node.attrs.imageText === 'string' ? node.attrs.imageText : '',
-                    placeholder: '[image]',
-                    spellCheck: false,
-                    'aria-label': `${t('editor.imageMapText')}: ${name}`,
-                    title: t('editor.imageMapText'),
-                    disabled: busy || imageBusy,
-                    onChange: (event) => setImageMappingText(position, event.target.value),
-                  })
+                  ? h(HoverTip, { label: t('editor.imageMapText') },
+                    h('input', {
+                      type: 'text',
+                      className: 'dshcl-inline-image-map',
+                      value: typeof node.attrs.imageText === 'string' ? node.attrs.imageText : '',
+                      placeholder: '[image]',
+                      spellCheck: false,
+                      'aria-label': `${t('editor.imageMapText')}: ${name}`,
+                      disabled: busy || imageBusy,
+                      onChange: (event) => setImageMappingText(position, event.target.value),
+                    }))
                   : null,
-                h('button', {
-                  type: 'button', className: 'dshcl-inline-image-remove',
-                  title: t('editor.removeImage'),
-                  'aria-label': `${t('editor.removeImage')}: ${name}`,
-                  disabled: busy || imageBusy,
-                  onClick: () => removeImage(index),
-                }, '×'))
+                h(HoverTip, { label: t('editor.removeImage') },
+                  h('button', {
+                    type: 'button', className: 'dshcl-inline-image-remove',
+                    'aria-label': `${t('editor.removeImage')}: ${name}`,
+                    disabled: busy || imageBusy,
+                    onClick: () => removeImage(index),
+                  }, '×')))
             }))
           : null,
         error !== null ? h('div', { className: 'dshcl-inline-error', role: 'alert' }, error) : null,
@@ -9779,6 +10037,21 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           showNotice(notice, t('tree.openInTreeFailed'), { tone: 'error' })
         }
       }
+      const openGitBindings = () => {
+        if (locked) return
+        if (typeof info.branch2Id !== 'string' || info.branch2Id === '') return
+        if (dialog === undefined || dialog === null || typeof dialog.set !== 'function') return
+        dialog.set({
+          kind: 'gitRefs',
+          sessionId,
+          branch2Id: info.branch2Id,
+          refs: Array.isArray(info.gitRefs) ? info.gitRefs : [],
+          disabled: state.writable !== true,
+          onChanged: () => {
+            if (typeof controller?.load === 'function') void controller.load(true).catch(() => {})
+          },
+        })
+      }
       const editDescription = info.canEdit !== true
         ? (goalLocked ? goalReason : t('error.editUnavailable'))
         : locked ? lockTitle : undefined
@@ -9874,6 +10147,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               silentDisabled: silentPending,
               onClick: startDelete,
             }, h(TrashIcon))
+            : null,
+          preferences.quickButtonGitCommit !== false
+            && typeof info.branch2Id === 'string' && info.branch2Id !== ''
+            ? h(IconButton, {
+              label: t('action.gitBind'),
+              tooltip: t('action.gitBindDescription'),
+              disabled: locked,
+              silentDisabled: silentPending,
+              onClick: openGitBindings,
+            }, h(LinkIcon))
             : null,
           h(VariantPatchBridge, {
             sessionId,
@@ -10001,6 +10284,21 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           submit: (mode) => controller.deleteTurn(turn, mode),
         })
       }
+      const openGitBindings = () => {
+        if (locked) return
+        if (typeof info.branch2Id !== 'string' || info.branch2Id === '') return
+        if (dialog === undefined || dialog === null || typeof dialog.set !== 'function') return
+        dialog.set({
+          kind: 'gitRefs',
+          sessionId,
+          branch2Id: info.branch2Id,
+          refs: Array.isArray(info.gitRefs) ? info.gitRefs : [],
+          disabled: state.writable !== true,
+          onChanged: () => {
+            if (typeof controller?.load === 'function') void controller.load(true).catch(() => {})
+          },
+        })
+      }
       const hideDescription = locked
         ? lockTitle
         : hidden ? undefined : info.canHide === true ? undefined : t('error.unavailable')
@@ -10062,6 +10360,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               onClick: startDelete,
             }, h(TrashIcon))
             : null,
+          preferences.quickButtonGitCommit !== false
+            && typeof info.branch2Id === 'string' && info.branch2Id !== ''
+            ? h(IconButton, {
+              label: t('action.gitBind'),
+              tooltip: t('action.gitBindDescription'),
+              disabled: locked,
+              silentDisabled: silentPending,
+              onClick: openGitBindings,
+            }, h(LinkIcon))
+            : null,
         ),
       )
     }
@@ -10098,16 +10406,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             showNotice(notice, localizedError(error, t), { tone: 'error' })
           })
       }
-      return h('button', {
-        type: 'button',
-        className: 'dshcl-continue-stop',
-        'aria-label': t('action.stopContinue'),
-        title: t('action.stopContinue'),
-        disabled: stopping,
-        onClick: stop,
-      }, h('svg', {
-        viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': 'true',
-      }, h('rect', { x: 3, y: 3, width: 10, height: 10, rx: 3, fill: 'currentColor' })))
+      return h(HoverTip, { label: t('action.stopContinue') },
+        h('button', {
+          type: 'button',
+          className: 'dshcl-continue-stop',
+          'aria-label': t('action.stopContinue'),
+          disabled: stopping,
+          onClick: stop,
+        }, h('svg', {
+          viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': 'true',
+        }, h('rect', { x: 3, y: 3, width: 10, height: 10, rx: 3, fill: 'currentColor' }))))
     }
 
     function branchTreeFilteredRailItems(items, hidden, keep = null) {
@@ -11163,14 +11471,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const sendDisabled = busy || hydrating || target.seeded !== true
         || input.phase !== 'plain' || (input.draft.trim() === '' && input.attachmentIds.length === 0)
         || state.pending !== null || state.busy === true || state.generation?.pending === true
-      return h('button', {
-        type: 'button',
-        className: 'dshcl-edit-submit',
-        'aria-label': t('edit.mode.send'),
-        title: t('edit.mode.send'),
-        disabled: sendDisabled,
-        onClick: () => { void submitEdit() },
-      }, h('span', { className: 'dshcl-icon', 'aria-hidden': 'true' }, h(EditIcon)))
+      return h(HoverTip, { label: t('edit.mode.send') },
+        h('button', {
+          type: 'button',
+          className: 'dshcl-edit-submit',
+          'aria-label': t('edit.mode.send'),
+          disabled: sendDisabled,
+          onClick: () => { void submitEdit() },
+        }, h('span', { className: 'dshcl-icon', 'aria-hidden': 'true' }, h(EditIcon))))
     }
 
     /**
@@ -11237,23 +11545,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             ? null
             : h('span', { className: 'dshcl-edit-dock-error', role: 'alert' }, error),
           h('span', { className: 'dshcl-edit-dock-actions' },
-            h('button', {
-              type: 'button',
-              className: 'dshcl-edit-dock-locate',
-              'aria-label': t('edit.mode.locate'),
-              title: t('edit.mode.locate'),
-              onClick: () => {
-                locateEditedMessage(sessionId, nodeKey, Number.isInteger(target.turn) ? target.turn : undefined)
-              },
-            }, h(LocateIcon)),
-            h('button', {
-              type: 'button',
-              className: 'dshcl-edit-dock-close',
-              'aria-label': t('edit.mode.exit'),
-              title: t('edit.mode.exit'),
-              disabled: busy || hydrating || target.seeded !== true,
-              onClick: () => { editActions.get(sessionId)?.exit?.() },
-            }, '×'),
+            h(HoverTip, { label: t('edit.mode.locate') },
+              h('button', {
+                type: 'button',
+                className: 'dshcl-edit-dock-locate',
+                'aria-label': t('edit.mode.locate'),
+                onClick: () => {
+                  locateEditedMessage(sessionId, nodeKey, Number.isInteger(target.turn) ? target.turn : undefined)
+                },
+              }, h(LocateIcon))),
+            h(HoverTip, { label: t('edit.mode.exit') },
+              h('button', {
+                type: 'button',
+                className: 'dshcl-edit-dock-close',
+                'aria-label': t('edit.mode.exit'),
+                disabled: busy || hydrating || target.seeded !== true,
+                onClick: () => { editActions.get(sessionId)?.exit?.() },
+              }, '×')),
           ),
         ),
       )
@@ -11571,31 +11879,31 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               ? { width: 64, height: 64 }
               : (editorImageFit(Number(attachment?.width), Number(attachment?.height)) ?? { width: 240, height: 240 })
             const alt = typeof attachment?.name === 'string' && attachment.name !== '' ? attachment.name : 'image'
-            return h('div', {
-              key: `image-${index}`,
-              className: 'dshcl-share-attachment-image',
-              style: { width: fit.width, height: fit.height },
-              title: alt,
-            }, src !== ''
-              ? h('img', {
-                src,
-                alt,
-                style: { objectPosition: compact ? 'center' : shareImagePosition(attachment) },
-              })
-              : h('span', { className: 'dshcl-share-attachment-loading' },
-                t(attachmentId === '' || resolved === '' ? 'share.imageUnavailable' : 'share.imageLoading')))
+            return h(HoverTip, { key: `image-${index}`, label: alt },
+              h('div', {
+                className: 'dshcl-share-attachment-image',
+                style: { width: fit.width, height: fit.height },
+              }, src !== ''
+                ? h('img', {
+                  src,
+                  alt,
+                  style: { objectPosition: compact ? 'center' : shareImagePosition(attachment) },
+                })
+                : h('span', { className: 'dshcl-share-attachment-loading' },
+                  t(attachmentId === '' || resolved === '' ? 'share.imageUnavailable' : 'share.imageLoading'))))
           }
           if (item?.type === 'file') {
             const attachment = item.attachment ?? {}
             const name = typeof attachment.name === 'string' && attachment.name !== '' ? attachment.name : 'file'
             const meta = shareFileMeta(attachment)
-            return h('div', { key: `file-${index}`, className: 'dshcl-share-file', title: name },
-              h('span', { className: 'dshcl-share-file-icon' }, h(ShareFileIcon)),
-              h('span', { className: 'dshcl-share-file-copy' },
-                h('span', { className: 'dshcl-share-file-name' }, name),
-                meta === '' ? null : h('span', { className: 'dshcl-share-file-meta' }, meta),
-              ),
-            )
+            return h(HoverTip, { key: `file-${index}`, label: name },
+              h('div', { className: 'dshcl-share-file' },
+                h('span', { className: 'dshcl-share-file-icon' }, h(ShareFileIcon)),
+                h('span', { className: 'dshcl-share-file-copy' },
+                  h('span', { className: 'dshcl-share-file-name' }, name),
+                  meta === '' ? null : h('span', { className: 'dshcl-share-file-meta' }, meta),
+                ),
+              ))
           }
           return null
         }).filter(Boolean)
@@ -11665,13 +11973,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             h('h2', { id: 'dshcl-dialog-title' }, t('share.title')),
             shareOptions,
           ),
-          h('button', {
-            type: 'button',
-            className: 'dshcl-dialog-close',
-            'aria-label': t('dialog.close'),
-            title: t('dialog.close'),
-            onClick: close,
-          }, '×'),
+          h(HoverTip, { label: t('dialog.close') },
+            h('button', {
+              type: 'button',
+              className: 'dshcl-dialog-close',
+              'aria-label': t('dialog.close'),
+              onClick: close,
+            }, '×')),
         ),
         h('div', {
           className: 'dshcl-share-stage',
@@ -11933,14 +12241,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           h('div', { className: 'dshcl-dialog-header' },
             h('h2', { id: 'dshcl-dialog-title' },
               t(active.role === 'assistant' ? 'edit.title.assistant' : 'edit.title.user')),
-            h('button', {
-              type: 'button',
-              className: 'dshcl-dialog-close',
-              'aria-label': t('dialog.close'),
-              title: t('dialog.close'),
-              'aria-disabled': busy ? 'true' : undefined,
-              onClick: () => { if (!busy) dialog.set(null) },
-            }, '×'),
+            h(HoverTip, { label: t('dialog.close') },
+              h('button', {
+                type: 'button',
+                className: 'dshcl-dialog-close',
+                'aria-label': t('dialog.close'),
+                'aria-disabled': busy ? 'true' : undefined,
+                onClick: () => { if (!busy) dialog.set(null) },
+              }, '×')),
           ),
           editCaution === null ? null : h('p', { id: 'dshcl-edit-caution' }, editCaution),
           h('textarea', {
@@ -12039,6 +12347,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             }, busy ? t('exportVersions.busy') : t('exportVersions.confirm.confirm')),
           ),
         )
+      } else if (active?.kind === 'gitRefs') {
+        body = h(GitRefsDialog, { key: active.branch2Id, active, close, t, focusRef: cancelRef })
       } else if (active?.kind === 'share') {
         body = h(ShareDialog, { key: active.messageId, active, close, t })
       } else if (active?.kind === 'delete') {
@@ -12047,14 +12357,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             ? h('h2', { id: 'dshcl-dialog-title' }, t('delete.confirmTitle'))
             : h('div', { className: 'dshcl-dialog-header' },
               h('h2', { id: 'dshcl-dialog-title' }, t('delete.title')),
-              h('button', {
-                type: 'button',
-                className: 'dshcl-dialog-close',
-                'aria-label': t('dialog.close'),
-                title: t('dialog.close'),
-                'aria-disabled': busy ? 'true' : undefined,
-                onClick: () => { if (!busy) dialog.set(null) },
-              }, '×'),
+              h(HoverTip, { label: t('dialog.close') },
+                h('button', {
+                  type: 'button',
+                  className: 'dshcl-dialog-close',
+                  'aria-label': t('dialog.close'),
+                  'aria-disabled': busy ? 'true' : undefined,
+                  onClick: () => { if (!busy) dialog.set(null) },
+                }, '×')),
             ),
           simpleDelete || active.treeNote === undefined
             ? null
@@ -12156,6 +12466,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         || active?.kind === 'continueConfirm'
         || active?.kind === 'exportVersionsConfirm'
         || simpleDelete
+      const dialogClass = active?.kind === 'share'
+        ? 'dshcl-dialog dshcl-share-dialog'
+        : active?.kind === 'gitRefs'
+          ? 'dshcl-dialog dshcl-gitrefs-dialog'
+          : centeredConfirmation ? 'dshcl-dialog dshcl-dialog-confirm' : 'dshcl-dialog'
 
       return h(React.Fragment, null,
         h('style', { 'data-dshcl-style': '1' }, CSS),
@@ -12166,9 +12481,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           },
         }, h('div', {
           ref: dialogRef,
-          className: active?.kind === 'share'
-            ? 'dshcl-dialog dshcl-share-dialog'
-            : centeredConfirmation ? 'dshcl-dialog dshcl-dialog-confirm' : 'dshcl-dialog',
+          className: dialogClass,
           role: active?.kind === 'delete' || active?.kind === 'exportVersionsConfirm' ? 'alertdialog' : 'dialog',
           'aria-modal': 'true',
           'aria-labelledby': 'dshcl-dialog-title',
@@ -12189,13 +12502,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               action()
             },
           }, toast.actionLabel),
-          h('button', {
-            type: 'button',
-            className: 'dshcl-notice-close',
-            'aria-label': t('notice.dismiss'),
-            title: t('notice.dismiss'),
-            onClick: () => { notice.set(null) },
-          }, '×'),
+          h(HoverTip, { label: t('notice.dismiss') },
+            h('button', {
+              type: 'button',
+              className: 'dshcl-notice-close',
+              'aria-label': t('notice.dismiss'),
+              onClick: () => { notice.set(null) },
+            }, '×')),
         ),
       )
     }
@@ -12213,7 +12526,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
     function ChatlikeSettingsPanel({ configForm, view, t }) {
       const snapshot = useConfigFormSnapshot(configForm)
-      const [saving, setSaving] = useState(null)
       const [failed, setFailed] = useState(null)
       useEffect(() => {
         if (view === 'page') resetChatlikeDetailScroll()
@@ -12222,17 +12534,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       if (view === 'summary' || snapshot.status !== 'ready') return null
       const writable = snapshot.writable === true
       const toggle = (field, next) => {
-        if (saving !== null || !writable) return
+        if (!writable) return
         setFailed(null)
-        setSaving(field)
         Promise.resolve(configForm.set(field, next))
           .then(saved => { if (saved === false) setFailed(field) }, () => { setFailed(field) })
-          .finally(() => { setSaving(current => current === field ? null : current) })
       }
       const resetDefaults = async () => {
-        if (saving !== null || !writable) return
+        if (!writable) return
         setFailed(null)
-        setSaving('reset')
         try {
           for (const field of UI_SETTING_FIELDS) {
             const saved = await configForm.unset(field)
@@ -12243,8 +12552,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
         } catch {
           setFailed('reset')
-        } finally {
-          setSaving(null)
         }
       }
       const settingRow = (field, key, enabled, warning = false) => {
@@ -12261,17 +12568,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             writable ? null : h('div', { className: 'dshcl-setting-readonly' }, t(`${prefix}.readOnly`)),
             failed === field ? h('div', { className: 'dshcl-setting-error', role: 'alert' }, t(`${prefix}.error`)) : null,
           ),
-          h('button', {
-            type: 'button',
-            role: 'switch',
-            className: 'dshcl-setting-switch',
-            'aria-checked': enabled ? 'true' : 'false',
-            'aria-label': t(`${prefix}.title`),
-            'aria-describedby': descriptionId,
-            title: t(`${prefix}.title`),
-            disabled: saving !== null || !writable,
-            onClick: () => { toggle(field, !enabled) },
-          }, h('span', { className: 'dshcl-setting-thumb' })),
+          h(HoverTip, { label: t(`${prefix}.title`) },
+            h('button', {
+              type: 'button',
+              role: 'switch',
+              className: 'dshcl-setting-switch',
+              'aria-checked': enabled ? 'true' : 'false',
+              'aria-label': t(`${prefix}.title`),
+              'aria-describedby': descriptionId,
+              disabled: !writable,
+              onClick: () => { toggle(field, !enabled) },
+            }, h('span', { className: 'dshcl-setting-thumb' }))),
         )
       }
       const settingsSection = (key, children) => h('section', {
@@ -12287,7 +12594,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       ...children)
       const enabledQuickButtons = normalizeQuickButtons(values.quickButtons)
       const toggleQuickButton = (id, checked) => {
-        if (saving !== null || !writable) return
+        if (!writable) return
         const next = new Set(enabledQuickButtons)
         if (checked) next.add(id)
         else next.delete(id)
@@ -12302,7 +12609,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             id: 'dshcl-settings-quick-buttons-title',
           }, t('settings.quickButtons.title')),
           writable ? null : h('div', { className: 'dshcl-setting-readonly' }, t('settings.quickButtons.readOnly')),
-          failed === QUICK_BUTTONS_FIELD
+          failed === QUICK_BUTTONS_FIELD || failed === QUICK_BUTTON_GIT_COMMIT_FIELD
             ? h('div', { className: 'dshcl-setting-error', role: 'alert' }, t('settings.quickButtons.error'))
             : null,
         ),
@@ -12319,11 +12626,24 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               type: 'checkbox',
               'aria-label': t(`settings.quickButtons.${id}`),
               checked: enabledQuickButtons.includes(id),
-              disabled: saving !== null || !writable,
+              disabled: !writable,
               onChange: (event) => toggleQuickButton(id, event.target.checked),
             }),
             h('span', null, t(`settings.quickButtons.${id}`)),
           )),
+          h('label', {
+            className: 'dshcl-setting-quick-button',
+            key: 'gitCommit',
+          },
+            h('input', {
+              type: 'checkbox',
+              'aria-label': t('settings.quickButtons.gitCommit'),
+              checked: values.quickButtonGitCommit !== false,
+              disabled: !writable,
+              onChange: (event) => toggle(QUICK_BUTTON_GIT_COMMIT_FIELD, event.target.checked),
+            }),
+            h('span', null, t('settings.quickButtons.gitCommit')),
+          ),
         ),
       )
       const imageInsertionEnabled = values.assistantImageInsertionEnabled === true
@@ -12360,7 +12680,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           h('button', {
             type: 'button',
             className: 'dshcl-btn dshcl-btn-secondary',
-            disabled: saving !== null || !writable,
+            disabled: !writable,
             onClick: () => { void resetDefaults() },
           }, t('settings.reset.label')),
         ),
@@ -12416,13 +12736,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
       return h('div', { className: 'dshcl-export-action' },
-        h('button', {
-          type: 'button',
-          className: 'dshcl-btn dshcl-btn-secondary dshcl-export-button',
-          title: t('exportVersions.description'),
-          disabled: busy,
-          onClick: ask,
-        }, busy ? t('exportVersions.busy') : t('exportVersions.label')),
+        h(HoverTip, { label: t('exportVersions.description') },
+          h('button', {
+            type: 'button',
+            className: 'dshcl-btn dshcl-btn-secondary dshcl-export-button',
+            disabled: busy,
+            onClick: ask,
+          }, busy ? t('exportVersions.busy') : t('exportVersions.label'))),
         result === null ? null : h('span', {
           className: `dshcl-export-status${result.tone === 'error' ? ' dshcl-export-error' : ''}`,
           role: result.tone === 'error' ? 'alert' : 'status',
@@ -12462,13 +12782,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
       return h('div', { className: 'dshcl-export-action' },
-        h('button', {
-          type: 'button',
-          className: 'dshcl-btn dshcl-btn-secondary dshcl-export-button',
-          title: t('repairSessions.description'),
-          disabled: busy,
-          onClick: () => { void run() },
-        }, busy ? t('repairSessions.busy') : t('repairSessions.label')),
+        h(HoverTip, { label: t('repairSessions.description') },
+          h('button', {
+            type: 'button',
+            className: 'dshcl-btn dshcl-btn-secondary dshcl-export-button',
+            disabled: busy,
+            onClick: () => { void run() },
+          }, busy ? t('repairSessions.busy') : t('repairSessions.label'))),
         result === null ? null : h('span', {
           className: `dshcl-export-status${result.tone === 'error' ? ' dshcl-export-error' : ''}`,
           role: result.tone === 'error' ? 'alert' : 'status',
@@ -12675,6 +12995,20 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return String(search?.query ?? '').trim() !== '' || branchTreeSearchFilterCount(search) > 0
     }
 
+    function branchTreeGitRefSearchText(gitRefs) {
+      if (!Array.isArray(gitRefs)) return ''
+      return gitRefs.map(ref => {
+        const commit = typeof ref?.commit === 'string' ? ref.commit.toLowerCase() : ''
+        const name = typeof ref?.name === 'string'
+          ? ref.name.toLowerCase().replace(/\s+/g, ' ').trim()
+          : ''
+        const note = typeof ref?.note === 'string'
+          ? ref.note.toLowerCase().replace(/\s+/g, ' ').trim()
+          : ''
+        return [commit, name, note].filter(value => value !== '').join('\n')
+      }).filter(value => value !== '').join('\n')
+    }
+
     function branchTreeSearchEntries(model) {
       if (model !== null && typeof model === 'object') {
         const cached = branchTreeSearchEntriesCache.get(model)
@@ -12694,6 +13028,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             text: String(branch1.text ?? branch1.fullText ?? '').toLowerCase().replace(/\s+/g, ' ').trim(),
             name: String(branch1.name ?? '').trim(),
             note: String(branch1.note ?? '').trim(),
+            gitRefText: '',
             turn,
             createdAt: branch1.createdAt ?? null,
             attachmentCount: branch1.attachmentCount ?? 0,
@@ -12715,6 +13050,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               text: String(branch2.text ?? branch2.fullText ?? '').toLowerCase().replace(/\s+/g, ' ').trim(),
               name: String(branch2.name ?? '').trim(),
               note: String(branch2.note ?? '').trim(),
+              gitRefText: branchTreeGitRefSearchText(branch2.gitRefs),
               turn,
               createdAt: branch2.createdAt ?? null,
               attachmentCount: 0,
@@ -12772,6 +13108,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return needle === '' || entry.text.includes(needle)
           || entry.name.toLowerCase().replace(/\s+/g, ' ').includes(needle)
           || entry.note.toLowerCase().replace(/\s+/g, ' ').includes(needle)
+          || entry.gitRefText.includes(needle)
       })
     }
 
@@ -12820,6 +13157,34 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const nextBranch2 = apply(branch2)
         if (nextBranch2.name === branch2.name && nextBranch2.note === branch2.note) return record
         changed = true
+        const branch2s = branch1.branch2s.slice()
+        branch2s[branch2Index] = nextBranch2
+        const nextBranch1 = { ...branch1, branch2s }
+        const branch1s = record.branch1s.slice()
+        branch1s[branch1Index] = nextBranch1
+        return { ...record, branch1s }
+      })
+      return changed ? { ...tree, records } : tree
+    }
+
+    function branchTreeApplyGitRefs(tree, branch2Id, refs) {
+      if (tree === null || tree === undefined || !Array.isArray(tree.records)) return tree
+      const nextRefs = Array.isArray(refs) ? refs : []
+      let changed = false
+      const records = tree.records.map(record => {
+        const branch1Index = record.branch1s?.findIndex(branch1 => (
+          branch1.branch2s?.some(branch2 => branch2.id === branch2Id)
+        )) ?? -1
+        if (branch1Index < 0) return record
+        const branch1 = record.branch1s[branch1Index]
+        const branch2Index = branch1.branch2s.findIndex(branch2 => branch2.id === branch2Id)
+        const branch2 = branch1.branch2s[branch2Index]
+        if (branch2 === undefined) return record
+        if (JSON.stringify(branch2.gitRefs ?? []) === JSON.stringify(nextRefs)) return record
+        changed = true
+        const nextBranch2 = { ...branch2 }
+        if (nextRefs.length === 0) delete nextBranch2.gitRefs
+        else nextBranch2.gitRefs = nextRefs
         const branch2s = branch1.branch2s.slice()
         branch2s[branch2Index] = nextBranch2
         const nextBranch1 = { ...branch1, branch2s }
@@ -13043,6 +13408,324 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return signature
     }
 
+    function gitRefShortCommit(commit) {
+      return typeof commit === 'string' ? commit.slice(0, 10) : ''
+    }
+
+    function gitBindField(label, control) {
+      return h('label', { className: 'dshcl-gitbind-field' },
+        h('span', null, label),
+        control,
+      )
+    }
+
+    function GitRefsEditor({ sessionId, branch2Id, initialRefs, disabled, t, onChanged }) {
+      const readOnly = disabled === true
+      const [refs, setRefs] = useState(() => (Array.isArray(initialRefs) ? initialRefs : []))
+      const [workspaceRepos, setWorkspaceRepos] = useState([])
+      const [repoLoaded, setRepoLoaded] = useState(false)
+      const [addDraft, setAddDraft] = useState({ repo: '', commit: '', name: '', note: '' })
+      const [editingId, setEditingId] = useState(null)
+      const [editDraft, setEditDraft] = useState({ repo: '', commit: '', name: '', note: '' })
+      const [pending, setPending] = useState(null)
+      const [error, setError] = useState(null)
+      const savingRef = useRef(false)
+
+      useEffect(() => {
+        setRefs(Array.isArray(initialRefs) ? initialRefs : [])
+      }, [initialRefs])
+
+      useEffect(() => {
+        let cancelled = false
+        setRepoLoaded(false)
+        requestJson('/workspace-repos', {
+          method: 'POST',
+          body: JSON.stringify({ sessionId }),
+        }).then(result => {
+          if (cancelled) return
+          const repos = Array.isArray(result?.repos)
+            ? result.repos.filter(repo => typeof repo === 'string' && repo !== '')
+            : []
+          setWorkspaceRepos(repos)
+          setRepoLoaded(true)
+          if (repos.length > 0) {
+            setAddDraft(current => (
+              current.repo.trim() === '' ? { ...current, repo: repos[0] } : current
+            ))
+          }
+        }).catch(() => {
+          if (cancelled) return
+          setWorkspaceRepos([])
+        })
+        return () => { cancelled = true }
+      }, [sessionId])
+
+      async function persist(nextRefs, pendingKey) {
+        if (readOnly || savingRef.current) return false
+        savingRef.current = true
+        setPending(pendingKey)
+        setError(null)
+        try {
+          const result = await requestJson('/git-refs', {
+            method: 'POST',
+            body: JSON.stringify({ sessionId, branch2Id, refs: nextRefs }),
+          })
+          const stored = Array.isArray(result?.gitRefs) ? result.gitRefs : []
+          setRefs(stored)
+          if (typeof onChanged === 'function') onChanged(stored)
+          return true
+        } catch (saveError) {
+          const scope = pendingKey === 'add'
+            ? 'add'
+            : typeof pendingKey === 'string' && pendingKey.startsWith('edit:')
+              ? pendingKey
+              : 'list'
+          setError({ message: localizedError(saveError, t), scope })
+          return false
+        } finally {
+          savingRef.current = false
+          setPending(null)
+        }
+      }
+
+      const setDraftField = (setter, field) => event => {
+        const value = event?.target?.value
+        setter(current => ({ ...current, [field]: typeof value === 'string' ? value : '' }))
+      }
+
+      const errorNode = (scope) => (
+        error !== null && error.scope === scope
+          ? h('div', { className: 'dshcl-gitbind-error', role: 'alert' }, error.message)
+          : null
+      )
+
+      const renderFields = (draft, setter, disabledFields, autoFocusFirst = false) => h(React.Fragment, null,
+        gitBindField(t('gitBind.repo'), h('input', {
+          type: 'text',
+          value: draft.repo,
+          disabled: disabledFields,
+          onChange: setDraftField(setter, 'repo'),
+          autoFocus: autoFocusFirst === true,
+          autoComplete: 'off',
+          spellCheck: false,
+        })),
+        gitBindField(t('gitBind.commit'), h('input', {
+          type: 'text',
+          value: draft.commit,
+          disabled: disabledFields,
+          onChange: setDraftField(setter, 'commit'),
+          autoComplete: 'off',
+          autoCapitalize: 'off',
+          spellCheck: false,
+        })),
+        gitBindField(t('gitBind.name'), h('input', {
+          type: 'text',
+          value: draft.name,
+          disabled: disabledFields,
+          onChange: setDraftField(setter, 'name'),
+          maxLength: 80,
+          autoComplete: 'off',
+        })),
+        gitBindField(t('gitBind.note'), h('textarea', {
+          value: draft.note,
+          disabled: disabledFields,
+          onChange: setDraftField(setter, 'note'),
+          maxLength: 2000,
+          rows: 2,
+        })),
+      )
+
+      const addReady = addDraft.repo.trim() !== '' && addDraft.commit.trim() !== ''
+      const submitAdd = async (event) => {
+        event.preventDefault()
+        if (readOnly || pending !== null || editingId !== null || !addReady) return
+        const next = [
+          ...refs,
+          {
+            repo: addDraft.repo.trim(),
+            commit: addDraft.commit.trim(),
+            name: addDraft.name,
+            note: addDraft.note,
+          },
+        ]
+        const saved = await persist(next, 'add')
+        if (saved) {
+          setAddDraft(current => ({ ...current, commit: '', name: '', note: '' }))
+        }
+      }
+
+      const beginEdit = (ref) => {
+        if (readOnly || pending !== null || editingId !== null) return
+        setEditingId(ref.id)
+        setEditDraft({
+          repo: typeof ref.repo === 'string' ? ref.repo : '',
+          commit: typeof ref.commit === 'string' ? ref.commit : '',
+          name: typeof ref.name === 'string' ? ref.name : '',
+          note: typeof ref.note === 'string' ? ref.note : '',
+        })
+        setError(null)
+      }
+
+      const cancelEdit = () => {
+        if (pending !== null) return
+        setEditingId(null)
+        setEditDraft({ repo: '', commit: '', name: '', note: '' })
+        setError(null)
+      }
+
+      const submitEdit = async (event) => {
+        event.preventDefault()
+        if (readOnly || pending !== null || editingId === null) return
+        const repo = editDraft.repo.trim()
+        const commit = editDraft.commit.trim()
+        if (repo === '' || commit === '') return
+        const next = refs.map(ref => (
+          ref.id === editingId
+            ? { ...ref, repo, commit, name: editDraft.name, note: editDraft.note }
+            : ref
+        ))
+        const saved = await persist(next, `edit:${editingId}`)
+        if (saved) {
+          setEditingId(null)
+          setEditDraft({ repo: '', commit: '', name: '', note: '' })
+        }
+      }
+
+      const removeRef = async (ref) => {
+        if (readOnly || pending !== null || editingId !== null) return
+        const saved = await persist(refs.filter(item => item.id !== ref.id), `remove:${ref.id}`)
+        if (saved && editingId === ref.id) {
+          setEditingId(null)
+          setEditDraft({ repo: '', commit: '', name: '', note: '' })
+        }
+      }
+
+      const list = refs.length === 0
+        ? h('div', { className: 'dshcl-gitbind-empty' }, t('gitBind.empty'))
+        : h('ul', { className: 'dshcl-gitbind-list' }, refs.map(ref => {
+          const editing = editingId === ref.id
+          const subject = typeof ref.subject === 'string' ? ref.subject.trim() : ''
+          const name = typeof ref.name === 'string' ? ref.name.trim() : ''
+          const note = typeof ref.note === 'string' ? ref.note.trim() : ''
+          const repo = typeof ref.repo === 'string' ? ref.repo : ''
+          const commit = typeof ref.commit === 'string' ? ref.commit : ''
+          return h('li', { key: ref.id, className: 'dshcl-gitbind-item' },
+            h('div', { className: 'dshcl-gitbind-repo' }, repo),
+            h('div', { className: 'dshcl-gitbind-meta' },
+              h('code', { className: 'dshcl-gitbind-commit' }, gitRefShortCommit(commit)),
+              Number.isFinite(ref.committedAt)
+                ? h('span', null, formatBranchClock(ref.committedAt, t))
+                : null,
+            ),
+            subject === '' ? null : h('div', { className: 'dshcl-gitbind-subject' }, subject),
+            name === '' ? null : h('div', { className: 'dshcl-gitbind-name' }, name),
+            note === '' ? null : h('div', { className: 'dshcl-gitbind-note' }, note),
+            readOnly ? null : h('div', { className: 'dshcl-gitbind-item-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dshcl-gitbind-inline-btn',
+                disabled: pending !== null || editingId !== null,
+                onClick: () => beginEdit(ref),
+              }, t('gitBind.edit')),
+              h('button', {
+                type: 'button',
+                className: 'dshcl-gitbind-inline-btn',
+                disabled: pending !== null || editingId !== null,
+                onClick: () => { void removeRef(ref) },
+              }, pending === `remove:${ref.id}` ? t('gitBind.saving') : t('gitBind.remove')),
+            ),
+            editing && !readOnly
+              ? h('form', {
+                className: 'dshcl-gitbind-form',
+                onSubmit: submitEdit,
+                key: `edit:${ref.id}`,
+              },
+                h('div', { className: 'dshcl-gitbind-fields' },
+                  renderFields(editDraft, setEditDraft, pending !== null, true),
+                ),
+                errorNode(`edit:${ref.id}`),
+                h('div', { className: 'dshcl-gitbind-form-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dshcl-btn dshcl-btn-secondary',
+                    disabled: pending !== null,
+                    onClick: cancelEdit,
+                  }, t('gitBind.cancel')),
+                  h('button', {
+                    type: 'submit',
+                    className: 'dshcl-btn dshcl-btn-primary',
+                    disabled: pending !== null
+                      || editDraft.repo.trim() === ''
+                      || editDraft.commit.trim() === '',
+                  }, pending === `edit:${ref.id}` ? t('gitBind.saving') : t('gitBind.save')),
+                ),
+              )
+              : null,
+          )
+        }))
+
+      const addForm = readOnly ? null : h('details', { className: 'dshcl-gitbind-add' },
+        h('summary', null, t('gitBind.add')),
+        h('div', { className: 'dshcl-gitbind-add-body' },
+          h('form', { className: 'dshcl-gitbind-form', onSubmit: submitAdd },
+            h('div', { className: 'dshcl-gitbind-fields' },
+              renderFields(addDraft, setAddDraft, pending !== null || editingId !== null),
+            ),
+            repoLoaded && workspaceRepos.length === 0
+              ? h('div', { className: 'dshcl-gitbind-hint' }, t('gitBind.noWorkspaceRepo'))
+              : null,
+            errorNode('add'),
+            h('div', { className: 'dshcl-gitbind-form-actions' },
+              h('button', {
+                type: 'submit',
+                className: 'dshcl-btn dshcl-btn-primary',
+                disabled: pending !== null || editingId !== null || !addReady,
+              }, pending === 'add' ? t('gitBind.saving') : t('gitBind.addButton')),
+            ),
+          ),
+        ),
+      )
+
+      return h('div', { className: 'dshcl-gitbind' },
+        errorNode('list'),
+        list,
+        addForm,
+      )
+    }
+
+    function GitRefsDialog({ active, close, t, focusRef }) {
+      return h('div', { className: 'dshcl-gitrefs-dialog-content' },
+        h('div', { className: 'dshcl-dialog-header' },
+          h('h2', { id: 'dshcl-dialog-title' }, t('gitBind.title')),
+          h(HoverTip, { label: t('dialog.close') },
+            h('button', {
+              type: 'button',
+              ref: focusRef,
+              className: 'dshcl-dialog-close',
+              'aria-label': t('dialog.close'),
+              onClick: close,
+            }, '×'),
+          ),
+        ),
+        h(GitRefsEditor, {
+          key: active.branch2Id,
+          sessionId: active.sessionId,
+          branch2Id: active.branch2Id,
+          initialRefs: active.refs,
+          disabled: active.disabled === true,
+          t,
+          onChanged: active.onChanged,
+        }),
+        h('div', { className: 'dshcl-dialog-footer' },
+          h('button', {
+            type: 'button',
+            className: 'dshcl-btn dshcl-btn-secondary',
+            onClick: close,
+          }, t('dialog.close')),
+        ),
+      )
+    }
+
     function BranchTreeView({ sessionId, controller, t, dialog, useProjection }) {
       const [tree, setTree] = useState(null)
       const [loading, setLoading] = useState(true)
@@ -13061,6 +13744,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const [overflowingTexts, setOverflowingTexts] = useState(() => new Set())
       const [search, setSearch] = useState(() => branchTreeEmptySearch())
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
+      const [detailTab, setDetailTab] = useState('content')
       const loadSequence = useRef(0)
       const scrolledTree = useRef(null)
       const treePaneRef = useRef(null)
@@ -13144,6 +13828,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setExpandedTexts(new Set())
         setOverflowingTexts(new Set())
         setSearch(branchTreeEmptySearch())
+        setDetailTab('content')
         collapsedInitialized.current = false
         setActionError(null)
         setStatus(null)
@@ -13338,14 +14023,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return h(React.Fragment, { key: branch2.id },
           h('div', { className: 'dshcl-tree-answer-row' },
             branchToggle
-              ? h('button', {
-                type: 'button',
-                className: 'dshcl-tree-answer-toggle',
-                'aria-label': expanded ? t('tree.collapse') : t('tree.expand'),
-                'aria-expanded': expanded ? 'true' : 'false',
-                title: expanded ? t('tree.collapse') : t('tree.expand'),
-                onClick: () => toggleCollapsed(branch2.id),
-              }, expanded ? '▾' : '▸')
+              ? h(HoverTip, { label: expanded ? t('tree.collapse') : t('tree.expand') },
+                h('button', {
+                  type: 'button',
+                  className: 'dshcl-tree-answer-toggle',
+                  'aria-label': expanded ? t('tree.collapse') : t('tree.expand'),
+                  'aria-expanded': expanded ? 'true' : 'false',
+                  onClick: () => toggleCollapsed(branch2.id),
+                }, expanded ? '▾' : '▸'))
               : h('span', { className: 'dshcl-tree-answer-spacer', 'aria-hidden': 'true' }),
             h('div', {
               role: 'button',
@@ -13371,7 +14056,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   index: replyIndex + 1, total: branch1.branch2s.length,
                 })),
                 typeof branch2.name === 'string' && branch2.name !== ''
-                  ? h('span', { className: 'dshcl-tree-name', title: branch2.name }, branch2.name)
+                  ? h(HoverTip, { label: branch2.name },
+                    h('span', { className: 'dshcl-tree-name' }, branch2.name))
                   : null,
                 branch2.goalLocked === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.goalLocked')) : null,
                 branch2.hidden === true ? h('span', { className: 'dshcl-tree-pill' }, t('tree.hidden')) : null,
@@ -13392,7 +14078,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                     className: 'dshcl-tree-text-toggle',
                     'aria-expanded': replyTextExpanded ? 'true' : 'false',
                     'aria-label': replyTextExpanded ? t('tree.textLess') : t('tree.textMore'),
-                    title: replyTextExpanded ? t('tree.textLess') : t('tree.textMore'),
                     onClick: (event) => toggleTextExpanded(replyTextKey, event),
                   }, replyTextExpanded ? t('tree.textLess') : t('tree.textMore'))
                   : null,
@@ -13426,14 +14111,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             rows.push(h('div', { className: 'dshcl-tree-prompt-group', key: branch1.id },
               h('div', { className: 'dshcl-tree-prompt-row' },
                 promptBranch
-                  ? h('button', {
-                    type: 'button',
-                    className: 'dshcl-tree-section-toggle',
-                    'aria-label': promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode'),
-                    'aria-expanded': promptCollapsed ? 'false' : 'true',
-                    title: promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode'),
-                    onClick: () => toggleCollapsed(`prompt:${branch1.id}`),
-                  }, promptCollapsed ? '▸' : '▾')
+                  ? h(HoverTip, { label: promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode') },
+                    h('button', {
+                      type: 'button',
+                      className: 'dshcl-tree-section-toggle',
+                      'aria-label': promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode'),
+                      'aria-expanded': promptCollapsed ? 'false' : 'true',
+                      onClick: () => toggleCollapsed(`prompt:${branch1.id}`),
+                    }, promptCollapsed ? '▸' : '▾'))
                   : h('span', { className: 'dshcl-tree-prompt-toggle-spacer', 'aria-hidden': 'true' }),
                 h('div', {
                   role: 'button',
@@ -13454,7 +14139,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                     index: branch1Index + 1, total: record.branch1s.length,
                   })),
                   typeof branch1.name === 'string' && branch1.name !== ''
-                    ? h('span', { className: 'dshcl-tree-name', title: branch1.name }, branch1.name)
+                    ? h(HoverTip, { label: branch1.name },
+                      h('span', { className: 'dshcl-tree-name' }, branch1.name))
                     : null,
                   h('span', {
                     className: `dshcl-tree-prompt-text${promptTextExpanded
@@ -13470,7 +14156,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                       className: 'dshcl-tree-text-toggle',
                       'aria-expanded': promptTextExpanded ? 'true' : 'false',
                       'aria-label': promptTextExpanded ? t('tree.textLess') : t('tree.textMore'),
-                      title: promptTextExpanded ? t('tree.textLess') : t('tree.textMore'),
                       onClick: (event) => toggleTextExpanded(promptTextKey, event),
                     }, promptTextExpanded ? t('tree.textLess') : t('tree.textMore'))
                     : null,
@@ -13688,103 +14373,159 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               className: 'dshcl-tree-text-toggle',
               'aria-expanded': expanded ? 'true' : 'false',
               'aria-label': expanded ? t('tree.textLess') : t('tree.textMore'),
-              title: expanded ? t('tree.textLess') : t('tree.textMore'),
               onClick: (event) => toggleTextExpanded(key, event),
             }, expanded ? t('tree.textLess') : t('tree.textMore'))
             : null,
         )
       }
 
+      const gitPanel = selected === null ? null : h('div', {
+        className: 'dshcl-tree-detail-panel',
+        role: 'tabpanel',
+        id: 'dshcl-tree-panel-git',
+        'aria-labelledby': 'dshcl-tree-tab-git',
+        hidden: detailTab !== 'git',
+      },
+        h(GitRefsEditor, {
+          key: selected.branch2.id,
+          sessionId,
+          branch2Id: selected.branch2.id,
+          initialRefs: selected.branch2.gitRefs,
+          disabled: mutationBlocked,
+          t,
+          onChanged: (refs) => {
+            setTree(current => branchTreeApplyGitRefs(current, selected.branch2.id, refs))
+            if (typeof controller?.load === 'function') void controller.load(true).catch(() => {})
+          },
+        }),
+      )
+
+      const contentPanel = selected === null ? null : h('div', {
+        className: 'dshcl-tree-detail-panel',
+        role: 'tabpanel',
+        id: 'dshcl-tree-panel-content',
+        'aria-labelledby': 'dshcl-tree-tab-content',
+        hidden: detailTab !== 'content',
+      },
+        h('div', { className: 'dshcl-tree-detail-meta' },
+          selected.branch2.goalLocked === true
+            ? h('span', { className: 'dshcl-tree-pill' }, t('tree.goalLocked'))
+            : null,
+          selected.branch2.hidden === true
+            ? h('span', { className: 'dshcl-tree-pill' }, t('tree.hidden'))
+            : null,
+          selected.branch2.unfinished === true
+            ? h('span', { className: 'dshcl-tree-pill' }, t('tree.unfinished'))
+            : null,
+        ),
+        h('div', { className: 'dshcl-tree-detail-label' },
+          t('tree.selectedPrompt'),
+          typeof selected.branch1.name === 'string' && selected.branch1.name !== ''
+            ? h('span', { className: 'dshcl-tree-name' }, selected.branch1.name)
+            : null,
+        ),
+        renderDetailText(selected.branch1, `prompt:${selected.branch1.id}`),
+        branchTreeNoteLine(selected.branch1.note) !== ''
+          ? h('p', { className: 'dshcl-tree-annotation-view' }, branchTreeNoteLine(selected.branch1.note))
+          : null,
+        renderAnnotationEditor('prompt', selected.branch1),
+        h('div', { className: 'dshcl-tree-detail-label' },
+          t('tree.selectedReply'),
+          typeof selected.branch2.name === 'string' && selected.branch2.name !== ''
+            ? h('span', { className: 'dshcl-tree-name' }, selected.branch2.name)
+            : null,
+        ),
+        renderDetailText(selected.branch2, `reply:${selected.branch2.id}`),
+        branchTreeNoteLine(selected.branch2.note) !== ''
+          ? h('p', { className: 'dshcl-tree-annotation-view' }, branchTreeNoteLine(selected.branch2.note))
+          : null,
+        renderAnnotationEditor('reply', selected.branch2),
+        selected.branch2.tokens !== null && selected.branch2.tokens !== undefined
+          ? h('div', { className: 'dshcl-tree-detail-label' }, t('tree.tokens', { count: selected.branch2.tokens }))
+          : null,
+        actionError === null ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'alert' }, actionError),
+        status === null ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'status' }, status),
+        h('div', { className: 'dshcl-tree-detail-action' },
+          selected.branch2.goalLocked === true
+            ? h('span', { className: 'dshcl-tree-tag' }, t('error.goalLocked'))
+            : selected.reachable !== true
+              ? h('span', { className: 'dshcl-tree-tag' }, t('tree.detached'))
+              : tree.writable !== true
+                ? h('span', { className: 'dshcl-tree-tag' }, t('tree.readOnly'))
+                : [
+                  selected.branch2.active === true
+                    ? h('button', {
+                      key: 'open-in-chat',
+                      type: 'button',
+                      className: 'dshcl-btn dshcl-btn-secondary',
+                      onClick: openSelectedInChat,
+                    }, t('tree.openInChat'))
+                    : h('button', {
+                      key: 'switch',
+                      type: 'button',
+                      className: 'dshcl-btn dshcl-btn-primary',
+                      disabled: mutationBlocked || switching !== null,
+                      'aria-busy': switching === `${selected.branch2.id}:switch` ? 'true' : undefined,
+                      onClick: () => { void switchSelected() },
+                    }, switching === `${selected.branch2.id}:switch` ? t('tree.switching') : t('tree.switch')),
+                  chatlikeUiVisible
+                    ? h('div', { key: 'secondary', className: 'dshcl-tree-detail-secondary' }, [
+                      h('button', {
+                        key: 'visibility',
+                        type: 'button',
+                        className: 'dshcl-btn dshcl-btn-secondary',
+                        disabled: mutationBlocked || switching !== null,
+                        'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
+                        onClick: () => { void toggleSelectedVisibility() },
+                      }, switching === `${selected.branch2.id}:visibility`
+                        ? t('tree.visibilityBusy')
+                        : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion')),
+                      h('button', {
+                        key: 'delete',
+                        type: 'button',
+                        className: 'dshcl-btn dshcl-btn-danger',
+                        disabled: mutationBlocked || switching !== null,
+                        onClick: deleteSelected,
+                      }, t('tree.deleteVersion')),
+                    ])
+                    : null,
+                ],
+        ),
+      )
+
       const detail = selected === null
         ? h('aside', { className: 'dshcl-tree-detail', 'aria-label': t('tree.detailTitle') },
           h('h2', { className: 'dshcl-tree-detail-title' }, t('tree.detailTitle')),
-          h('p', { className: 'dshcl-tree-detail-empty' }, t('tree.detailEmpty')))
+          h('div', { className: 'dshcl-tree-detail-empty' }, t('tree.detailEmpty')))
         : h('aside', { className: 'dshcl-tree-detail', 'aria-label': t('tree.detailTitle') },
           h('h2', { className: 'dshcl-tree-detail-title' }, t('tree.detailTitle')),
-          h('div', { className: 'dshcl-tree-detail-meta' },
-            selected.branch2.goalLocked === true
-              ? h('span', { className: 'dshcl-tree-pill' }, t('tree.goalLocked'))
-              : null,
-            selected.branch2.hidden === true
-              ? h('span', { className: 'dshcl-tree-pill' }, t('tree.hidden'))
-              : null,
-            selected.branch2.unfinished === true
-              ? h('span', { className: 'dshcl-tree-pill' }, t('tree.unfinished'))
-              : null,
+          h('div', {
+            className: 'dshcl-tree-detail-tabs',
+            role: 'tablist',
+            'aria-label': t('tree.detailTitle'),
+          },
+            h('button', {
+              id: 'dshcl-tree-tab-content',
+              type: 'button',
+              role: 'tab',
+              className: 'dshcl-tree-detail-tab',
+              'aria-selected': detailTab === 'content' ? 'true' : 'false',
+              'aria-controls': 'dshcl-tree-panel-content',
+              onClick: () => setDetailTab('content'),
+            }, t('tree.detailContent')),
+            h('button', {
+              id: 'dshcl-tree-tab-git',
+              type: 'button',
+              role: 'tab',
+              className: 'dshcl-tree-detail-tab',
+              'aria-selected': detailTab === 'git' ? 'true' : 'false',
+              'aria-controls': 'dshcl-tree-panel-git',
+              onClick: () => setDetailTab('git'),
+            }, t('tree.detailGit')),
           ),
-          h('div', { className: 'dshcl-tree-detail-label' },
-            t('tree.selectedPrompt'),
-            typeof selected.branch1.name === 'string' && selected.branch1.name !== ''
-              ? h('span', { className: 'dshcl-tree-name' }, selected.branch1.name)
-              : null,
-          ),
-          renderDetailText(selected.branch1, `prompt:${selected.branch1.id}`),
-          branchTreeNoteLine(selected.branch1.note) !== ''
-            ? h('p', { className: 'dshcl-tree-annotation-view' }, branchTreeNoteLine(selected.branch1.note))
-            : null,
-          renderAnnotationEditor('prompt', selected.branch1),
-          h('div', { className: 'dshcl-tree-detail-label' },
-            t('tree.selectedReply'),
-            typeof selected.branch2.name === 'string' && selected.branch2.name !== ''
-              ? h('span', { className: 'dshcl-tree-name' }, selected.branch2.name)
-              : null,
-          ),
-          renderDetailText(selected.branch2, `reply:${selected.branch2.id}`),
-          branchTreeNoteLine(selected.branch2.note) !== ''
-            ? h('p', { className: 'dshcl-tree-annotation-view' }, branchTreeNoteLine(selected.branch2.note))
-            : null,
-          renderAnnotationEditor('reply', selected.branch2),
-          selected.branch2.tokens !== null && selected.branch2.tokens !== undefined
-            ? h('div', { className: 'dshcl-tree-detail-label' }, t('tree.tokens', { count: selected.branch2.tokens }))
-            : null,
-          actionError === null ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'alert' }, actionError),
-          status === null ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'status' }, status),
-          h('div', { className: 'dshcl-tree-detail-action' },
-            selected.branch2.goalLocked === true
-              ? h('span', { className: 'dshcl-tree-tag' }, t('error.goalLocked'))
-              : selected.reachable !== true
-                ? h('span', { className: 'dshcl-tree-tag' }, t('tree.detached'))
-                : tree.writable !== true
-                  ? h('span', { className: 'dshcl-tree-tag' }, t('tree.readOnly'))
-                  : [
-                    selected.branch2.active === true
-                      ? h('button', {
-                        key: 'open-in-chat',
-                        type: 'button',
-                        className: 'dshcl-btn dshcl-btn-secondary',
-                        onClick: openSelectedInChat,
-                      }, t('tree.openInChat'))
-                      : h('button', {
-                        key: 'switch',
-                        type: 'button',
-                        className: 'dshcl-btn dshcl-btn-primary',
-                        disabled: mutationBlocked || switching !== null,
-                        'aria-busy': switching === `${selected.branch2.id}:switch` ? 'true' : undefined,
-                        onClick: () => { void switchSelected() },
-                      }, switching === `${selected.branch2.id}:switch` ? t('tree.switching') : t('tree.switch')),
-                    chatlikeUiVisible
-                      ? h('div', { key: 'secondary', className: 'dshcl-tree-detail-secondary' }, [
-                        h('button', {
-                          key: 'visibility',
-                          type: 'button',
-                          className: 'dshcl-btn dshcl-btn-secondary',
-                          disabled: mutationBlocked || switching !== null,
-                          'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
-                          onClick: () => { void toggleSelectedVisibility() },
-                        }, switching === `${selected.branch2.id}:visibility`
-                          ? t('tree.visibilityBusy')
-                          : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion')),
-                        h('button', {
-                          key: 'delete',
-                          type: 'button',
-                          className: 'dshcl-btn dshcl-btn-danger',
-                          disabled: mutationBlocked || switching !== null,
-                          onClick: deleteSelected,
-                        }, t('tree.deleteVersion')),
-                      ])
-                      : null,
-                  ],
-          ))
+          contentPanel,
+          gitPanel,
+        )
 
       const updateSearch = (patch) => setSearch(current => ({ ...current, ...patch }))
       const toggleSearchStatus = (status) => setSearch(current => ({
@@ -13931,13 +14672,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const filterChipRow = filterChips.length === 0
         ? null
         : h('div', { className: 'dshcl-tree-filter-chips' },
-          filterChips.map(chip => h('button', {
-            type: 'button', className: 'dshcl-tree-filter-chip', key: chip.key, title: t('tree.filterRemove'),
-            onClick: chip.clear,
-          },
+          filterChips.map(chip => h(HoverTip, { key: chip.key, label: t('tree.filterRemove') },
+            h('button', {
+              type: 'button', className: 'dshcl-tree-filter-chip',
+              onClick: chip.clear,
+            },
             h('span', null, chip.label),
             h('span', { className: 'dshcl-tree-filter-chip-x', 'aria-hidden': 'true' }, '×'),
-          )),
+            ))),
         )
       const searchRow = h('div', { className: 'dshcl-tree-search' },
         h('input', {
@@ -13971,11 +14713,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               searchHits.map(hit => {
                 const preview = [hit.name, branchTreeNoteLine(hit.note), hit.text].filter(part => part !== '').join(' · ')
                   || t('tree.noText')
-                return h('button', {
+                const hitButton = h('button', {
                   type: 'button',
                   className: 'dshcl-tree-search-hit',
-                  key: hit.key,
-                  title: preview,
                   onClick: () => revealSearchHit(hit),
                 },
                   h('span', { className: 'dshcl-tree-search-hit-kind' },
@@ -13983,6 +14723,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   h('span', { className: 'dshcl-tree-search-hit-text' },
                     preview.length > 100 ? `${preview.slice(0, 100)}…` : preview),
                 )
+                return preview.length > 100
+                  ? h(HoverTip, { key: hit.key, label: preview }, hitButton)
+                  : h(React.Fragment, { key: hit.key }, hitButton)
               }),
             ),
         )
@@ -14259,6 +15002,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const assistantImageInsertionEnabled = value?.assistantImageInsertionEnabled === true
             const assistantImageTextEnabled = value?.assistantImageTextEnabled !== false
             const enabledQuickButtons = normalizeQuickButtons(value?.quickButtons)
+            const quickButtonGitCommit = value?.quickButtonGitCommit !== false
             const previous = uiPreferences.get()
             const quickButtonsUnchanged = Array.isArray(previous.enabledQuickButtons)
               && previous.enabledQuickButtons.length === enabledQuickButtons.length
@@ -14271,6 +15015,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               || previous.streamAnimation !== streamAnimation
               || previous.assistantImageInsertionEnabled !== assistantImageInsertionEnabled
               || previous.assistantImageTextEnabled !== assistantImageTextEnabled
+              || previous.quickButtonGitCommit !== quickButtonGitCommit
               || !quickButtonsUnchanged) {
               uiPreferences.set({
                 chatModeOnly, confirmRegenerate, confirmContinue, assistantImageInsertionEnabled,
@@ -14279,6 +15024,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 streamAnimation,
                 assistantImageTextEnabled,
                 enabledQuickButtons,
+                quickButtonGitCommit,
               })
             }
             if (snapshot.status === 'ready') installStreamingAnimation()
@@ -14295,6 +15041,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               switchAnimation: true, streamAnimation: true,
               assistantImageInsertionEnabled: false, assistantImageTextEnabled: true,
               enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
+              quickButtonGitCommit: true,
             })
           }
         }, 'dsh-chatlike: ui preferences')
@@ -14516,7 +15263,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         editorCursorSelectionFromMarkers,
         editorImageFit, editorSetTableColumnAlign,
         editorContextTarget, editorInputRequestFromContext, findInlineReplyTarget,
-        findChatNodeKey, findChatUserNode, findContinuationTextTarget,
+        findChatNodeKey, findChatUserNode, findContinuationTextTarget, locateEditedMessage,
         createStreamingTextAnimation,
         createStreamingScrollFollower,
         streamingScrollLowerUiReady,
@@ -14543,8 +15290,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         branchTreeFilteredRailItems, branchTreeApplyNavigationFilter, branchTreeApplyOutlineFilter,
         branchTreeEmptySearch, branchTreeSearchFilterCount, branchTreeSearchActive,
         branchTreeSearchEntries, branchTreeSearchMatches, branchTreeSearchRevealKeys,
-        branchTreeApplyAnnotation, branchTreeNoteLine,
+        branchTreeApplyAnnotation, branchTreeApplyGitRefs, branchTreeNoteLine,
         branchTreeBranch2IdForMessage, branchTreeOpenForMessage,
+      },
+      __chatlikeGitBindings: {
+        GitRefsEditor,
+        GitRefsDialog,
       },
       __chatlikeHistory: {
         filterHistoryEventEntries,

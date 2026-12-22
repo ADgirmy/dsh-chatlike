@@ -1,6 +1,6 @@
 {
   "name": "dsh-chatlike",
-  "version": "1.4.7",
+  "version": "1.4.8",
   "author": "adgirmy",
   "license": "MIT",
   "homepage": "https://github.com/ADgirmy/dsh-chatlike#readme",
@@ -36,6 +36,7 @@
     "index.js",
     "logic.js",
     "goal-policy.js",
+    "git-refs.js",
     "native.js",
     "session-repair.js",
     "exporting.js",

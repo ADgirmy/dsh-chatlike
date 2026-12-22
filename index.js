@@ -96,6 +96,7 @@ import {
   lastTurnOf,
   syncAgentTurn,
 } from './native.js'
+import { findWorkspaceGitRepos, GitReferenceError, resolveGitReference } from './git-refs.js'
 import Schema from '@deepseek-ai/schemastery'
 import {
   DEFAULT_GOAL_MESSAGE_POLICY,
@@ -180,6 +181,7 @@ export const Config = Schema.object({
   quickButtons: Schema.array(Schema.string()).default([
     'editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree',
   ]).volatile(),
+  quickButtonGitCommit: Schema.boolean().default(true).volatile(),
   assistantImageInsertionEnabled: Schema.boolean().default(false).volatile(),
   assistantImageTextEnabled: Schema.boolean().default(true).volatile(),
 })
@@ -1684,6 +1686,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         ...(exchange !== undefined && branch1 !== undefined && branch2 !== undefined
           ? { branch2: { index: branch2IndexOf(branch1) + 1, total: branch1.branch2s.length } }
           : {}),
+        ...(primary === undefined && exchange !== undefined && branch2 !== undefined
+          ? {
+              branch2Id: branch2.id,
+              ...(Array.isArray(branch2.gitRefs) ? { gitRefs: structuredClone(branch2.gitRefs) } : {}),
+            }
+          : {}),
       }
 
       if (primary !== undefined) {
@@ -1714,6 +1722,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
             ? {}
             : { content: structuredClone(branch2?.content ?? assistantContent) }),
           ...(Array.isArray(branch2?.imageTexts) ? { imageTexts: [...branch2.imageTexts] } : {}),
+          ...(Array.isArray(branch2?.gitRefs) ? { gitRefs: structuredClone(branch2.gitRefs) } : {}),
+          ...(exchange !== undefined && branch2 !== undefined ? { branch2Id: branch2.id } : {}),
           ...(exchange !== undefined && branch2 !== undefined
             ? { branch2: { index: branch2IndexOf(branch1) + 1, total: branch1.branch2s.length } }
             : {}),
@@ -6137,6 +6147,160 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   }
 
   /**
+   * Resolve the user-selected Git references before taking the session lock.
+   * This intentionally checks only that the chosen local repository and commit
+   * exist; it never checks the session workspace or the message association.
+   */
+  async function resolveRequestedGitRefs(rawRefs) {
+    if (!Array.isArray(rawRefs)) {
+      throw new HttpError(400, 'invalid', 'refs must be an array')
+    }
+    const ids = new Set()
+    const pending = []
+    for (let index = 0; index < rawRefs.length; index += 1) {
+      const raw = rawRefs[index]
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new HttpError(400, 'invalid', `refs[${index}] must be an object`)
+      }
+      const repo = requireBodyString(raw.repo, `refs[${index}].repo`)
+      const commit = requireBodyString(raw.commit, `refs[${index}].commit`)
+      const id = raw.id === undefined || raw.id === null
+        ? randomUUID()
+        : requireBodyString(raw.id, `refs[${index}].id`)
+      if (ids.has(id)) {
+        throw new HttpError(400, 'invalid', `refs[${index}].id duplicates another Git reference`)
+      }
+      ids.add(id)
+      const name = raw.name === undefined || raw.name === null ? undefined : raw.name
+      const note = raw.note === undefined || raw.note === null ? undefined : raw.note
+      if (name !== undefined && typeof name !== 'string') {
+        throw new HttpError(400, 'invalid', `refs[${index}].name must be a string`)
+      }
+      if (note !== undefined && typeof note !== 'string') {
+        throw new HttpError(400, 'invalid', `refs[${index}].note must be a string`)
+      }
+      pending.push({ id, repo, commit, name, note })
+    }
+
+    const resolved = []
+    for (const ref of pending) {
+      let commit
+      try {
+        commit = await resolveGitReference({ repo: ref.repo, commit: ref.commit })
+      } catch (error) {
+        if (error instanceof GitReferenceError) {
+          if (error.kind === 'unavailable' || error.kind === 'timeout') {
+            throw new HttpError(503, 'git-unavailable', error.message)
+          }
+          throw new HttpError(400, 'invalid-git-reference', error.message)
+        }
+        throw error
+      }
+      resolved.push({
+        id: ref.id,
+        repo: commit.repo,
+        commit: commit.commit,
+        subject: commit.subject,
+        committedAt: commit.committedAt,
+        ...(ref.name === undefined ? {} : { name: ref.name }),
+        ...(ref.note === undefined ? {} : { note: ref.note }),
+      })
+    }
+    return resolved
+  }
+
+  /**
+   * Replace the Git references attached to one reply version. This is explicit
+   * local metadata: it never reads the workspace, changes branches, writes the
+   * session log, or touches any Git object.
+   */
+  async function setGitRefs(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    const branch2Id = requireBodyString(body.branch2Id, 'branch2Id')
+    const refs = await resolveRequestedGitRefs(body.refs)
+    await ensureReady()
+    return withSessionLock(sessionId, async () => {
+      const table = await getExchangeTable()
+      let target
+      for (const entry of exchangeEntriesForSession(table, sessionId)) {
+        for (const branch1 of entry.record.branch1s) {
+          const branch2 = branch1.branch2s.find(candidate => candidate.id === branch2Id)
+          if (branch2 !== undefined) {
+            target = { entry, branch1, branch2 }
+            break
+          }
+        }
+        if (target !== undefined) break
+      }
+      if (target === undefined) {
+        throw new HttpError(404, 'not-found', 'The selected reply version no longer exists.')
+      }
+      const previousRefs = target.branch2.gitRefs ?? []
+      const next = structuredClone(target.entry.record)
+      const nextBranch1 = next.branch1s.find(candidate => candidate.id === target.branch1.id)
+      const nextBranch2 = nextBranch1.branch2s.find(candidate => candidate.id === branch2Id)
+      if (refs.length === 0) {
+        delete nextBranch2.gitRefs
+      } else {
+        nextBranch2.gitRefs = structuredClone(refs)
+      }
+      if (JSON.stringify(previousRefs) === JSON.stringify(nextBranch2.gitRefs ?? [])) {
+        return {
+          ok: true,
+          changed: false,
+          branch2Id,
+          gitRefs: structuredClone(previousRefs),
+        }
+      }
+      next.updatedAt = Date.now()
+      let parsed
+      try {
+        parsed = parseExchangeRecord(next)
+      } catch (error) {
+        throw serviceError(error)
+      }
+      const parsedBranch1 = parsed.branch1s.find(candidate => candidate.id === target.branch1.id)
+      const parsedBranch2 = parsedBranch1.branch2s.find(candidate => candidate.id === branch2Id)
+      const parsedRefs = parsedBranch2.gitRefs ?? []
+      if (JSON.stringify(previousRefs) === JSON.stringify(parsedRefs)) {
+        return {
+          ok: true,
+          changed: false,
+          branch2Id,
+          gitRefs: structuredClone(parsedRefs),
+        }
+      }
+      try {
+        await table.put(target.entry.key, parsed)
+      } catch (error) {
+        throw new HttpError(503, 'branch-store-failed', `Cannot save the Git references: ${errorText(error)}`)
+      }
+      return {
+        ok: true,
+        changed: true,
+        branch2Id,
+        gitRefs: structuredClone(parsedRefs),
+      }
+    })
+  }
+
+  /**
+   * Return Git repositories that can be suggested to the user when adding a
+   * message reference. This only pre-fills the repository input; users may
+   * still enter any other local Git repository.
+   */
+  async function workspaceRepos(body) {
+    const sessionId = requireSessionId(body.sessionId)
+    await ensureReady()
+    const log = await readLog(ctx, sessionId)
+    const workspace = typeof log.header?.cwd === 'string' && log.header.cwd.trim() !== ''
+      ? log.header.cwd.trim()
+      : null
+    const repos = workspace === null ? [] : await findWorkspaceGitRepos(workspace)
+    return { ok: true, workspace, repos }
+  }
+
+  /**
    * Select a tree node (when needed), then use the existing whole-turn delete
    * implementation so both scopes and all merge/reparent behavior stay shared.
    */
@@ -6203,6 +6367,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     selectTreePath,
     setTreeVisibility,
     setTreeAnnotation,
+    setGitRefs,
+    workspaceRepos,
     deleteTreeBranch,
     edit,
     readPromptAttachment,
@@ -6385,6 +6551,7 @@ function branchTreeRecords(records, activeMessageIds, goalLockedBranch2Ids = new
           fullText: reply.fullText,
           ...(branch2.name === undefined ? {} : { name: branch2.name }),
           ...(branch2.note === undefined ? {} : { note: branch2.note }),
+          ...(Array.isArray(branch2.gitRefs) ? { gitRefs: structuredClone(branch2.gitRefs) } : {}),
           createdAt: branch2.createdAt,
           active: branch1Active && branch1.activeBranch2Id === branch2.id,
           hidden: hidden.has(`${branch1.id}:${branch2.id}`),
@@ -6575,6 +6742,8 @@ function route(ctx, service, kind) {
       else if (kind === 'tree-select') result = await service.selectTreePath(body)
       else if (kind === 'tree-visibility') result = await service.setTreeVisibility(body)
       else if (kind === 'tree-annotate') result = await service.setTreeAnnotation(body)
+      else if (kind === 'git-refs') result = await service.setGitRefs(body)
+      else if (kind === 'workspace-repos') result = await service.workspaceRepos(body)
       else if (kind === 'tree-delete') result = await service.deleteTreeBranch(body)
       else if (kind === 'export-versions') result = { ok: true, ...(await service.exportVersions()) }
       else if (kind === 'repair-sessions') result = { ok: true, ...(await service.repairSessions()) }
@@ -6665,7 +6834,7 @@ export function apply(ctx, config) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'continue-progress', 'continue-progress-stream', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'tree-delete', 'export-versions', 'repair-sessions']) {
+  for (const kind of ['state', 'continue-progress', 'continue-progress-stream', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'git-refs', 'workspace-repos', 'tree-delete', 'export-versions', 'repair-sessions']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,

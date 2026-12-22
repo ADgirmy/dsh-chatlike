@@ -1188,6 +1188,51 @@ function parseBranchContent(value, label) {
   })
 }
 
+function parseGitRefs(value, label) {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) {
+    throw new LogicError('invalid-exchange-record', `${label} must be an array`)
+  }
+  const ids = new Set()
+  const refs = value.map((entry, index) => {
+    const at = `${label}[${index}]`
+    if (!isRecord(entry)) {
+      throw new LogicError('invalid-exchange-record', `${at} must be an object`)
+    }
+    const id = requireString(entry.id, `${at}.id`)
+    if (ids.has(id)) {
+      throw new LogicError('invalid-exchange-record', `${at}.id duplicates another git reference`)
+    }
+    ids.add(id)
+    const repo = requireString(entry.repo, `${at}.repo`).trim()
+    if (repo === '') {
+      throw new LogicError('invalid-exchange-record', `${at}.repo must be nonempty`)
+    }
+    const commit = requireString(entry.commit, `${at}.commit`).trim()
+    if (commit === '') {
+      throw new LogicError('invalid-exchange-record', `${at}.commit must be nonempty`)
+    }
+    const subject = entry.subject === undefined
+      ? undefined
+      : requireTextString(entry.subject, `${at}.subject`)
+    const committedAt = entry.committedAt === undefined
+      ? undefined
+      : requireTime(entry.committedAt, `${at}.committedAt`)
+    const name = parseBranchName(entry.name, `${at}.name`)
+    const note = parseBranchNote(entry.note, `${at}.note`)
+    return {
+      id,
+      repo,
+      commit,
+      ...(subject === undefined ? {} : { subject }),
+      ...(committedAt === undefined ? {} : { committedAt }),
+      ...(name === undefined ? {} : { name }),
+      ...(note === undefined ? {} : { note }),
+    }
+  })
+  return refs.length === 0 ? undefined : refs
+}
+
 function parseBranch2(record, label) {
   if (!isRecord(record)) throw new LogicError('invalid-exchange-record', `${label} must be an object`)
   const id = requireString(record.id, `${label}.id`)
@@ -1204,6 +1249,7 @@ function parseBranch2(record, label) {
   const imageTexts = parseImageTexts(record.imageTexts, content, `${label}.imageTexts`)
   const name = parseBranchName(record.name, `${label}.name`)
   const note = parseBranchNote(record.note, `${label}.note`)
+  const gitRefs = parseGitRefs(record.gitRefs, `${label}.gitRefs`)
   return {
     id,
     kind,
@@ -1215,6 +1261,7 @@ function parseBranch2(record, label) {
     ...(imageTexts === undefined ? {} : { imageTexts }),
     ...(name === undefined ? {} : { name }),
     ...(note === undefined ? {} : { note }),
+    ...(gitRefs === undefined ? {} : { gitRefs }),
   }
 }
 

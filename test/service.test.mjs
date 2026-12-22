@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { Config, apply, applyReplayUsage, zeroUsageLike } from '../index.js'
 import {
@@ -27,6 +28,38 @@ import {
 } from '../logic.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
 import { HEALED_REPLAY_RECORD_TYPE, parseSessionLog } from '../session-repair.js'
+
+const hasGit = (() => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+})()
+
+function gitIn(repo, args) {
+  return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
+}
+
+async function createGitRefRepo(t, parent = tmpdir()) {
+  const repo = await mkdtemp(join(parent, 'dsh-chatlike-git-ref-'))
+  t.after(async () => {
+    await rm(repo, { recursive: true, force: true })
+  })
+  gitIn(repo, ['init', '-q'])
+  gitIn(repo, ['config', 'user.email', 'chatlike@example.com'])
+  gitIn(repo, ['config', 'user.name', 'Chatlike Test'])
+  gitIn(repo, ['config', 'commit.gpgsign', 'false'])
+  await writeFile(join(repo, 'file.txt'), 'one')
+  gitIn(repo, ['add', 'file.txt'])
+  gitIn(repo, ['commit', '-q', '-m', 'first commit'])
+  const first = gitIn(repo, ['rev-parse', 'HEAD'])
+  await writeFile(join(repo, 'file.txt'), 'two')
+  gitIn(repo, ['commit', '-q', '-am', 'second commit'])
+  const second = gitIn(repo, ['rev-parse', 'HEAD'])
+  return { repo, first, second }
+}
 
 function event(seq, type, data, extra = {}) {
   return { seq, time: seq, type, data, ...extra }
@@ -1410,6 +1443,29 @@ test('an interrupted reply with text is preserved and keeps its reply action row
   assert.ok(record)
   assert.equal(record.branch1s[0].branch2s[0].kind, 'unfinished')
   assert.equal(record.branch1s[0].branch2s[0].text, 'partial answer')
+})
+
+test('an unfinished turn exposes its active reply id and Git refs for the tail action row', { skip: !hasGit }, async (t) => {
+  const repo = await createGitRefRepo(t)
+  const harness = createHarness({ events: fixtureEventsWithStoppedReply() })
+  const before = await getState(harness, 's1')
+  assert.equal(before.status, 200)
+  assert.equal(before.json.messages.u3.hostActions, false)
+  assert.equal(before.json.messages.u3.unfinished, true)
+  const branch2Id = harness.records.get('s1:15').branch1s[0].branch2s[0].id
+  assert.equal(before.json.messages.u3.branch2Id, branch2Id)
+  assert.equal(before.json.messages.u3.gitRefs, undefined)
+  const linked = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id,
+    refs: [{ repo: repo.repo, commit: repo.first, name: 'Unfinished', note: 'tail ref' }],
+  })
+  assert.equal(linked.status, 200, JSON.stringify(linked.json))
+  const after = await getState(harness, 's1')
+  assert.equal(after.json.messages.u3.branch2Id, branch2Id)
+  assert.equal(after.json.messages.u3.gitRefs.length, 1)
+  assert.equal(after.json.messages.u3.gitRefs[0].commit, repo.first)
+  assert.equal(after.json.messages.u3.gitRefs[0].name, 'Unfinished')
 })
 
 test('a closed error turn with only an assistant attempt gets a virtual unfinished version', async () => {
@@ -5720,6 +5776,7 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/delete',
     '/dsh-chatlike/edit',
     '/dsh-chatlike/export-versions',
+    '/dsh-chatlike/git-refs',
     '/dsh-chatlike/regenerate',
     '/dsh-chatlike/repair-sessions',
     '/dsh-chatlike/state',
@@ -5729,6 +5786,7 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/tree-select',
     '/dsh-chatlike/tree-visibility',
     '/dsh-chatlike/visibility',
+    '/dsh-chatlike/workspace-repos',
   ])
   const noSession = await callRoute(harness, 'state', { method: 'GET', url: '/dsh-chatlike/state' })
   assert.equal(noSession.status, 400)
@@ -6847,6 +6905,10 @@ test('Chatlike settings are validated volatile values with safe image-mapping de
   )
   assert.throws(() => Config({ quickButtons: 'edit' }))
   assert.throws(() => Config({ quickButtons: [1] }))
+  assert.equal(typeof selected.quickButtonGitCommit.get, 'function')
+  assert.equal(selected.quickButtonGitCommit.get(), true)
+  assert.equal(Config({ quickButtonGitCommit: false }).quickButtonGitCommit.get(), false)
+  assert.throws(() => Config({ quickButtonGitCommit: 'yes' }))
   assert.equal(typeof selected.assistantImageInsertionEnabled.get, 'function')
   assert.equal(selected.assistantImageInsertionEnabled.get(), false)
   assert.equal(Config({ assistantImageInsertionEnabled: true }).assistantImageInsertionEnabled.get(), true)
@@ -7433,4 +7495,192 @@ test('tree annotations persist names and notes for prompt and reply versions', a
     sessionId: 's1', branch1Id: prompt.id, branch2Id: 'missing-reply', name: 'x', note: '',
   })
   assert.equal(missing.status, 404)
+})
+
+test('Git references bind arbitrary repositories and commits to reply versions', { skip: !hasGit }, async (t) => {
+  const repoA = await createGitRefRepo(t)
+  const repoB = await createGitRefRepo(t)
+  await writeFile(join(repoA.repo, 'file.txt'), 'dirty after commit')
+  assert.notEqual(gitIn(repoA.repo, ['status', '--porcelain']), '')
+  const harness = createHarness()
+  await getState(harness, 's1')
+  let tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const root = tree.records.find(record => record.parentBranch2Id === null)
+  const prompt = root.branch1s[0]
+  const reply = prompt.branch2s[0]
+  const eventsBefore = harness.sourceSession.events.length
+
+  const linked = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id: reply.id,
+    refs: [
+      { repo: repoA.repo, commit: repoA.first, name: '  First  ', note: '  first note  ' },
+      { id: 'chosen-ref-id', repo: repoA.repo, commit: repoA.second },
+      { repo: repoB.repo, commit: repoB.first, name: 'Other repo' },
+    ],
+  })
+  assert.equal(linked.status, 200)
+  assert.equal(linked.json.changed, true)
+  assert.equal(linked.json.branch2Id, reply.id)
+  assert.equal(linked.json.gitRefs.length, 3)
+  const first = linked.json.gitRefs[0]
+  assert.equal(first.repo, resolve(repoA.repo))
+  assert.equal(first.commit, repoA.first)
+  assert.equal(first.subject, 'first commit')
+  assert.equal(first.name, 'First')
+  assert.equal(first.note, 'first note')
+  assert.ok(Number.isFinite(first.committedAt))
+  assert.equal(linked.json.gitRefs[1].id, 'chosen-ref-id')
+  assert.equal(linked.json.gitRefs[1].commit, repoA.second)
+  assert.equal(linked.json.gitRefs[2].repo, resolve(repoB.repo))
+  assert.equal(linked.json.gitRefs[2].commit, repoB.first)
+  assert.equal(linked.json.gitRefs[2].name, 'Other repo')
+  assert.equal(harness.sourceSession.events.length, eventsBefore)
+
+  const state = await getState(harness, 's1')
+  assert.equal(state.json.messages.a1.gitRefs.length, 3)
+  assert.equal(state.json.messages.a1.gitRefs[0].commit, repoA.first)
+  assert.equal(state.json.messages.a1.branch2Id, reply.id)
+  assert.equal(state.json.messages.u1.gitRefs, undefined)
+  tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const treeReply = tree.records.find(record => record.parentBranch2Id === null)
+    .branch1s[0].branch2s.find(branch2 => branch2.id === reply.id)
+  assert.equal(treeReply.gitRefs.length, 3)
+
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a1', text: 'alternate answer',
+  })
+  assert.equal(edited.status, 200)
+  tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const afterEdit = tree.records.find(record => record.parentBranch2Id === null).branch1s[0].branch2s
+  assert.equal(afterEdit.find(branch2 => branch2.id === reply.id).gitRefs.length, 3)
+  assert.equal(afterEdit.find(branch2 => branch2.id !== reply.id).gitRefs, undefined)
+  const switched = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: reply.id })
+  assert.equal(switched.status, 200)
+  const activeReply = Object.values(switched.json.state.messages).find(message => message.role === 'assistant')
+  assert.equal(activeReply.gitRefs.length, 3)
+  assert.equal(activeReply.gitRefs[0].commit, repoA.first)
+  assert.equal(activeReply.branch2Id, reply.id)
+})
+
+test('Git references support reply updates, clearing, and reject invalid commits', { skip: !hasGit }, async (t) => {
+  const repo = await createGitRefRepo(t)
+  const harness = createHarness()
+  await getState(harness, 's1')
+  let tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const root = tree.records.find(record => record.parentBranch2Id === null)
+  const prompt = root.branch1s[0]
+  const reply = prompt.branch2s[0]
+
+  const added = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id: reply.id,
+    refs: [{ repo: repo.repo, commit: repo.first.slice(0, 7), name: 'Base', note: 'base note' }],
+  })
+  assert.equal(added.status, 200)
+  assert.equal(added.json.changed, true)
+  assert.equal(added.json.branch2Id, reply.id)
+  assert.equal(added.json.gitRefs.length, 1)
+  const ref = added.json.gitRefs[0]
+  assert.equal(ref.commit, repo.first)
+  assert.equal(ref.subject, 'first commit')
+  assert.equal(ref.repo, resolve(repo.repo))
+  let state = await getState(harness, 's1')
+  assert.equal(state.json.messages.a1.gitRefs[0].id, ref.id)
+  assert.equal(state.json.messages.a1.branch2Id, reply.id)
+  assert.equal(state.json.messages.u1.gitRefs, undefined)
+  tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const treeBranch1 = tree.records.find(record => record.parentBranch2Id === null).branch1s[0]
+  assert.equal(treeBranch1.gitRefs, undefined)
+  assert.equal(treeBranch1.branch2s.find(branch2 => branch2.id === reply.id).gitRefs[0].name, 'Base')
+
+  const updated = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id: reply.id,
+    refs: [{ id: ref.id, repo: repo.repo, commit: repo.first.slice(0, 7), name: 'Updated', note: 'updated note' }],
+  })
+  assert.equal(updated.status, 200)
+  assert.equal(updated.json.changed, true)
+  assert.equal(updated.json.gitRefs[0].id, ref.id)
+  assert.equal(updated.json.gitRefs[0].name, 'Updated')
+  assert.equal(updated.json.gitRefs[0].note, 'updated note')
+
+  const unchanged = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id: reply.id,
+    refs: [{ id: ref.id, repo: repo.repo, commit: repo.first, name: 'Updated', note: 'updated note' }],
+  })
+  assert.equal(unchanged.status, 200)
+  assert.equal(unchanged.json.changed, false)
+  assert.equal(unchanged.json.gitRefs[0].id, ref.id)
+
+  const badCommit = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id: reply.id,
+    refs: [{ id: ref.id, repo: repo.repo, commit: 'f'.repeat(40), name: 'bad commit' }],
+  })
+  assert.equal(badCommit.status, 400)
+  assert.equal(badCommit.json.code, 'invalid-git-reference')
+  const badRepo = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id: reply.id,
+    refs: [{ repo: join(repo.repo, 'missing-repo'), commit: repo.first }],
+  })
+  assert.equal(badRepo.status, 400)
+  const duplicate = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id: reply.id,
+    refs: [
+      { id: 'duplicate-id', repo: repo.repo, commit: repo.first },
+      { id: 'duplicate-id', repo: repo.repo, commit: repo.second },
+    ],
+  })
+  assert.equal(duplicate.status, 400)
+  state = await getState(harness, 's1')
+  assert.equal(state.json.messages.a1.gitRefs.length, 1)
+  assert.equal(state.json.messages.a1.gitRefs[0].name, 'Updated')
+  assert.equal(state.json.messages.a1.gitRefs[0].commit, repo.first)
+
+  const cleared = await post(harness, 'git-refs', { sessionId: 's1', branch2Id: reply.id, refs: [] })
+  assert.equal(cleared.status, 200)
+  assert.equal(cleared.json.changed, true)
+  assert.deepEqual(cleared.json.gitRefs, [])
+  state = await getState(harness, 's1')
+  assert.equal('gitRefs' in state.json.messages.a1, false)
+  tree = (await post(harness, 'tree', { sessionId: 's1' })).json
+  const clearedBranch1 = tree.records.find(record => record.parentBranch2Id === null).branch1s[0]
+  assert.equal('gitRefs' in clearedBranch1, false)
+  assert.equal('gitRefs' in clearedBranch1.branch2s.find(branch2 => branch2.id === reply.id), false)
+
+  const missing = await post(harness, 'git-refs', {
+    sessionId: 's1', branch2Id: 'missing-reply', refs: [],
+  })
+  assert.equal(missing.status, 404)
+})
+
+test('workspace repository lookup suggests nested repos and tolerates a workspace without Git', { skip: !hasGit }, async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), 'dsh-chatlike-git-workspace-'))
+  const empty = await mkdtemp(join(tmpdir(), 'dsh-chatlike-no-git-'))
+  t.after(async () => {
+    await rm(workspace, { recursive: true, force: true })
+    await rm(empty, { recursive: true, force: true })
+  })
+  const child = await createGitRefRepo(t, workspace)
+  const harness = createHarness()
+  harness.sourceSession.header.cwd = workspace
+
+  const nested = await post(harness, 'workspace-repos', { sessionId: 's1' })
+  assert.equal(nested.status, 200)
+  assert.equal(nested.json.workspace, workspace)
+  assert.deepEqual(nested.json.repos, [resolve(child.repo)])
+
+  harness.sourceSession.header.cwd = child.repo
+  const direct = await post(harness, 'workspace-repos', { sessionId: 's1' })
+  assert.equal(direct.status, 200)
+  assert.deepEqual(direct.json.repos, [resolve(child.repo)])
+
+  harness.sourceSession.header.cwd = empty
+  const none = await post(harness, 'workspace-repos', { sessionId: 's1' })
+  assert.equal(none.status, 200)
+  assert.deepEqual(none.json.repos, [])
 })

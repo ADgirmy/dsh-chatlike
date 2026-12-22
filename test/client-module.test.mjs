@@ -101,6 +101,11 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('error.branchUpdateFailed'))
   assert.ok(enKeys.includes('error.nativeTimeoutKept'))
   assert.ok(enKeys.includes('error.recoveryPending'))
+  assert.ok(enKeys.includes('action.gitBind'))
+  assert.ok(enKeys.includes('action.gitBindDescription'))
+  assert.ok(enKeys.includes('settings.quickButtons.gitCommit'))
+  assert.ok(enKeys.includes('tree.detailContent'))
+  assert.ok(enKeys.includes('gitBind.title'))
   assert.equal(dictionaries.get('en')['error.regenerateAborted'].includes('restored'), false)
   assert.equal(enKeys.includes('notice.editedBranch1'), false)
   assert.equal(enKeys.includes('branch1.name'), false)
@@ -112,6 +117,16 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(en['markdown.copy'], 'Copy')
   assert.equal(en['markdown.copied'], 'Copied')
   assert.equal(en['markdown.codeBlockTitle'], 'Code block')
+  assert.equal(en['action.gitBind'], 'Git bindings')
+  assert.equal(zh['action.gitBind'], 'git绑定')
+  assert.equal(en['action.gitBindDescription'], 'Git commit')
+  assert.equal(zh['action.gitBindDescription'], 'git提交')
+  assert.equal(en['settings.quickButtons.gitCommit'], 'Git commit')
+  assert.equal(zh['settings.quickButtons.gitCommit'], 'git提交')
+  assert.equal(en['tree.searchPlaceholder'].includes('commit hashes'), true)
+  assert.equal(zh['tree.searchPlaceholder'].includes('commit 哈希'), true)
+  assert.equal(en['tree.detailContent'], 'Message content')
+  assert.equal(zh['tree.detailContent'], '消息内容')
   assert.equal(en['markdown.wrapLines'], 'Wrap lines')
   assert.equal(en['markdown.unwrapLines'], 'Do not wrap lines')
   assert.equal(en['markdown.footnotes'], 'Footnotes')
@@ -216,7 +231,23 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.equal(source.includes('title: label,'), false)
   assert.ok(source.includes("className: 'dshcl-tooltip'"))
   assert.ok(source.includes('--dsw-alias-tooltip-bg'))
+  assert.ok(source.includes('.dshcl-tooltip[data-portal="1"]{z-index:1100}'))
   assert.doesNotMatch(source, /title: editTitle|title: regenerateTitle|title: hideTitle|title: deleteTitle/)
+  for (const line of source.slice(source.indexOf('factory(require)')).split('\n')) {
+    if (!/(^|[\s,{])title:\s/.test(line) && !/ title=/.test(line)) continue
+    assert.ok(
+      line.includes('definition.title') || line.includes('context.title')
+        || line.includes('linkAttributes.title') || line.includes('<img') || line.includes('<a '),
+      `UI hover text must use the shared DSH-style tooltip: ${line.trim()}`,
+    )
+  }
+  assert.equal(source.includes("label: t('editor.addImage')"), false)
+  assert.equal(source.includes("label: mode === 'visual' ? t('editor.source') : t('editor.visual')"), false)
+  assert.equal(source.includes("label: replyTextExpanded ? t('tree.textLess') : t('tree.textMore')"), false)
+  assert.equal(source.includes("label: promptTextExpanded ? t('tree.textLess') : t('tree.textMore')"), false)
+  assert.equal(source.includes("label: expanded ? t('tree.textLess') : t('tree.textMore')"), false)
+  assert.equal(source.includes("const hitButton = h('button', {"), true)
+  assert.equal(source.includes('return preview.length > 100'), true)
   assert.ok(source.includes('.dshcl-delete-options .dshcl-delete-option *{cursor:inherit}'))
   assert.equal(source.includes("htmlFor: 'dshcl-delete-mode-only'"), false)
   assert.equal(source.includes("htmlFor: 'dshcl-delete-mode-subtree'"), false)
@@ -394,7 +425,8 @@ test('the branch tree model connects reply versions to child turns and marks the
     branchTreeToggleCollapsed, branchTreeRestoreCollapsed, branchTreeResolveSelection,
     branchTreeEmptySearch, branchTreeSearchFilterCount, branchTreeSearchActive,
     branchTreeSearchEntries, branchTreeSearchMatches, branchTreeSearchRevealKeys,
-    branchTreeApplyAnnotation, branchTreeNoteLine, branchTreeBranch2IdForMessage, branchTreeOpenForMessage,
+    branchTreeApplyAnnotation, branchTreeApplyGitRefs, branchTreeNoteLine,
+    branchTreeBranch2IdForMessage, branchTreeOpenForMessage,
   } = plugin.__chatlikeTree
   const tree = {
     roots: ['r1', 'r3'],
@@ -606,6 +638,14 @@ test('the branch tree model connects reply versions to child turns and marks the
   const localCleared = branchTreeApplyAnnotation(localReply, 'p1', null, '', '')
   assert.equal('name' in localCleared.records[0].branch1s[0], false)
   assert.equal('note' in localCleared.records[0].branch1s[0], false)
+  const gitRefs = [{ id: 'ref-1', repo: 'C:/repo', commit: 'abc', subject: 'subject' }]
+  const localGit = branchTreeApplyGitRefs(structuredClone(tree), 'a2', gitRefs)
+  assert.deepEqual(localGit.records[0].branch1s[0].branch2s[1].gitRefs, gitRefs)
+  assert.equal('gitRefs' in tree.records[0].branch1s[0].branch2s[1], false)
+  assert.equal(branchTreeApplyGitRefs(localGit, 'a2', gitRefs), localGit)
+  const clearedGit = branchTreeApplyGitRefs(localGit, 'a2', [])
+  assert.equal('gitRefs' in clearedGit.records[0].branch1s[0].branch2s[1], false)
+  assert.equal(branchTreeApplyGitRefs(tree, 'missing', gitRefs), tree)
   assert.equal(branchTreeNoteLine(''), '')
   assert.equal(branchTreeNoteLine(undefined), '')
   assert.equal(branchTreeNoteLine('hello'), '//hello')
@@ -689,6 +729,10 @@ test('the branch tree view renders reply nodes, current-path border styling, and
             id: 'a2', kind: 'edit', active: false, text: 'edited answer', hidden: true, unfinished: false, tokens: null,
             name: '实验版',
             fullText: 'edited answer full body',
+            gitRefs: [{
+              id: 'ref-a2', repo: 'C:/repo', commit: 'abcdef0123456789',
+              subject: 'subject for a2', committedAt: 1000,
+            }],
           },
         ],
       }],
@@ -703,6 +747,7 @@ test('the branch tree view renders reply nodes, current-path border styling, and
       role: 'all', attachments: false, shape: 'all', current: false, statuses: [],
     },
     { chatModeOnly: false },
+    'content',
   ]
   let hookIndex = 0
   const layoutEffects = []
@@ -831,6 +876,47 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-collapsed'))
   assert.ok(collapsedTexts.length >= 2)
   assert.equal(collapsedTexts.some(node => String(node.props?.className ?? '').split(' ').includes('dshcl-tree-text-expanded')), false)
+
+  const detailTabs = nodes.filter(node => node.props?.role === 'tab')
+  assert.equal(detailTabs.length, 2)
+  assert.equal(detailTabs[0].props['aria-selected'], 'true')
+  assert.equal(detailTabs[1].props['aria-selected'], 'false')
+  assert.equal(detailTabs[0].children.includes('tree.detailContent'), true)
+  assert.equal(detailTabs[1].children.includes('tree.detailGit'), true)
+  const initialContentPanel = nodes.find(node => node.props?.id === 'dshcl-tree-panel-content')
+  const initialGitPanel = nodes.find(node => node.props?.id === 'dshcl-tree-panel-git')
+  assert.equal(initialContentPanel.props.hidden, false)
+  assert.equal(initialGitPanel.props.hidden, true)
+  assert.ok(source.includes('.dshcl-tree-detail-tabs{'))
+  assert.ok(source.includes('.dshcl-gitbind{'))
+  assert.ok(source.includes('.dshcl-dialog.dshcl-gitrefs-dialog{'))
+  assert.ok(source.includes('function LinkIcon()'))
+  assert.ok(source.includes('label: tooltip ?? label'))
+  assert.ok(source.includes("requestJson('/workspace-repos'"))
+  assert.ok(source.includes("requestJson('/git-refs'"))
+  assert.ok(source.includes("active?.kind === 'gitRefs'"))
+  assert.ok(source.includes("kind: 'gitRefs'"))
+
+  hookValues[13] = 'git'
+  hookIndex = 0
+  const gitTabView = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  nodes.length = 0
+  visit(gitTabView)
+  assert.equal(hookIndex, hookValues.length)
+  const gitEditor = nodes.find(node => typeof node.type === 'function' && node.type.name === 'GitRefsEditor')
+  assert.ok(gitEditor)
+  assert.equal(gitEditor.props.sessionId, 'session-x')
+  assert.equal(gitEditor.props.branch2Id, 'a2')
+  assert.equal(gitEditor.props.disabled, false)
+  assert.equal(gitEditor.props.initialRefs.length, 1)
+  assert.equal(gitEditor.props.initialRefs[0].id, 'ref-a2')
+  assert.equal(nodes.find(node => node.props?.id === 'dshcl-tree-panel-content').props.hidden, true)
+  assert.equal(nodes.find(node => node.props?.id === 'dshcl-tree-panel-git').props.hidden, false)
+  hookValues[13] = 'content'
 
   const defaultChatModePreference = hookValues[12]
   hookValues[12] = { chatModeOnly: true }
@@ -970,6 +1056,7 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
       u2: {
         role: 'user', turn: 2, hidden: true, text: 'hidden unfinished prompt',
         hostActions: false, unfinished: true, canHide: true, canDelete: true,
+        branch2Id: 'unfinished-reply',
       },
     },
   }
@@ -1017,6 +1104,10 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.notEqual(byLabel(buttons(assistantActions, { messageId: 'a1' }), 'action.edit'), undefined)
   quickPreferences.set(originalQuickPreferences)
   assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.retry').disabled, true)
+  assert.notEqual(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.gitBind'), undefined)
+  quickPreferences.set({ ...originalQuickPreferences, quickButtonGitCommit: false })
+  assert.equal(byLabel(buttons(turnTail, { turn: { turn: 2 } }), 'action.gitBind'), undefined)
+  quickPreferences.set(originalQuickPreferences)
 
   snapshot.pending = { kind: 'branch2', messageId: 'a1' }
   const pendingUser = buttons(userActions, { messageId: 'u1' })
@@ -1032,6 +1123,8 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.equal(byLabel(pendingTail, 'action.retry').silentDisabled, true)
   assert.equal(byLabel(pendingTail, 'action.showTurn').silentDisabled, true)
   assert.equal(byLabel(pendingTail, 'action.deleteTurn').silentDisabled, true)
+  assert.equal(byLabel(pendingTail, 'action.gitBind').disabled, true)
+  assert.equal(byLabel(pendingTail, 'action.gitBind').silentDisabled, true)
 
   snapshot.pending = null
   snapshot.busy = true
@@ -1054,6 +1147,7 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.equal(byLabel(lockedTail, 'action.retry').disabled, true)
   assert.equal(byLabel(lockedTail, 'action.showTurn').disabled, true)
   assert.equal(byLabel(lockedTail, 'action.deleteTurn').disabled, true)
+  assert.equal(byLabel(lockedTail, 'action.gitBind').disabled, true)
   const lockedTree = JSON.stringify(lockedUser)
   assert.ok(lockedTree.includes('dshcl-editing-badge'))
   assert.ok(lockedTree.includes('edit.mode.editing'))
@@ -3851,6 +3945,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
       boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
       assistantImageInsertionEnabled: false,
       assistantImageTextEnabled: true, assistantImageText: '[image]',
+      quickButtonGitCommit: true,
     },
     writable: true,
     revision: 1,
@@ -3859,6 +3954,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
     boldUi: true, chatModeOnly: false, confirmRegenerate: false, confirmContinue: true,
     assistantImageInsertionEnabled: false,
     assistantImageTextEnabled: true, assistantImageText: '[image]',
+    quickButtonGitCommit: true,
   }
   const listeners = new Set()
   const writes = []
@@ -3986,9 +4082,10 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(switchWithLabel(row, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(row, 'settings.assistantImageTextEnabled.title'), undefined)
   assert.equal(inputsOf(row).length, 0)
-  assert.equal(checkboxesOf(row).length, 8)
+  assert.equal(checkboxesOf(row).length, 9)
   assert.equal(checkboxesOf(row).every(item => item.props.checked === true), true)
   assert.equal(hasText(row, 'settings.quickButtons.title'), true)
+  assert.equal(hasText(row, 'settings.quickButtons.gitCommit'), true)
   assert.deepEqual(
     Array.from(plugin.__chatlikeEditor.uiPreferences.get().enabledQuickButtons),
     ['editUser', 'editAssistant', 'regenerate', 'continue', 'hide', 'share', 'delete', 'viewInTree'],
@@ -3998,6 +4095,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().continueOverwrite, false)
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().switchAnimation, true)
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().streamAnimation, true)
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().quickButtonGitCommit, true)
   assert.equal(setting.value.component({ configForm, view: 'summary', t: key => key }), null)
   switchWithLabel(row, 'settings.boldUi.title').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
@@ -4070,6 +4168,16 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(checkboxesOf(renderRow())
     .find(item => item.props['aria-label'] === 'settings.quickButtons.editAssistant').props.checked, true)
 
+  const gitQuickBox = checkboxesOf(renderRow())
+    .find(item => item.props['aria-label'] === 'settings.quickButtons.gitCommit')
+  assert.equal(gitQuickBox.props.checked, true)
+  gitQuickBox.props.onChange({ target: { checked: false } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(writes.at(-1), ['quickButtonGitCommit', false])
+  assert.equal(plugin.__chatlikeEditor.uiPreferences.get().quickButtonGitCommit, false)
+  assert.equal(checkboxesOf(renderRow())
+    .find(item => item.props['aria-label'] === 'settings.quickButtons.gitCommit').props.checked, false)
+
   const buttonWithText = (node, text) => {
     if (node === null || node === undefined || typeof node !== 'object') return undefined
     if (Array.isArray(node)) {
@@ -4084,11 +4192,12 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   }
   buttonWithText(renderRow(), 'settings.reset.label').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes.slice(-11), [
+  assert.deepEqual(writes.slice(-12), [
     ['unset', 'boldUi'], ['unset', 'chatModeOnly'], ['unset', 'confirmRegenerate'],
     ['unset', 'confirmContinue'], ['unset', 'editModelOverwrite'], ['unset', 'continueOverwrite'],
     ['unset', 'switchAnimation'], ['unset', 'streamAnimation'],
     ['unset', 'quickButtons'],
+    ['unset', 'quickButtonGitCommit'],
     ['unset', 'assistantImageInsertionEnabled'], ['unset', 'assistantImageTextEnabled'],
   ])
   const resetRow = renderRow()
@@ -4101,7 +4210,7 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageInsertionEnabled.title').props['aria-checked'], 'false')
   assert.equal(switchWithLabel(resetRow, 'settings.assistantImageTextEnabled.title'), undefined)
   assert.equal(inputsOf(resetRow).length, 0)
-  assert.equal(checkboxesOf(resetRow).length, 8)
+  assert.equal(checkboxesOf(resetRow).length, 9)
   assert.equal(checkboxesOf(resetRow).every(item => item.props.checked === true), true)
   assert.equal(plugin.__chatlikeEditor.uiPreferences.get().assistantImageInsertionEnabled, false)
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
@@ -5619,6 +5728,14 @@ test('the edit dock locate button scrolls the edited user row into view and has 
     makeRow('reachable-assistant', {
       'data-chat-flow-kind': 'assistant-step', 'data-chat-turn': '5',
     }),
+    makeRow('assistant-reasoning', {
+      'data-chat-node-key': 'node-a1', 'data-chat-flow-kind': 'assistant-step',
+      'data-chat-group-part': 'reasoning', 'data-chat-turn': '5',
+    }),
+    makeRow('assistant-response', {
+      'data-chat-node-key': 'node-a1', 'data-chat-flow-kind': 'assistant-step',
+      'data-chat-group-part': 'response', 'data-chat-turn': '5',
+    }),
   ]
   const root = {
     getAttribute(name) { return name === 'data-conversation-session' ? 'session-x' : null },
@@ -5663,7 +5780,8 @@ test('the edit dock locate button scrolls the edited user row into view and has 
       register(options, component) { return { options, component } },
     },
   }
-  loaded.factory(() => react).apply(ctx)
+  const plugin = loaded.factory(() => react)
+  plugin.apply(ctx)
   const dock = registrations.find(item => item.key === 'conversation.input.dock').value.component
   const injected = registrations.find(item => item.key === 'conversation.input.dock').value.options.inject('session-x')
   injected.setEditing('session-x', { messageId: 'u1', seeded: true, turn: 5 })
@@ -5691,12 +5809,18 @@ test('the edit dock locate button scrolls the edited user row into view and has 
     options: { behavior: 'smooth', block: 'center', inline: 'nearest' },
   }])
 
+  // The model-reply editor locates the response seat of its assistant step.
+  assert.equal(plugin.__chatlikeEditor.locateEditedMessage('session-x', 'node-a1', 5, 'assistant'), true)
+  assert.equal(scrolls.at(-1).id, 'assistant-response')
+  assert.equal(plugin.__chatlikeEditor.locateEditedMessage('session-x', undefined, 5, 'assistant'), true)
+  assert.equal(scrolls.at(-1).id, 'assistant-response')
+
   // If the message node is missing from the Chat snapshot, locating falls back
   // to the visible user row of the stored turn.
   tree = render(selector => selector({ nodes: new Map() }))
   findAll(tree, 'dshcl-edit-dock-locate')[0].props.onClick()
-  assert.equal(scrolls.length, 2)
-  assert.equal(scrolls[1].id, 'edited-node')
+  assert.equal(scrolls.length, 4)
+  assert.equal(scrolls[3].id, 'edited-node')
 })
 
 test('inline editor Markdown subset round-trips headings, emphasis, blocks, tables and code', () => {
@@ -6379,6 +6503,9 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   const react = {
     Fragment: Symbol('Fragment'),
     createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    cloneElement(element, props) {
+      return { ...element, props: { ...(element.props ?? {}), ...(props ?? {}) } }
+    },
     useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
     useEffect() {},
     useRef(value) { return { current: value } },
@@ -6478,6 +6605,21 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(findAll(editorTree, node => String(node.props?.className ?? '').split(' ').includes('dshcl-inline-dock')).length, 1)
   const toolbar = findAll(editorTree, node => node.props?.className === 'dshcl-inline-toolbar')[0]
   assert.ok(toolbar !== undefined)
+  const inlineLocate = findAll(toolbar, node => node.props?.className === 'dshcl-inline-locate')[0]
+  assert.ok(inlineLocate)
+  assert.equal(inlineLocate.props['aria-label'], 'edit.mode.locate')
+  assert.equal(findAll(editorTree, node => node.props?.title !== undefined).length, 0)
+  assert.equal(findAll(editorTree, node => node.type?.name === 'HoverTip'
+    && node.props?.label === 'editor.source').length, 0)
+  const boldTip = findAll(editorTree, node => node.type?.name === 'HoverTip'
+    && node.props?.label === 'editor.bold')[0]
+  assert.ok(boldTip)
+  const boldTrigger = findAll(boldTip.type({ ...boldTip.props, children: boldTip.children[0] }), node => node.type === 'button'
+    && node.props?.['aria-label'] === 'editor.bold')[0]
+  assert.ok(boldTrigger)
+  assert.equal(typeof boldTrigger.props.onPointerEnter, 'function')
+  assert.equal(typeof boldTrigger.props.onFocus, 'function')
+  assert.equal(boldTrigger.props.title, undefined)
   const actionRow = findAll(editorTree, node => node.props?.className === 'dshcl-inline-actions')[0]
   assert.ok(actionRow !== undefined)
   assert.deepEqual(
@@ -6496,6 +6638,8 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   experimental.set({ ...experimental.get(), assistantImageInsertionEnabled: true })
   const enabledEditorTree = inlineDock({ ...common, messageId: 'a1' })
   assert.equal(findAll(enabledEditorTree, imageAddButton).length, 1)
+  assert.equal(findAll(enabledEditorTree, node => node.type?.name === 'HoverTip'
+    && node.props?.label === 'editor.addImage').length, 0)
   experimental.set({ ...experimental.get(), assistantImageInsertionEnabled: false })
   // Images now live inside the Tiptap document, so the static render before
   // the editor effect runs must not contain the old bottom-only image list.
@@ -6607,6 +6751,10 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   const inlineEditorEnd = source.indexOf('function AssistantMessageActions(', inlineEditorStart)
   const inlineEditorSource = source.slice(inlineEditorStart, inlineEditorEnd)
   assert.equal(inlineEditorSource.includes("createElement('textarea')"), false)
+  assert.equal(inlineEditorSource.includes('locateEditedMessage('), true)
+  assert.equal(inlineEditorSource.includes(
+    "Number.isInteger(info?.turn) ? info.turn : undefined, 'assistant'",
+  ), true)
   assert.equal(inlineEditorSource.includes('dshcl-inline-source-input'), false)
   assert.equal(inlineEditorSource.includes('sourceImageBlocks'), false)
   assert.equal(inlineEditorSource.includes('TiptapRuntime.DshSourceMarkdown'), true)
@@ -6693,7 +6841,11 @@ test('the assistant pencil opens the in-place editor state and locks other messa
     messageId: 'a1',
     getUiConversation: () => ({ peekImageUrl: () => 'data:image/png;base64,AA==' }),
   })
-  assert.equal(findAll(rawEditorTree, node => node.props?.title === 'editor.source').length, 1)
+  assert.equal(findAll(rawEditorTree, node => node.type === 'button'
+    && node.children?.[0] === 'editor.source').length, 1)
+  assert.equal(findAll(rawEditorTree, node => node.type?.name === 'HoverTip'
+    && node.props?.label === 'editor.source').length, 0)
+  assert.equal(findAll(rawEditorTree, node => node.props?.title !== undefined).length, 0)
   assert.equal(findAll(rawEditorTree, node => String(node.props?.className ?? '').split(' ').includes('dshcl-inline-source-images')).length, 0)
   snapshot.messages.a1.content = originalA1Content
   delete snapshot.messages.a1.imageTexts
@@ -7736,6 +7888,21 @@ test('continuation preview renders live Markdown through DSH MarkdownText', () =
   helpers.paintContinuationMarkdown(state, '# 标题\n\n- **条目**\n\n完成。', false, labels)
   assert.equal(preview.native.root.renders.length, 3)
   assert.equal(preview.native.root.renders[2].props.streaming, false)
+  helpers.paintContinuationMarkdown(state, 'Inline $x^2$ math', true, labels)
+  assert.equal(preview.native.root.renders.at(-1).props.streaming, false,
+    'a completed TeX expression switches the DSH native preview to its settled math renderer')
+  helpers.paintContinuationMarkdown(state, 'Open $$x^2', true, labels)
+  assert.equal(preview.native.root.renders.at(-1).props.streaming, true,
+    'an unfinished display formula keeps the streaming renderer')
+  helpers.paintContinuationMarkdown(state, 'Display $$x^2$$', true, labels)
+  assert.equal(preview.native.root.renders.at(-1).props.streaming, false,
+    'a completed display formula uses the settled native renderer')
+  helpers.paintContinuationMarkdown(state, 'Escaped \\$5 and \\$10', true, labels)
+  assert.equal(preview.native.root.renders.at(-1).props.streaming, true,
+    'escaped dollar signs do not switch to the settled renderer')
+  helpers.paintContinuationMarkdown(state, 'Inline \\(x^2\\) math', true, labels)
+  assert.equal(preview.native.root.renders.at(-1).props.streaming, false,
+    'backslash-delimited TeX also uses the settled DSH math renderer')
   assert.equal(source.includes('const created = createPreviewElement(descriptor, original, mode)'), true,
     'variant patches mount the native preview path')
 
@@ -8223,4 +8390,472 @@ test('streaming scroll follows content with smooth bounded acceleration and yiel
   assert.equal(markerScroller.scrollTop, 1000, 'losing follow intent yields to the next host write')
   assert.equal(frames.size, 0)
   markerController.dispose()
+
+  const completionScroller = new FakeScrollElement()
+  completionScroller.scrollTop = 500
+  completionScroller.closest = selector => (
+    selector === '[data-conversation-session]' ? mainFollowScope : null
+  )
+  let completionDisposed = 0
+  const completionController = createStreamingScrollFollower({}, windowRef, completionScroller, {
+    active: true,
+    onDispose: () => { completionDisposed += 1 },
+  })
+  assert.ok(completionController)
+  completionScroller.scrollHeight = 1040
+  completionScroller.scrollTop = 540
+  assert.equal(frames.size, 1)
+  finishAnimation()
+  completionController.setActive(false)
+  completionScroller.scrollTop = 500
+  assert.equal(completionScroller.scrollTop, 500,
+    'a non-spacer non-bottom host write during the completion window is preserved')
+  assert.equal(completionDisposed, 1,
+    'a non-spacer completion layout adjustment still hands scroll ownership back')
+  assert.equal(Object.getOwnPropertyDescriptor(completionScroller, 'scrollTop'), undefined)
+  assert.equal(frames.size, 0)
+
+  const foldScroller = new FakeScrollElement()
+  const foldSpacer = { style: { height: '' }, isConnected: true }
+  foldScroller.querySelector = selector => selector === '[data-chat-turn-spacer]' ? foldSpacer : null
+  foldScroller.scrollTop = 500
+  foldScroller.closest = selector => (
+    selector === '[data-conversation-session]' ? mainFollowScope : null
+  )
+  let foldDisposed = 0
+  const foldController = createStreamingScrollFollower({}, windowRef, foldScroller, {
+    active: true,
+    onDispose: () => { foldDisposed += 1 },
+  })
+  assert.ok(foldController)
+  foldScroller.scrollHeight = 1040
+  foldScroller.scrollTop = 540
+  finishAnimation()
+  foldController.setActive(false)
+  foldSpacer.style.height = '40px'
+  foldScroller.scrollHeight = 1120
+  foldScroller.scrollTop = 580
+  assert.equal(foldScroller.scrollTop, 540,
+    'a fold-room compensation write does not jump the viewport before the follow animation')
+  assert.equal(foldDisposed, 0,
+    'a completion fold keeps scroll ownership while it eases to the new bottom')
+  assert.ok(Object.getOwnPropertyDescriptor(foldScroller, 'scrollTop'))
+  assert.equal(frames.size, 1)
+  runFrame(currentTime + 16)
+  assert.ok(foldScroller.scrollTop > 540 && foldScroller.scrollTop < 620,
+    'the follower eases through the fold-room gap')
+  finishAnimation()
+  assert.equal(foldScroller.scrollTop, 620,
+    'the follower lands on the new floor including the fold room')
+  assert.equal(foldDisposed, 1,
+    'the follower releases after the new bottom and completion UI settle')
+  assert.equal(Object.getOwnPropertyDescriptor(foldScroller, 'scrollTop'), undefined)
+  assert.equal(frames.size, 0)
+
+  const bottomSpacerScroller = new FakeScrollElement()
+  const bottomSpacer = { style: { height: '' }, isConnected: true }
+  bottomSpacerScroller.querySelector = selector => (
+    selector === '[data-chat-turn-spacer]' ? bottomSpacer : null
+  )
+  bottomSpacerScroller.scrollTop = 500
+  bottomSpacerScroller.closest = selector => (
+    selector === '[data-conversation-session]' ? mainFollowScope : null
+  )
+  let bottomSpacerDisposed = 0
+  const bottomSpacerController = createStreamingScrollFollower({}, windowRef, bottomSpacerScroller, {
+    active: true,
+    onDispose: () => { bottomSpacerDisposed += 1 },
+  })
+  assert.ok(bottomSpacerController)
+  bottomSpacerScroller.scrollHeight = 1040
+  bottomSpacerScroller.scrollTop = 540
+  finishAnimation()
+  bottomSpacerController.setActive(false)
+  bottomSpacer.style.height = '40px'
+  bottomSpacerScroller.scrollHeight = 1080
+  bottomSpacerScroller.scrollTop = 580
+  assert.equal(bottomSpacerScroller.scrollTop, 540,
+    'a bottom-directed fold-room write is eased instead of applied before paint')
+  assert.equal(bottomSpacerDisposed, 0)
+  assert.ok(Object.getOwnPropertyDescriptor(bottomSpacerScroller, 'scrollTop'))
+  assert.equal(frames.size, 1)
+  finishAnimation()
+  assert.equal(bottomSpacerScroller.scrollTop, 580)
+  assert.equal(bottomSpacerDisposed, 1)
+  assert.equal(Object.getOwnPropertyDescriptor(bottomSpacerScroller, 'scrollTop'), undefined)
+  assert.equal(frames.size, 0)
+
+  const measuredSpacerScroller = new FakeScrollElement()
+  const measuredSpacer = { style: { height: '' }, isConnected: true }
+  measuredSpacerScroller.querySelector = selector => (
+    selector === '[data-chat-turn-spacer]' ? measuredSpacer : null
+  )
+  measuredSpacerScroller.scrollTop = 500
+  measuredSpacerScroller.closest = selector => (
+    selector === '[data-conversation-session]' ? mainFollowScope : null
+  )
+  let measuredSpacerDisposed = 0
+  const measuredSpacerController = createStreamingScrollFollower({}, windowRef, measuredSpacerScroller, {
+    active: true,
+    onDispose: () => { measuredSpacerDisposed += 1 },
+  })
+  assert.ok(measuredSpacerController)
+  measuredSpacerScroller.scrollHeight = 1040
+  measuredSpacerScroller.scrollTop = 540
+  finishAnimation()
+  measuredSpacerController.setActive(false)
+  measuredSpacer.style.height = '40px'
+  measuredSpacerScroller.scrollHeight = 1120
+  measuredSpacerController.wake()
+  assert.equal(frames.size, 1)
+  measuredSpacerScroller.scrollTop = 580
+  assert.equal(measuredSpacerScroller.scrollTop, 540,
+    'a fold-room compensation written after the follower measured the growth stays on the ease')
+  assert.equal(measuredSpacerDisposed, 0)
+  finishAnimation()
+  assert.equal(measuredSpacerScroller.scrollTop, 620)
+  assert.equal(measuredSpacerDisposed, 1)
+  assert.equal(frames.size, 0)
+})
+
+test('assistant messages open the Git binding dialog with their reply refs', () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const refs = [{
+    id: 'ref-1', repo: 'C:/repo', commit: 'abcdef0123456789',
+    subject: 'Add feature', committedAt: 1000, name: 'Feature', note: 'note',
+  }]
+  const snapshot = {
+    writable: true,
+    busy: false,
+    pending: null,
+    hiddenTurns: [],
+    generation: null,
+    messages: {
+      a1: {
+        role: 'assistant', turn: 1, hidden: false, text: 'reply',
+        canEdit: true, canRegenerate: true, canContinue: true, canHide: true, canDelete: true,
+        branch2Id: 'reply-a1', gitRefs: refs,
+      },
+    },
+  }
+  const controller = {
+    get: () => snapshot,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    load: async () => snapshot,
+  }
+  let activeDialog = null
+  const dialog = { set(value) { activeDialog = value } }
+  const component = registrations.find(item => item.key === 'conversation.chat.assistant-actions').value.component
+  const view = renderRegisteredComponent(component, {
+    sessionId: 'session-x',
+    messageId: 'a1',
+    controller,
+    dialog,
+    notice: { get: () => null, set() {} },
+    t: key => key,
+  })
+  const find = (tree, predicate) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return undefined
+    if (Array.isArray(tree)) {
+      for (const child of tree) {
+        const found = find(child, predicate)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (predicate(tree)) return tree
+    return find(tree.children, predicate)
+  }
+  const action = find(view, node => (
+    typeof node.type === 'function' && node.type.name === 'IconButton'
+    && node.props?.label === 'action.gitBind'
+  ))
+  assert.ok(action)
+  assert.equal(action.props.disabled, false)
+  assert.equal(action.props.tooltip, 'action.gitBindDescription')
+  assert.equal(action.children.some(child => (
+    typeof child?.type === 'function' && child.type.name === 'LinkIcon'
+  )), true)
+  const actionTip = action.type(action.props)
+  assert.equal(actionTip.type.name, 'HoverTip')
+  assert.equal(actionTip.props.label, 'action.gitBindDescription')
+  action.props.onClick()
+  assert.equal(activeDialog.kind, 'gitRefs')
+  assert.equal(activeDialog.sessionId, 'session-x')
+  assert.equal(activeDialog.branch2Id, 'reply-a1')
+  assert.deepEqual(activeDialog.refs, refs)
+  assert.equal(activeDialog.disabled, false)
+  assert.equal(typeof activeDialog.onChanged, 'function')
+})
+
+test('unfinished turn actions show and open the Git binding dialog', () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const refs = [{
+    id: 'ref-unfinished', repo: 'C:/repo', commit: 'abcdef0123456789',
+    subject: 'Unfinished work', committedAt: 1000, name: 'Unfinished', note: 'tail ref',
+  }]
+  const snapshot = {
+    writable: true,
+    busy: false,
+    pending: null,
+    hiddenTurns: [],
+    generation: null,
+    messages: {
+      u2: {
+        role: 'user', turn: 2, hidden: false, text: 'unfinished prompt',
+        hostActions: false, unfinished: true, canHide: true, canDelete: true,
+        branch2Id: 'unfinished-reply', gitRefs: refs,
+      },
+    },
+  }
+  const controller = {
+    get: () => snapshot,
+    subscribe: () => () => {},
+    ensureLoaded() {},
+    load: async () => snapshot,
+  }
+  let activeDialog = null
+  const dialog = { set(value) { activeDialog = value } }
+  const component = registrations.find(item => item.key === 'conversation.chat.turnTail').value.component
+  const props = {
+    sessionId: 'session-x',
+    turn: { turn: 2 },
+    controller,
+    dialog,
+    notice: { get: () => null, set() {} },
+    t: key => key,
+  }
+  const find = (tree, predicate) => {
+    if (tree === null || tree === undefined || typeof tree !== 'object') return undefined
+    if (Array.isArray(tree)) {
+      for (const child of tree) {
+        const found = find(child, predicate)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (predicate(tree)) return tree
+    return find(tree.children, predicate)
+  }
+  const gitAction = node => (
+    typeof node.type === 'function' && node.type.name === 'IconButton'
+    && node.props?.label === 'action.gitBind'
+  )
+  const view = renderRegisteredComponent(component, props)
+  const action = find(view, gitAction)
+  assert.ok(action)
+  assert.equal(action.props.tooltip, 'action.gitBindDescription')
+  assert.equal(action.children.some(child => (
+    typeof child?.type === 'function' && child.type.name === 'LinkIcon'
+  )), true)
+  action.props.onClick()
+  assert.equal(activeDialog.kind, 'gitRefs')
+  assert.equal(activeDialog.sessionId, 'session-x')
+  assert.equal(activeDialog.branch2Id, 'unfinished-reply')
+  assert.deepEqual(activeDialog.refs, refs)
+  assert.equal(activeDialog.disabled, false)
+
+  const preferences = plugin.__chatlikeEditor.uiPreferences
+  const originalPreferences = preferences.get()
+  preferences.set({ ...originalPreferences, quickButtonGitCommit: false })
+  assert.equal(find(renderRegisteredComponent(component, props), gitAction), undefined)
+  preferences.set(originalPreferences)
+})
+
+test('Git binding editor renders inline refs, an add form, and a read-only mode', () => {
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const { GitRefsEditor, GitRefsDialog } = plugin.__chatlikeGitBindings
+  const refs = [{
+    id: 'ref-1', repo: 'C:/repo', commit: 'abcdef0123456789',
+    subject: 'Add feature', committedAt: 1000, name: 'Feature', note: 'Line one\nLine two',
+  }]
+  const t = key => key
+  const collect = (tree, found = []) => {
+    if (tree === null || tree === undefined) return found
+    if (Array.isArray(tree)) {
+      for (const child of tree) collect(child, found)
+      return found
+    }
+    if (typeof tree !== 'object') return found
+    found.push(tree)
+    if (tree.children !== undefined) collect(tree.children, found)
+    return found
+  }
+  const strings = (tree) => {
+    if (typeof tree === 'string') return [tree]
+    if (Array.isArray(tree)) return tree.flatMap(strings)
+    if (tree === null || tree === undefined || typeof tree !== 'object') return []
+    return strings(tree.children)
+  }
+  const editor = GitRefsEditor({
+    sessionId: 'session-x', branch2Id: 'reply-a1', initialRefs: refs, t,
+  })
+  const nodes = collect(editor)
+  const repoLine = nodes.find(node => node.props?.className === 'dshcl-gitbind-repo')
+  assert.equal(repoLine.children[0], 'C:/repo')
+  const subjectLine = nodes.find(node => node.props?.className === 'dshcl-gitbind-subject')
+  assert.equal(subjectLine.children[0], 'Add feature')
+  const nameLine = nodes.find(node => node.props?.className === 'dshcl-gitbind-name')
+  assert.equal(nameLine.children[0], 'Feature')
+  const noteLine = nodes.find(node => node.props?.className === 'dshcl-gitbind-note')
+  assert.equal(noteLine.children[0], 'Line one\nLine two')
+  assert.ok(nodes.some(node => node.type === 'details' && node.props?.className === 'dshcl-gitbind-add'))
+  assert.equal(nodes.filter(node => (
+    node.type === 'button' && node.props?.className === 'dshcl-gitbind-inline-btn'
+  )).length, 2)
+  assert.equal(nodes.filter(node => node.type === 'input').length, 3)
+  assert.equal(nodes.filter(node => node.type === 'textarea').length, 1)
+  const labels = nodes.filter(node => (
+    node.type === 'label' && node.props?.className === 'dshcl-gitbind-field'
+  )).map(label => strings(label).join(''))
+  assert.deepEqual(labels, ['gitBind.repo', 'gitBind.commit', 'gitBind.name', 'gitBind.note'])
+  assert.ok(source.includes("requestJson('/workspace-repos'"))
+  assert.equal(source.includes('workspaceRepos[0]'), false)
+  assert.ok(source.includes('repo: repos[0]'))
+
+  const readOnly = collect(GitRefsEditor({
+    sessionId: 'session-x', branch2Id: 'reply-a1', initialRefs: refs, disabled: true, t,
+  }))
+  assert.equal(readOnly.some(node => node.type === 'details' && node.props?.className === 'dshcl-gitbind-add'), false)
+  assert.equal(readOnly.some(node => (
+    node.type === 'button' && node.props?.className === 'dshcl-gitbind-inline-btn'
+  )), false)
+
+  const dialog = GitRefsDialog({
+    active: {
+      sessionId: 'session-x', branch2Id: 'reply-a1', refs, disabled: false,
+      onChanged() {},
+    },
+    close() {},
+    t,
+    focusRef: { current: null },
+  })
+  const dialogNodes = collect(dialog)
+  assert.ok(dialogNodes.some(node => node.type === 'h2' && node.children.includes('gitBind.title')))
+  assert.ok(dialogNodes.some(node => typeof node.type === 'function' && node.type.name === 'GitRefsEditor'))
+})
+
+test('branch tree search matches Git commit hashes and bound reference names and notes', () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const { branchTreeModel, branchTreeSearchMatches } = plugin.__chatlikeTree
+  const tree = {
+    roots: ['r1'],
+    records: [{
+      id: 'r1', turn: 1, active: true, parentBranch2Id: null,
+      branch1s: [{
+        id: 'p1', text: 'prompt text', active: true, activeBranch2Id: 'a1',
+        branch2s: [{
+          id: 'a1', kind: 'original', active: true, text: 'reply text',
+          name: 'Message label', note: 'Message note',
+          gitRefs: [{
+            id: 'ref-1',
+            repo: 'C:/repo',
+            commit: 'abc123def4567890',
+            subject: 'Feature subject',
+            name: 'Feature branch',
+            note: 'Important Git note',
+          }, {
+            id: 'ref-2',
+            repo: 'C:/repo',
+            commit: '998877665544',
+            name: 'Other branch',
+            note: 'Needs review',
+          }],
+        }],
+      }],
+    }],
+  }
+  const model = branchTreeModel(tree)
+  const hits = query => branchTreeSearchMatches(model, query, {})
+  assert.equal(hits('abc123def4567890').length, 1)
+  assert.equal(hits('ABC123D')[0].kind, 'reply')
+  assert.equal(hits('feature branch').length, 1)
+  assert.equal(hits('IMPORTANT GIT NOTE').length, 1)
+  assert.equal(hits('needs review')[0].branch2Id, 'a1')
+  assert.equal(hits('message label').length, 1)
+  assert.equal(hits('message note').length, 1)
+  assert.equal(hits('prompt text').length, 1)
+  assert.equal(hits('missing-commit').length, 0)
 })

@@ -5,9 +5,17 @@
 ## 中文
 
 
+### 1.4.8 — 2026-12-21
+
+- **新增消息手动绑定 Git commit 功能。** 每个消息可在git绑定里手动绑定commit hash。目前只支持手动绑定，未做自动快照。该功能可关闭。
+- **富文本编辑器新增消息定位按钮。** 现在富文本编辑器可以通过按钮快速定位到正在编辑的消息。
+- **续写流式支持实时渲染 LaTeX 公式。** LaTeX 公式可在续写流式里实时渲染。
+
+
+
 ### 1.4.7 — 2026-12-21
 
-- **修复了可能导致会话损坏的重大异常。** 修复了一个插件在写入 turn 时与 DSH 逻辑对不上的问题。已损坏会话可通过插件详情页按钮修复。
+- **修复了可能导致会话损坏的重大异常。** 修复了一个插件在写入 turn 时与 DSH 逻辑对不上的问题。已损坏会话可通过插件详情”修复损坏的对话“按钮修复。
 - **续写流式支持实时 Markdown 渲染。** 续写流式过程中支持实时渲染 Markdown，复用了DSH原生的 Markdown 风格，改进预览体验。
 - **修复续写流式的显示异常问题。** 修复在前文含有 Markdown，特殊内容时续写流式可能不显示的问题。
 - **优化富文本编辑器的回退逻辑。** 现在富文本编辑器遇到无法识别的 Markdown 时，会按照块回退，而不是整个文本都回退。
@@ -144,6 +152,12 @@
 ## English
 
 
+
+### 1.4.8 — 2026-12-21
+
+- **Added manual Git commit binding for messages.** Each message can manually bind commit hashes in Git bindings. Only manual binding is supported; no automatic snapshots are taken. This feature can be disabled.
+- **Added a “Go to edited message” button to the rich-text editor.** The rich-text editor can now quickly jump to the message being edited.
+- **Streaming continuations support live LaTeX formula rendering.** LaTeX formulas can now render in real time during streaming continuations.
 
 ### 1.4.7 — 2026-12-21
 
