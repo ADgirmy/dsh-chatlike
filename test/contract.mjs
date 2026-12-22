@@ -20,6 +20,11 @@ import { buildReplayWrites } from '../native.js'
 import { messageUsageFromSummary, zeroUsageLike } from '../index.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
 import { HEALED_REPLAY_RECORD_TYPE, repairBranchReplayEvents } from '../session-repair.js'
+import {
+  LINEAGE_CONTENT_RECORD_TYPE,
+  LINEAGE_CONTENT_VERSION,
+  parseLineageContentAnchor,
+} from '../lineage.js'
 
 const installRoot = path.resolve(process.env.DSH_INSTALL_DIR, '..')
 const load = relative => import(pathToFileURL(path.join(installRoot, relative)).href)
@@ -263,6 +268,22 @@ testContract('a branch variant record is accepted and the real fold projects mes
   const cold = foldSurface(events, [])
   assert.deepEqual(cold.nodes, [2, 3, 4, 9, 10])
   validateSessionLog(header('source'), events, undefined, undefined, [])
+})
+
+testContract('a lineage content anchor is ignorable and stays off the surface', () => {
+  const anchor = event(13, LINEAGE_CONTENT_RECORD_TYPE, parseLineageContentAnchor({
+    version: LINEAGE_CONTENT_VERSION,
+    sessionId: 'source',
+    role: 'assistant',
+    messageId: 'orphan-answer',
+    content: [{ type: 'text', text: 'orphan answer' }],
+  }), { ignorable: true })
+  const events = [...fixture(), anchor]
+  validateSessionLog(header('source'), events, undefined, undefined, [])
+  const folded = foldSurface(events, [])
+  assert.deepEqual(folded.nodes, [2, 3, 4, 9, 10])
+  assert.equal(anchor.ignorable, true)
+  assert.equal(anchor.surfaceOp, undefined)
 })
 
 testContract('a visibility record is accepted and the real fold hides and restores target messages', () => {

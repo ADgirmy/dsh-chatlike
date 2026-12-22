@@ -5,6 +5,16 @@
 ## 中文
 
 
+### 2.0.0 — 2026-12-23
+
+- **⚠️重构了 Chatlike 底层分支存储结构。⚠️** 现在Chatlike的分支存储将直接依赖 DSH 的原始会话日志，不再读取 Surface 或独立储存，增强了对话信息都稳定性，优化储存空间。旧会话须手动点击插件详情页“修复损坏的会话”进行新结构迁移，否则无法使用。
+- **优化树历史消息的显示。** 树的历史消息（已被压缩、不在 surface 中的消息）现在会与当前树显示在同一结构中，不再用分隔线单独分区，只以灰色显示。
+- **修复进入生成中会话时的异常滚动判定。** 当存在会话流时进入会话，不再从之前的位置播放长距离滚动；贴底后的流式输出仍保持平滑跟随。
+- **优化分享多选列表的定位。** 点击“多选消息”展开列表时，列表会默认滚动到当前分享消息的勾选框并尽量居中，长列表里更容易找到正在分享的消息。
+- **优化了生成结束时的卡顿。** 现在生成结束时不必要的开销减少。
+
+
+
 ### 1.4.10 — 2026-12-22
 
 - **分享允许选中多条消息。** 现在分享消息可以选中历史消息生成多消息长图。
@@ -164,6 +174,14 @@
 ---
 
 ## English
+
+### 2.0.0 — 2026-12-23
+
+- **⚠️ Rebuilt Chatlike's underlying branch storage. ⚠️** Chatlike's branch storage now relies directly on DSH's raw session logs, no longer reading the surface or a separate content store, improving conversation-data stability and reducing storage usage. Older sessions must be migrated manually by clicking **Repair damaged sessions** on the plugin details page; otherwise they cannot be used.
+- **Improved the display of historical tree messages.** Historical messages in the tree (messages compacted out of the surface) now appear in the same tree structure, with no separate divider section and only gray styling.
+- **Fixed abnormal scrolling when entering a generating session.** Entering a session with an active stream no longer plays a long scroll from a previous position; streaming output continues to follow the bottom smoothly after landing.
+- **Improved positioning in the Share multi-select list.** When **Select messages** expands the list, it now scrolls to and centers the checkbox of the message being shared, making that message easier to find in long lists.
+- **Reduced stutter when generation finishes.** Unnecessary work at the end of generation is now reduced.
 
 ### 1.4.10 — 2026-12-22
 

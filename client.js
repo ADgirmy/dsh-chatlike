@@ -797,12 +797,13 @@ window.__ModuleLoader__.load({
       'exportVersions.confirm.warning': 'This action cannot be undone!',
       'exportVersions.confirm.confirm': 'Confirm',
       'repairSessions.label': 'Repair damaged sessions',
-      'repairSessions.description': 'Check all sessions and repair broken branch ownership, duplicate prompt message IDs, replayed messages polluted by other versions, and stored session logs that the old branch-replay writer damaged. Repairs update Chatlike branch records and replay affected messages.',
+  'repairSessions.description': 'Scan legacy branch records and explicitly migrate branch trees for sessions whose logs still exist into the v2 relation store. Deleted sessions without logs are ignored; busy, read-only, or already-migrated sessions are skipped.',
       'repairSessions.busy': 'Repairing…',
       'repairSessions.done': 'Repaired {count} sessions.',
-      'repairSessions.doneSkipped': 'Repaired {count} sessions; skipped {skipped}.',
-      'repairSessions.none': 'No damaged sessions found.',
-      'repairSessions.error': 'Could not repair damaged sessions. Try again.',
+    'repairSessions.doneSkipped': 'Repaired {count} sessions; skipped {skipped}.',
+    'repairSessions.none': 'No damaged sessions found.',
+    'repairSessions.mapped': 'Mapped {mapped} branch tree(s) into the lineage store.',
+    'repairSessions.error': 'Could not repair damaged sessions. Try again.',
       'regenerateConfirm.title': 'Confirm regenerate?',
       'regenerateConfirm.confirm': 'Confirm',
       'continueConfirm.title': 'Start continuation?',
@@ -858,8 +859,6 @@ window.__ModuleLoader__.load({
       'tree.collapse': 'Collapse replies below this answer',
       'tree.expandNode': 'Expand this node',
       'tree.collapseNode': 'Collapse this node',
-      'tree.otherRoots': 'Earlier history fragments ({count})',
-      'tree.otherRootNote': 'These fragments are no longer on the conversation surface, so they are read-only.',
       'tree.turn': 'Turn {turn}',
       'tree.prompt': 'Prompt',
       'tree.reply': 'Reply',
@@ -1205,12 +1204,13 @@ window.__ModuleLoader__.load({
       'exportVersions.confirm.warning': '此操作不可逆！',
       'exportVersions.confirm.confirm': '确认',
       'repairSessions.label': '修复损坏的会话',
-      'repairSessions.description': '检查所有会话并修复损坏的分支归属、重复的提问消息 ID、被旧版本污染的重放消息，以及旧版分支重放写入器损坏的会话日志。修复会修改插件分支记录并重放受影响的消息。',
+  'repairSessions.description': '扫描旧分支记录，把仍有会话日志的旧分支树显式迁入 v2 关系存储；日志已不存在的已删除会话直接忽略，忙碌、只读或已迁移的会话会被跳过。',
       'repairSessions.busy': '正在修复…',
       'repairSessions.done': '已修复 {count} 个会话。',
-      'repairSessions.doneSkipped': '已修复 {count} 个会话，跳过 {skipped} 个。',
-      'repairSessions.none': '没有发现损坏的会话。',
-      'repairSessions.error': '修复损坏的会话失败，请重试。',
+    'repairSessions.doneSkipped': '已修复 {count} 个会话，跳过 {skipped} 个。',
+    'repairSessions.none': '没有发现损坏的会话。',
+    'repairSessions.mapped': '已把 {mapped} 个分支树映射到新的关系存储。',
+    'repairSessions.error': '修复损坏的会话失败，请重试。',
       'regenerateConfirm.title': '确认重新生成？',
       'regenerateConfirm.confirm': '确认',
       'continueConfirm.title': '确认开始续写？',
@@ -1266,8 +1266,6 @@ window.__ModuleLoader__.load({
       'tree.collapse': '收起此回答下的后续回复',
       'tree.expandNode': '展开此节点',
       'tree.collapseNode': '收起此节点',
-      'tree.otherRoots': '更早的历史片段（{count}）',
-      'tree.otherRootNote': '这些片段已不在当前对话表面上，仅作只读预览。',
       'tree.turn': '第 {turn} 轮',
       'tree.prompt': '提问',
       'tree.reply': '回答',
@@ -1383,6 +1381,8 @@ html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] 
 [data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
 .dshcl-actions{display:inline-flex;align-items:center;gap:8px}
 .dshcl-branch-group{display:inline-flex;align-items:center;order:-1}
+[data-conversation-session][data-dshcl-actions-running="1"] .dshcl-actions,
+[data-conversation-session][data-dshcl-actions-running="1"] .dshcl-branch-group{display:none!important}
 .dshcl-tooltip{display:inline-flex;align-items:safe center;gap:8px;position:fixed;z-index:100;width:max-content;box-sizing:border-box;max-width:min(50vw,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:3px 7px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);color:var(--dsw-alias-tooltip-label);font-size:13px;line-height:20px;white-space:pre-line;overflow-wrap:break-word;pointer-events:none;animation:dshcl-tooltip-in 150ms var(--ds-ease-in-out,ease)}
 .dshcl-tooltip[data-portal="1"]{z-index:1100}
 .dshcl-tooltip[data-side="bottom"]{transform:translateX(-50%)}
@@ -1820,10 +1820,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-annotation-field input,.dshcl-tree-annotation-field textarea{box-sizing:border-box;width:100%;padding:5px 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.5}
 .dshcl-tree-annotation-field textarea{min-height:52px;resize:vertical}
 .dshcl-tree-delete-note{margin:0 0 8px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
-.dshcl-tree-history{margin-top:18px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
-.dshcl-tree-history > summary{cursor:pointer;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:22px}
-.dshcl-tree-history-note{margin:0 0 10px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.6}
-.dshcl-tree-history .dshcl-tree-answer{opacity:.78}
+.dshcl-tree-history{filter:grayscale(1);opacity:.6}
 .dshcl-tree-status{margin:0 auto;padding:36px 2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
 .dshcl-tree-status-error{color:var(--dsw-alias-state-error-primary)}
 .dshcl-tree-retry{display:flex;justify-content:center;margin-top:10px}
@@ -3308,16 +3305,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       enabledQuickButtons: DEFAULT_ENABLED_QUICK_BUTTONS,
       quickButtonGitCommit: true,
     })
-    const messageActionsRunning = createStore({})
-    function setMessageActionsRunning(sessionId, running) {
-      const current = messageActionsRunning.get() ?? {}
-      const value = running === true
-      if ((current[sessionId] === true) === value) return
-      const next = { ...current }
-      if (value) next[sessionId] = true
-      else delete next[sessionId]
-      messageActionsRunning.set(next)
-    }
     const DEFAULT_FIXED_SHORTCUTS = {
       send: { id: 'fixed.send', keys: ['Enter'], bindings: [{ code: 'Enter', modifiers: [] }] },
       newline: { id: 'fixed.newline', keys: ['Shift+Enter'], bindings: [{ code: 'Enter', modifiers: ['shift'] }] },
@@ -3924,6 +3911,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     const STREAM_SCROLL_MIN_SPEED_CAP = 900
     const STREAM_SCROLL_MAX_SPEED_CAP = 3000
     const STREAM_SCROLL_TARGET_EPSILON = 0.5
+    // An instant tail landing that starts more than a viewport away (for
+    // example when a busy Session opens at an earlier position) is a session
+    // entry jump, not streaming growth. Land it immediately; keep animation
+    // for the ongoing small deltas.
+    const STREAM_SCROLL_SNAP_MIN_DISTANCE = 600
     const STREAM_SCROLL_FOLLOW_THRESHOLD = 25
     const STREAM_SCROLL_READER_COOLDOWN_MS = 180
     const STREAM_SCROLL_READER_SETTLE_MS = 550
@@ -4016,6 +4008,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         return Number.isFinite(height) ? Math.max(0, height) : 0
       }
       const nearBottom = (top, floor) => Math.abs(floor - top) <= STREAM_SCROLL_FOLLOW_THRESHOLD
+      const snapDistance = () => {
+        const height = Number(scroller.clientHeight ?? 0)
+        return Math.max(
+          STREAM_SCROLL_SNAP_MIN_DISTANCE,
+          Number.isFinite(height) ? height : 0,
+        )
+      }
       const foldActive = () => (
         (typeof scroller.querySelector === 'function'
           && scroller.querySelector('[data-input-fold]') !== null)
@@ -4179,6 +4178,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           scrollFrame = null
         }
         scrollAnimation = null
+      }
+
+      function snapTo(target, at) {
+        cancelScrollAnimation()
+        const next = Math.max(0, Math.min(Number(target), floorNow()))
+        nativeSet(next)
+        lastRequestedTop = nativeGet()
+        streamSpeed = 0
+        lastTargetFloor = next
+        lastTargetAt = at
       }
 
       function cancelCompletionHold() {
@@ -4393,6 +4402,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           lastRequestedTop = current
           return
         }
+        if (!finishing && floor - current > snapDistance()) {
+          snapTo(floor, at)
+          return
+        }
         startScrollAnimation(floor, at)
       }
 
@@ -4472,6 +4485,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         if (bottomDirected) {
           if (following) {
+            if (!finishing && floor - current > snapDistance()) {
+              snapTo(floor, now)
+              return
+            }
             maybeScroll()
             return
           }
@@ -5405,10 +5422,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           streamContentChanged = true
         }
         for (const root of settledRoots) {
-          if (typeof root.querySelectorAll !== 'function') continue
-          for (const block of root.querySelectorAll(STREAM_BLOCK_SELECTOR)) {
-            maintainSettledBlock(block)
+          if (typeof root.contains !== 'function') {
+            // Compatibility for DOM fakes that cannot test ancestry.
+            if (typeof root.querySelectorAll !== 'function') continue
+            for (const block of root.querySelectorAll(STREAM_BLOCK_SELECTOR)) {
+              maintainSettledBlock(block)
+            }
+            continue
           }
+          // A settled root only needs to repair blocks with live fades. Walking
+          // every paragraph in a long reply would add a completion-frame stall.
+          const blocks = new Set()
+          for (const fade of activeFades) {
+            if (fade.block !== null && fade.block !== undefined && root.contains(fade.block)) {
+              blocks.add(fade.block)
+            }
+          }
+          for (const block of blocks) maintainSettledBlock(block)
         }
         if (newRoots.size > 0 || settledRoots.size > 0 || rootsRemoved || visibilityTargets.size > 0) {
           syncScrollFollowers()
@@ -6317,6 +6347,21 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (snapshot.generation?.pending === true && snapshot.generation?.ready !== true) throw pendingError()
       }
 
+      function retainedBranchSwitchTurns() {
+        const hidden = new Set(Array.isArray(snapshot.hiddenTurns) ? snapshot.hiddenTurns : [])
+        const turns = new Set()
+        for (const message of Object.values(snapshot.messages ?? {})) {
+          const turn = message?.turn
+          if (Number.isInteger(turn) && !hidden.has(turn)) turns.add(turn)
+        }
+        // DSH can render visible history fragments (for example, turns kept
+        // after a compaction) that are no longer in Chatlike's surface state.
+        // Keep those rows on screen during a pending switch too; otherwise
+        // they vanish for the length of the replay and come back afterwards.
+        for (const turn of visibleChatTurns(sessionId)) turns.add(turn)
+        return [...turns]
+      }
+
       async function applyMutation(path, payload, pending, options = {}) {
         assertCanMutate()
         const previousBranchSwitchPending = snapshot.branchSwitchPending
@@ -6330,8 +6375,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (snapshot.branchSwitchPending !== true) {
             update({
               branchSwitchPending: true,
-              branchSwitchKeepTurns: [...new Set(Object.values(snapshot.messages ?? {})
-                .map(message => message?.turn).filter(Number.isInteger))],
+              branchSwitchKeepTurns: retainedBranchSwitchTurns(),
             })
             markedBranchSwitch = true
           }
@@ -6468,8 +6512,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (guardIncomingReplay) {
           update({
             branchSwitchPending: true,
-            branchSwitchKeepTurns: [...new Set(Object.values(snapshot.messages ?? {})
-              .map(message => message?.turn).filter(Number.isInteger))],
+            branchSwitchKeepTurns: retainedBranchSwitchTurns(),
           })
         }
         const startedFade = beginEarlySwitchFade()
@@ -6836,6 +6879,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (root.closest('[hidden]') !== null
             && root.getAttribute('data-dshcl-variant-hidden') !== '1') continue
           candidate = root
+        }
+      }
+      if (candidate === undefined) {
+        // DSH marks only settled assistant Markdown as a text-interaction
+        // source. Interrupted replies with body text still render the same
+        // MarkdownText root with the hashed Markdown class, so target that
+        // root and let the editor replace it.
+        for (const row of rows) {
+          if (row.getAttribute('data-chat-group-part') === 'reasoning') continue
+          const roots = row.querySelectorAll(CONTINUATION_MARKDOWN_ROOT_SELECTOR)
+          for (const root of roots) {
+            if (root.closest('[data-dshcl-continuation-content]') !== null) continue
+            if (root.closest('[data-dshcl-inline-hidden="1"], [data-dshcl-inline-editor="1"]') !== null) continue
+            if (root.closest('[hidden]') !== null
+              && root.getAttribute('data-dshcl-variant-hidden') !== '1') continue
+            candidate = root
+          }
         }
       }
       return candidate
@@ -8200,6 +8260,47 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
       }
       return attachments
+    }
+
+    function shareHistoryMessages(entries, context) {
+      if (!Array.isArray(entries) || entries.length === 0) return []
+      const ui = context?.ui
+      const sessionId = context?.sessionId
+      const chatSnapshot = context?.chatSnapshot
+      const hiddenTurns = context?.hiddenTurns
+      const messages = []
+      entries.forEach((entry, index) => {
+        if (entry === null || typeof entry !== 'object') return
+        const answerText = typeof entry.answerText === 'string' ? entry.answerText : ''
+        const content = Array.isArray(entry.answerContent) ? entry.answerContent : undefined
+        const info = { text: answerText, ...(content === undefined ? {} : { content }) }
+        if (!shareableMessage(info)) return
+        const nodeKey = chatSnapshot === undefined || chatSnapshot === null
+          || typeof entry.answerMessageId !== 'string'
+          ? undefined
+          : findChatNodeKey(chatSnapshot, 'assistant', entry.answerMessageId, hiddenTurns)
+        const answer = shareAnswerFromMessage(info, ui, sessionId)
+        const turnDetails = shareTurnDetailsWithUsage(
+          shareTurnDetailsFromChat(chatSnapshot, nodeKey, entry.turn),
+          entry.usage,
+        )
+        messages.push({
+          messageId: typeof entry.shareId === 'string' && entry.shareId !== ''
+            ? entry.shareId : `history-${index}`,
+          turn: entry.turn,
+          preview: shareMessagePreview(info),
+          question: typeof entry.question === 'string' ? entry.question : '',
+          questionAttachments: shareQuestionAttachments(entry.questionAttachments, ui, sessionId),
+          nativeAnswerHtml: nodeKey === undefined ? undefined : shareNativeAnswerHtml(sessionId, nodeKey),
+          html: answer.html,
+          plainText: answer.plainText,
+          rawText: answerText,
+          images: answer.images,
+          unfinished: entry.unfinished === true,
+          turnDetails,
+        })
+      })
+      return messages
     }
 
     function shareFileMeta(attachment) {
@@ -10489,8 +10590,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         void run()
       }
       const shareable = shareableMessage(info)
-      const startShare = () => {
+      const startShare = async () => {
         if (locked) return
+        let historicalEntries = []
+        try {
+          const treeData = await requestJson('/tree', {
+            method: 'POST',
+            body: JSON.stringify({ sessionId, share: true }),
+          })
+          if (Array.isArray(treeData?.historicalShareMessages)) {
+            historicalEntries = treeData.historicalShareMessages
+          }
+        } catch {}
         const messageEntries = Object.entries(state.messages ?? {})
         const prompts = new Map()
         for (const [, message] of messageEntries) {
@@ -10538,6 +10649,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (!shareMessages.some(message => message.messageId === messageId)) {
           shareMessages.push(buildShareMessage(messageId, info))
         }
+        shareMessages.push(...shareHistoryMessages(historicalEntries, {
+          ui,
+          sessionId,
+          chatSnapshot,
+          hiddenTurns: state.hiddenTurns,
+        }))
         shareMessages.sort((a, b) => {
           const aTurn = Number.isInteger(a.turn) ? a.turn : Number.MAX_SAFE_INTEGER
           const bTurn = Number.isInteger(b.turn) ? b.turn : Number.MAX_SAFE_INTEGER
@@ -10660,7 +10777,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
               description: locked ? lockTitle : undefined,
               disabled: locked,
               silentDisabled: silentPending,
-              onClick: startShare,
+              onClick: () => { void startShare() },
             }, h(ShareIcon))
             : null,
           quickButtonEnabled(preferences, 'delete') && info.canDelete === true
@@ -10907,6 +11024,23 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return roots
     }
 
+    function visibleChatTurns(sessionId) {
+      const turns = new Set()
+      if (typeof document === 'undefined') return turns
+      for (const root of sessionRoots(sessionId)) {
+        if (typeof root.querySelectorAll !== 'function') continue
+        for (const row of root.querySelectorAll(
+          '[data-chat-turn]:not([data-chat-group-key])',
+        )) {
+          if (row.hasAttribute?.('data-dshcl-hidden')) continue
+          if (typeof row.closest === 'function' && row.closest('[hidden]') !== null) continue
+          const turn = Number(row.getAttribute('data-chat-turn'))
+          if (Number.isFinite(turn)) turns.add(turn)
+        }
+      }
+      return turns
+    }
+
     function ContinuationStopButton({ sessionId, controller, notice, t }) {
       const state = useStore(controller)
       const [stopping, setStopping] = useState(false)
@@ -10945,7 +11079,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     function branchTreeFilteredRailItems(items, hidden, keep = null) {
       if (!Array.isArray(items)) return items
       if (keep !== null && keep !== undefined) {
-        const kept = items.filter(item => keep.has(Number(item?.turn)))
+        const kept = items.filter(item => {
+          const turn = Number(item?.turn)
+          return keep.has(turn) && !hidden.has(turn)
+        })
         return kept.length === items.length ? items : kept
       }
       if (hidden.size === 0) return items
@@ -11114,12 +11251,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const state = useStore(controller)
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const running = useSession(snapshot => snapshot.running)
-      useEffect(() => {
-        setMessageActionsRunning(sessionId, running === true)
-      }, [sessionId, running])
-      useEffect(() => () => {
-        setMessageActionsRunning(sessionId, false)
-      }, [sessionId])
       const historyOpenState = useSession(snapshot => snapshot.openState)
       const historyHasMore = useSession(snapshot => snapshot.hasMore)
       const historyLoadStatus = useSession(snapshot => snapshot.historyLoadStatus)
@@ -11164,13 +11295,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         for (const root of sessionRoots(sessionId)) {
           if (nativeSettling) root.setAttribute?.('data-dshcl-native-settling', '1')
           else root.removeAttribute?.('data-dshcl-native-settling')
+          if (running === true) root.setAttribute?.('data-dshcl-actions-running', '1')
+          else root.removeAttribute?.('data-dshcl-actions-running')
         }
         return () => {
           for (const root of sessionRoots(sessionId)) {
             root.removeAttribute?.('data-dshcl-native-settling')
+            root.removeAttribute?.('data-dshcl-actions-running')
           }
         }
-      }, [sessionId, nativeSettling])
+      }, [sessionId, nativeSettling, running])
 
       useLayoutEffect(() => {
         if (typeof document === 'undefined') return undefined
@@ -11358,14 +11492,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             .map(message => message?.turn).filter(Number.isInteger))
         : null
       const hiddenKey = `${hiddenTurnsKey}:${branchSwitchKeepTurns === null ? '' : [...branchSwitchKeepTurns].sort((a, b) => a - b).join(',')}`
+      const visibilityFiltersActive = state.hiddenTurns.length > 0
+        || branchSwitchKeepTurns !== null || modelHiddenTurns.length > 0
+      const fullVisibilityActive = visibilityFiltersActive || nativeSettling
+      const runningStatusOnly = running === true && !fullVisibilityActive
       useLayoutEffect(() => {
         if (typeof document === 'undefined') return undefined
-        if (state.hiddenTurns.length === 0 && branchSwitchKeepTurns === null
-          && modelHiddenTurns.length === 0 && !nativeSettling && running !== true) return undefined
+        if (!fullVisibilityActive && !runningStatusOnly) return undefined
         const hidden = new Set(state.hiddenTurns)
         const modelHidden = new Set(modelHiddenTurns)
         const isHiddenTurn = branchSwitchKeepTurns !== null
-          ? turn => !branchSwitchKeepTurns.has(turn)
+          ? turn => hidden.has(turn) || !branchSwitchKeepTurns.has(turn)
           : turn => hidden.has(turn)
         const hideTurnsActive = branchSwitchKeepTurns !== null || hidden.size > 0
         const modelHiddenActive = modelHidden.size > 0
@@ -11598,7 +11735,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
           revealByRoot.clear()
         }
-      }, [sessionId, hiddenKey, modelHiddenKey, nativeSettling, running])
+      }, [sessionId, hiddenKey, modelHiddenKey, nativeSettling, runningStatusOnly])
 
       useLayoutEffect(() => {
         const hidden = new Set(Array.isArray(state.hiddenTurns) ? state.hiddenTurns : [])
@@ -12223,6 +12360,41 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
     }
 
+    /**
+     * Center one message's checkbox row inside the open multi-select picker.
+     * Only the picker itself scrolls, so the dialog and preview remain still.
+     */
+    function scrollShareMessageOptionIntoView(picker, messageId) {
+      if (picker === null || picker === undefined
+        || typeof picker.querySelectorAll !== 'function') return false
+      if (typeof messageId !== 'string' || messageId === '') return false
+      const options = [...picker.querySelectorAll('[data-share-message-id]')]
+      const target = options.find(option => (
+        option.getAttribute('data-share-message-id') === messageId
+      ))
+      if (target === undefined) return false
+      if (typeof picker.getBoundingClientRect !== 'function'
+        || typeof target.getBoundingClientRect !== 'function') return false
+      const pickerHeight = Number(picker.clientHeight)
+      const scrollHeight = Number(picker.scrollHeight)
+      const scrollTop = Number(picker.scrollTop)
+      const pickerTop = Number(picker.getBoundingClientRect()?.top)
+      const targetRect = target.getBoundingClientRect()
+      const targetTop = Number(targetRect?.top)
+      const targetHeight = Number(targetRect?.height)
+      if (!Number.isFinite(pickerHeight) || !Number.isFinite(scrollHeight)
+        || !Number.isFinite(scrollTop) || !Number.isFinite(pickerTop)
+        || !Number.isFinite(targetTop)) return false
+      const offset = targetTop - pickerTop + scrollTop
+      const centered = offset - Math.max(
+        0,
+        (pickerHeight - (Number.isFinite(targetHeight) ? targetHeight : 0)) / 2,
+      )
+      const maxTop = Math.max(0, scrollHeight - pickerHeight)
+      picker.scrollTop = Math.max(0, Math.min(maxTop, centered))
+      return true
+    }
+
     function ShareDialog({ active, close, t, onPreviewReady }) {
       const legacyMessage = {
         messageId: active?.messageId ?? 'share-message',
@@ -12266,6 +12438,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const cardRef = useRef(null)
       const cancelRef = useRef(null)
       const revealedRef = useRef(false)
+      const pickerRef = useRef(null)
+
+      useLayoutEffect(() => {
+        if (!messagePickerOpen) return
+        scrollShareMessageOptionIntoView(pickerRef.current, currentSelectedId)
+      }, [messagePickerOpen, currentSelectedId])
 
       const selectedMessages = branchMessages.filter(message =>
         selectedMessageIds.has(message.messageId))
@@ -12582,6 +12760,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       )
       const messagePicker = messagePickerOpen
         ? h('div', {
+          ref: pickerRef,
           className: 'dshcl-share-picker',
           role: 'group',
           'aria-label': t('share.multiSelect'),
@@ -12596,6 +12775,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             return h('label', {
               key: message.messageId,
               className: 'dshcl-share-message-option',
+              'data-share-message-id': message.messageId,
             },
               h('input', {
                 type: 'checkbox',
@@ -13434,12 +13614,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           })
           const count = Number.isSafeInteger(answer.repaired) ? answer.repaired : 0
           const skipped = Number.isSafeInteger(answer.skipped) ? answer.skipped : 0
-          if (count === 0 && skipped === 0) {
+          const mapped = Number.isSafeInteger(answer.lineageMapped) ? answer.lineageMapped : 0
+          if (count === 0 && skipped === 0 && mapped === 0) {
             setResult({ tone: 'status', key: 'repairSessions.none' })
+          } else if (count === 0 && skipped === 0) {
+            setResult({ tone: 'status', key: 'repairSessions.mapped', params: { mapped }, mapped })
           } else if (skipped > 0) {
-            setResult({ tone: 'status', key: 'repairSessions.doneSkipped', params: { count, skipped } })
+            setResult({ tone: 'status', key: 'repairSessions.doneSkipped', params: { count, skipped }, mapped })
           } else {
-            setResult({ tone: 'status', key: 'repairSessions.done', params: { count } })
+            setResult({ tone: 'status', key: 'repairSessions.done', params: { count }, mapped })
           }
         } catch {
           setResult({ tone: 'error', key: 'repairSessions.error' })
@@ -13458,7 +13641,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         result === null ? null : h('span', {
           className: `dshcl-export-status${result.tone === 'error' ? ' dshcl-export-error' : ''}`,
           role: result.tone === 'error' ? 'alert' : 'status',
-        }, t(result.key, result.params)),
+        }, result.key === 'repairSessions.mapped'
+          ? t(result.key, result.params)
+          : `${t(result.key, result.params)}${result.mapped > 0
+            ? ` ${t('repairSessions.mapped', { mapped: result.mapped })}`
+            : ''}`),
       )
     }
 
@@ -13478,6 +13665,30 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           childByBranch2.set(record.parentBranch2Id, record)
         }
       }
+      // Compaction can remove a root prompt while later exchanges in the same
+      // root remain on the surface. Such a root is still part of the current
+      // tree; when its root prompt is gone, only records that are themselves
+      // active stay operable.
+      const activeRootIds = new Set()
+      for (const root of records.filter(record => typeof record.parentBranch2Id !== 'string')) {
+        const stack = [root]
+        const seen = new Set()
+        while (stack.length > 0) {
+          const record = stack.pop()
+          if (record === undefined || seen.has(record.id)) continue
+          seen.add(record.id)
+          if (record.active === true) {
+            activeRootIds.add(root.id)
+            break
+          }
+          for (const branch1 of record.branch1s ?? []) {
+            for (const branch2 of branch1.branch2s ?? []) {
+              const child = childByBranch2.get(branch2.id)
+              if (child !== undefined) stack.push(child)
+            }
+          }
+        }
+      }
       let roots = Array.isArray(tree?.roots)
         ? tree.roots.map(id => byRecord.get(id)).filter(Boolean)
         : records.filter(record => typeof record.parentBranch2Id !== 'string')
@@ -13491,9 +13702,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         seen.add(record.id)
         depthByRecord.set(record.id, depth)
         rootByRecord.set(record.id, root)
+        const nodeReachable = reachable === true || record.active === true
         for (const branch1 of record.branch1s ?? []) {
           for (const branch2 of branch1.branch2s ?? []) {
-            byBranch2.set(branch2.id, { record, branch1, branch2, reachable, root })
+            byBranch2.set(branch2.id, { record, branch1, branch2, reachable: nodeReachable, root })
           }
         }
         for (const branch1 of record.branch1s ?? []) {
@@ -13593,6 +13805,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const model = {
         records, roots, childByBranch2, byBranch2, depthByRecord, displayTurnByRecord, totals, activeBranch2Id,
         lastActiveBranch2Id,
+        activeRootIds,
         collapsibleIds: collapseKeys,
         collapseDescendants,
         defaultCollapsedIds: collapseKeys.filter(key => !activeCollapseKeys.has(key)),
@@ -14462,6 +14675,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       collapsedRef.current = collapsed
 
       useEffect(() => {
+        if (chatlikeUiVisible || !multiSelect) return
+        setMultiSelect(false)
+        setSelectedIds(new Set())
+      }, [chatlikeUiVisible, multiSelect])
+
+      useEffect(() => {
         if (controller === undefined || controller === null || typeof controller.subscribe !== 'function') return undefined
         let previous = null
         const sync = () => {
@@ -14579,8 +14798,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const current = document.querySelector('.dshcl-tree-answer[aria-pressed="true"]')
           ?? document.querySelector('[data-dshcl-tree-current="1"]')
         if (current !== null && current !== undefined && typeof current.scrollIntoView === 'function') {
-          const history = typeof current.closest === 'function' ? current.closest('details.dshcl-tree-history') : null
-          if (history !== null && history !== undefined) history.open = true
           current.scrollIntoView({ block: 'center' })
         }
       }, [tree])
@@ -14661,11 +14878,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       const selected = selectedId === null ? null : model.byBranch2.get(selectedId) ?? null
+      const selectedCompressed = selected?.record?.compressed === true
+      const selectedSelectable = selected?.record?.selectable !== false
       const mutationBlocked = tree.writable !== true || tree.busy === true
         || live?.busy === true || live?.generation?.pending === true
-      const activeRoots = model.roots.filter(root => root.active === true)
-      const primaryRoots = activeRoots.length > 0 ? activeRoots : model.roots
-      const historicalRoots = activeRoots.length > 0 ? model.roots.filter(root => root.active !== true) : []
       const searchActive = branchTreeSearchActive(search)
       const searchFilterCount = branchTreeSearchFilterCount(search)
       const searchHits = searchActive ? branchTreeSearchMatches(model, search.query, search) : []
@@ -14673,8 +14889,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const batchHide = branchTreeVisibilityTargets(selectedNodes, true)
       const batchShow = branchTreeVisibilityTargets(selectedNodes, false)
       const hasBatchSelectable = [...model.byBranch2.values()].some(node =>
-        node.reachable === true && node.branch2.goalLocked !== true)
-      const multiSelectDisabled = loading || switching !== null
+        node.reachable === true && node.branch2.goalLocked !== true
+        && node.record.compressed !== true)
+      const multiSelectDisabled = !chatlikeUiVisible || loading || switching !== null
         || (!multiSelect && (mutationBlocked || !hasBatchSelectable))
       const pickNode = (branch2Id) => {
         setSelectedId(branch2Id)
@@ -14689,9 +14906,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         setActionError(null)
       }
       const toggleBatchSelection = (branch2Id) => {
-        if (!multiSelect || loading || mutationBlocked || switching !== null) return
+        if (!chatlikeUiVisible || !multiSelect || loading || mutationBlocked || switching !== null) return
         const node = model.byBranch2.get(branch2Id)
-        if (node === undefined || node.reachable !== true || node.branch2.goalLocked === true) return
+        if (node === undefined || node.reachable !== true || node.branch2.goalLocked === true
+          || node.record.compressed === true) return
         setSelectedIds(current => {
           const next = new Set(current)
           if (next.has(branch2Id)) next.delete(branch2Id)
@@ -14711,7 +14929,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         })
         const scrollToHit = () => {
           if (typeof document === 'undefined' || document === null || typeof document.querySelectorAll !== 'function') return
-          for (const details of document.querySelectorAll('details.dshcl-tree-history')) details.open = true
           const attribute = hit.kind === 'prompt' ? 'data-dshcl-tree-prompt-id' : 'data-dshcl-tree-answer-id'
           for (const candidate of document.querySelectorAll(`[${attribute}]`)) {
             if (candidate.getAttribute(attribute) !== hit.nodeId) continue
@@ -14759,9 +14976,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const selectAria = t('tree.selectAria', { prompt: promptIndex, reply: replyIndex + 1 })
         const batchNode = model.byBranch2.get(branch2.id)
         const batchCheckDisabled = batchNode === undefined || batchNode.reachable !== true
-          || branch2.goalLocked === true || loading || mutationBlocked || switching !== null
+          || branch2.goalLocked === true || record.compressed === true
+          || !chatlikeUiVisible || loading || mutationBlocked || switching !== null
         return h(React.Fragment, { key: branch2.id },
-          h('div', { className: 'dshcl-tree-answer-row' },
+          h('div', {
+            className: `dshcl-tree-answer-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
+          },
             branchToggle
               ? h(HoverTip, { label: expanded ? t('tree.collapse') : t('tree.expand') },
                 h('button', {
@@ -14851,7 +15071,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const renderExchange = (record, reachable) => {
         const rows = [
-          h('div', { className: 'dshcl-tree-turn-row', key: `${record.id}:turn` },
+          h('div', {
+            className: `dshcl-tree-turn-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
+            key: `${record.id}:turn`,
+          },
             h('span', { className: 'dshcl-tree-turn' }, t('tree.turn', {
               turn: model.displayTurnByRecord.get(record.id) ?? record.turn,
             })),
@@ -14869,7 +15092,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             const promptMeasureKey = `node:${promptTextKey}`
             const promptText = branch1.text ?? branch1.fullText
             rows.push(h('div', { className: 'dshcl-tree-prompt-group', key: branch1.id },
-              h('div', { className: 'dshcl-tree-prompt-row' },
+              h('div', {
+                className: `dshcl-tree-prompt-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
+              },
                 promptBranch
                   ? h(HoverTip, { label: promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode') },
                     h('button', {
@@ -14946,7 +15171,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const switchSelected = async () => {
         if (selected === null || selected.branch2.active === true || mutationBlocked || switching !== null) return
-        if (selected.reachable !== true || selected.branch2.goalLocked === true) return
+        if (selected.reachable !== true || selected.branch2.goalLocked === true
+          || selectedCompressed || !selectedSelectable) return
         const branch2Id = selected.branch2.id
         setSwitching(`${branch2Id}:switch`)
         setActionError(null)
@@ -14969,14 +15195,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       const openSelectedInChat = () => {
-        if (selected === null) return
+        if (selected === null || selectedCompressed) return
         if (branchTreeReturnToChat()) branchTreeLocateTurn(sessionId, selected.record.turn)
         else setActionError(t('tree.openInChatFailed'))
       }
 
       const toggleSelectedVisibility = async () => {
         if (selected === null || mutationBlocked || switching !== null) return
-        if (selected.reachable !== true || selected.branch2.goalLocked === true) return
+        if (selected.reachable !== true || selected.branch2.goalLocked === true
+          || selectedCompressed) return
         const branch2Id = selected.branch2.id
         const hidden = selected.branch2.hidden !== true
         setSwitching(`${branch2Id}:visibility`)
@@ -15000,7 +15227,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const deleteSelected = () => {
         if (selected === null || mutationBlocked || switching !== null) return
-        if (selected.reachable !== true || selected.branch2.goalLocked === true) return
+        if (selected.reachable !== true || selected.branch2.goalLocked === true
+          || selectedCompressed || !selectedSelectable) return
         if (dialog === undefined || dialog === null || typeof dialog.set !== 'function') {
           setActionError(t('tree.actionFailed'))
           return
@@ -15027,7 +15255,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       const runBatchVisibility = async (hidden) => {
-        if (mutationBlocked || switching !== null) return
+        if (!chatlikeUiVisible || mutationBlocked || switching !== null) return
         const batch = branchTreeVisibilityTargets(selectedNodes, hidden)
         if (batch.targets.length === 0) return
         setSwitching(hidden ? 'batch:hide' : 'batch:show')
@@ -15059,7 +15287,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
 
       const deleteSelectedBatch = () => {
-        if (mutationBlocked || switching !== null || selectedNodes.length === 0) return
+        if (!chatlikeUiVisible || mutationBlocked || switching !== null || selectedNodes.length === 0) return
         if (dialog === undefined || dialog === null || typeof dialog.set !== 'function') {
           setActionError(t('tree.actionFailed'))
           return
@@ -15300,13 +15528,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                       key: 'open-in-chat',
                       type: 'button',
                       className: 'dshcl-btn dshcl-btn-secondary',
+                      disabled: selectedCompressed,
                       onClick: openSelectedInChat,
                     }, t('tree.openInChat'))
                     : h('button', {
                       key: 'switch',
                       type: 'button',
                       className: 'dshcl-btn dshcl-btn-primary',
-                      disabled: mutationBlocked || switching !== null,
+                      disabled: mutationBlocked || switching !== null
+                        || selectedCompressed || !selectedSelectable,
                       'aria-busy': switching === `${selected.branch2.id}:switch` ? 'true' : undefined,
                       onClick: () => { void switchSelected() },
                     }, switching === `${selected.branch2.id}:switch` ? t('tree.switching') : t('tree.switch')),
@@ -15316,7 +15546,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                         key: 'visibility',
                         type: 'button',
                         className: 'dshcl-btn dshcl-btn-secondary',
-                        disabled: mutationBlocked || switching !== null,
+                        disabled: mutationBlocked || switching !== null || selectedCompressed,
                         'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
                         onClick: () => { void toggleSelectedVisibility() },
                       }, switching === `${selected.branch2.id}:visibility`
@@ -15326,7 +15556,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                         key: 'delete',
                         type: 'button',
                         className: 'dshcl-btn dshcl-btn-danger',
-                        disabled: mutationBlocked || switching !== null,
+                        disabled: mutationBlocked || switching !== null
+                          || selectedCompressed || !selectedSelectable,
                         onClick: deleteSelected,
                       }, t('tree.deleteVersion')),
                     ])
@@ -15586,14 +15817,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           h('div', { className: 'dshcl-tree-layout' },
             h('div', { className: 'dshcl-tree-tree-pane', ref: treePaneRef },
               h('div', { className: 'dshcl-tree-forest' },
-                primaryRoots.map(root => h('div', { className: 'dshcl-tree-root', key: root.id },
-                  renderExchange(root, root.active === true))),
-                historicalRoots.length === 0 ? null : h('details', { className: 'dshcl-tree-history' },
-                  h('summary', null, t('tree.otherRoots', { count: historicalRoots.length })),
-                  h('p', { className: 'dshcl-tree-history-note' }, t('tree.otherRootNote')),
-                  historicalRoots.map(root => h('div', { className: 'dshcl-tree-root', key: root.id },
-                    renderExchange(root, false))),
-                ),
+                model.roots.map(root => {
+                  const active = model.activeRootIds.has(root.id)
+                  return h('div', {
+                    className: active ? 'dshcl-tree-root' : 'dshcl-tree-root dshcl-tree-history',
+                    key: root.id,
+                  }, renderExchange(root, active))
+                }),
               ),
             ),
             detail,
@@ -15645,21 +15875,21 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   key: 'multi-hide',
                   type: 'button',
                   className: 'dshcl-tree-tool',
-                  disabled: loading || mutationBlocked || switching !== null || batchHide.targets.length === 0,
+                  disabled: !chatlikeUiVisible || loading || mutationBlocked || switching !== null || batchHide.targets.length === 0,
                   onClick: () => { void runBatchVisibility(true) },
                 }, t('tree.multiHide')),
                 h('button', {
                   key: 'multi-show',
                   type: 'button',
                   className: 'dshcl-tree-tool',
-                  disabled: loading || mutationBlocked || switching !== null || batchShow.targets.length === 0,
+                  disabled: !chatlikeUiVisible || loading || mutationBlocked || switching !== null || batchShow.targets.length === 0,
                   onClick: () => { void runBatchVisibility(false) },
                 }, t('tree.multiShow')),
                 h('button', {
                   key: 'multi-delete',
                   type: 'button',
                   className: 'dshcl-tree-tool dshcl-tree-tool-danger',
-                  disabled: loading || mutationBlocked || switching !== null || selectedNodes.length === 0,
+                  disabled: !chatlikeUiVisible || loading || mutationBlocked || switching !== null || selectedNodes.length === 0,
                   onClick: deleteSelectedBatch,
                 }, t('tree.multiDelete')),
                 h('button', {
@@ -15982,15 +16212,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }, 'dsh-chatlike: fixed shortcut references')
       }
 
-      const gateMessageActions = Component => function GatedMessageActions(props) {
-        const running = useStore(messageActionsRunning)
-        if (running?.[props.sessionId] === true) return null
-        return h(Component, props)
-      }
-      const GatedUserMessageActions = gateMessageActions(UserMessageActions)
-      const GatedAssistantMessageActions = gateMessageActions(AssistantMessageActions)
-      const GatedUnfinishedTurnActions = gateMessageActions(UnfinishedTurnActions)
-
       const injectSession = sessionId => ({
         controller: controllerFor(sessionId),
         dialog: dialogStore,
@@ -16020,7 +16241,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           order: 30,
           locale: NS,
           inject: injectSession,
-        }, GatedUserMessageActions),
+        }, UserMessageActions),
       )
 
       ctx.slots.inject('conversation.chat.assistant-actions', () =>
@@ -16030,7 +16251,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           order: 30,
           locale: NS,
           inject: injectSession,
-        }, GatedAssistantMessageActions),
+        }, AssistantMessageActions),
       )
 
       ctx.slots.inject('conversation.chat.turnTail', () =>
@@ -16040,7 +16261,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           order: 30,
           locale: NS,
           inject: injectSession,
-        }, GatedUnfinishedTurnActions),
+        }, UnfinishedTurnActions),
       )
 
       ctx.slots.inject('conversation.input.overlay', () =>
@@ -16170,8 +16391,10 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       },
       __chatlikeShare: {
         ShareDialog,
+        scrollShareMessageOptionIntoView,
         shareAnswerFromMessage,
         shareQuestionAttachments,
+        shareHistoryMessages,
         shareFileMeta,
         shareImagePosition,
         shareTurnDetailsFromChat,

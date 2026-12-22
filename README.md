@@ -75,11 +75,13 @@ dsh plugin --profile web remove dsh-chatlike
 
 ### 分支树
 
-树视图可以预览该会话的全部消息，以及各个分支的依赖结构。支持搜索、筛选、快速定位、隐藏／恢复、删除、版本命名／备注，以及多选批量隐藏／恢复／删除。已离开当前会话表面的历史片段仅只读预览。
+树视图可以预览该会话的全部消息，以及各个分支的依赖结构。支持搜索、筛选、快速定位、隐藏／恢复、删除、版本命名／备注，以及多选批量隐藏／恢复／删除。开启“仅在聊天模式中启用 Chatlike”后，非聊天模式会话的树视图会禁用多选。只要根块中还有活动消息，它仍归入当前树；已离开当前会话表面的历史根会和当前树按根记录顺序显示在同一个树视图中，不再用分隔线单独分区；这些旧根仍显示为灰色并仅可只读预览。DSH compaction 可能使历史片段分成多个根块、实际轮次不连续，缺失的分支记录不会从原始日志补齐。旧版中途插话遗留的无效孤立根会被排除，不会占用展示轮次。压缩若移走某轮原始提问但留下后续插话与回答，该轮保持原有分支归属并变为只读，不会被误判成新的根。活动路径中被压缩移出当前 surface 的记录在树中显示为灰色，删除、隐藏、切换和对话内打开按钮禁用；根提问已离开 surface 时，该根下记录的切换和删除按钮禁用。
+
+所有会话现在都使用独立的关系存储：新会话首次访问时打上 v2 标签，不再按创建时间判断。正文只留在 DSH 原始事件日志中，分支树只保存关系、选中状态、事件引用和元数据；缺少对应原始事件的版本会写入不进入 surface 的内容锚点。分支操作、状态、树、历史分享、导出、标注和 Git 引用都不再读写旧分支表。旧分支树不再作为运行时后端；只有显式点击「修复损坏的会话」才会把旧分支树映射到新存储，并从旧表行中移除已经迁移的正文。
 
 ### 分享回答为图片
 
-回答操作栏的分享可导出 PNG，可选择包含提问、会话标题和本轮详情；优先使用 DSH 已渲染的正文，保留原生排版。分享窗口可点击“多选消息”勾选当前分支的多个回答，并生成包含每条回答及其提问、本轮详情的长图；三个勾选项统一控制所有选中的回答。也可以不勾选任何消息，此时不生成预览图，且“导出图片”按钮禁用。续写或编辑模型消息产生的新版本会继承被替换版本的 token 用量等本轮详情。
+回答操作栏的分享可导出 PNG，可选择包含提问、会话标题和本轮详情；优先使用 DSH 已渲染的正文，保留原生排版。分享窗口可点击“多选消息”勾选当前分支以及树中灰色历史片段的当前选中路径；展开多选列表时会自动滚动到当前分享消息的勾选框并尽量居中；历史回答从分支记录读取正文、提问附件和图片，缺少当前 DSH 渲染节点时回退到内嵌 Markdown 渲染；选中后生成包含每条回答及其提问、本轮详情的长图；三个勾选项统一控制所有选中的回答。也可以不勾选任何消息，此时不生成预览图，且“导出图片”按钮禁用。续写或编辑模型消息产生的新版本会继承被替换版本的 token 用量等本轮详情。
 
 ### 设置
 
@@ -188,11 +190,11 @@ Continuation uses the complete content of the current reply as an assistant pref
 
 ### Branch tree
 
-The Tree view previews all messages in the conversation and the dependency structure of each branch. It supports search, filtering, quick navigation, hide/restore, deletion, version naming/notes, and multi-select batch hide, restore, and delete. Historical fragments that have left the current conversation surface are read-only previews.
+The Tree view previews all messages in the conversation and the dependency structure of each branch. It supports search, filtering, quick navigation, hide/restore, deletion, version naming/notes, and multi-select batch hide, restore, and delete. When Enable Chatlike only in Chat mode is on, multi-select is disabled in the tree for non-Chat conversations. A root still belongs to the current tree while any exchange below it has an active message. Historical roots that have left the current conversation surface appear in the same tree view in root-record order, with no separate divider section; they remain connected normally, are shown in gray, and are read-only previews. DSH compaction can split them into multiple root blocks with non-consecutive actual turns. Legacy orphan mid-turn steer roots are excluded and do not shift later display turn numbers. If compaction removes a turn's original prompt while leaving a later steer message and reply, the turn keeps its original branch ownership and becomes read-only instead of creating a new root. Active-path records whose selected prompt or durable reply has been compacted out of the current surface are shown in gray in the tree, with delete, hide, switch, and open-in-chat disabled; when the root prompt has left the surface, switch and delete are disabled for records under that root. All sessions use the event-referencing relation store for branch operations, state, the tree, historical sharing, annotation, export, and Git references; new sessions are tagged v2 on first use, with no creation-time cutoff. The legacy exchange table is no longer a runtime branch backend. Old branch trees are brought into the new store only when you explicitly run Repair damaged sessions; after mapping, the legacy rows lose their message bodies while retaining relationship metadata as a backup.
 
 ### Share a reply as an image
 
-The Share action in the reply action bar can export a PNG, optionally including the prompt, conversation title, and current-turn details; it prefers DSH's already-rendered body to preserve native formatting. Use Select messages in the share window to pick multiple replies from the current branch and render a long image with each reply's own prompt and turn details; the three checkboxes apply to every selected reply. No message may be selected; then no preview is generated and Export image is disabled. New versions created by continuing or editing a model reply inherit the replaced version's turn details, including token usage.
+The Share action in the reply action bar can export a PNG, optionally including the prompt, conversation title, and current-turn details; it prefers DSH's already-rendered body to preserve native formatting. Use Select messages in the share window to pick multiple replies from the current branch plus the currently selected path of the tree's gray historical fragments, and opening that list scrolls it to and centers the checkbox for the message being shared; historical replies read their prompts, attachments, and images from the event-referencing branch store (resolving content from the DSH log) and fall back to embedded Markdown rendering when no current DSH-rendered node exists, then render a long image with each reply's own prompt and turn details; the three checkboxes apply to every selected reply. No message may be selected; then no preview is generated and Export image is disabled. New versions created by continuing or editing a model reply inherit the replaced version's turn details, including token usage.
 
 ### Settings
 

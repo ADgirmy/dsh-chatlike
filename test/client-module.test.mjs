@@ -354,6 +354,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes("t('share.showConversationTitle')"))
   assert.ok(source.includes("t('share.showTurnDetails')"))
   assert.ok(source.includes("className: 'dshcl-share-picker'"))
+  assert.ok(source.includes('scrollShareMessageOptionIntoView(pickerRef.current, currentSelectedId)'))
+  assert.ok(source.includes("'data-share-message-id': message.messageId"))
   assert.ok(source.includes("className: 'dshcl-share-message'"))
   assert.ok(source.includes("className: 'dshcl-share-multiselect-toggle'"))
   assert.ok(source.includes('.dshcl-share-message{display:flex;flex-direction:column;gap:16px;min-width:0}'))
@@ -380,7 +382,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('exportVersions.description'))
   assert.equal(zh['repairSessions.label'], '修复损坏的会话')
   assert.equal(en['repairSessions.label'], 'Repair damaged sessions')
-  assert.ok(zh['repairSessions.description'].includes('分支归属'))
+  assert.ok(zh['repairSessions.description'].includes('显式迁入'))
   assert.ok(enKeys.includes('repairSessions.error'))
   assert.equal(Object.hasOwn(en, 'uninstallExport.label'), false)
   assert.equal(zh['edit.mode.title'], '正在编辑消息')
@@ -498,6 +500,8 @@ test('the branch tree model connects reply versions to child turns and marks the
   assert.equal(branchTreeModel(tree), model)
   assert.equal(model.activeBranch2Id, 'a1')
   assert.equal(model.lastActiveBranch2Id, 'a4')
+  assert.equal(model.activeRootIds.has('r1'), true)
+  assert.equal(model.activeRootIds.has('r3'), false)
   assert.equal(model.childByBranch2.get('a1').id, 'r2')
   assert.equal(model.depthByRecord.get('r1'), 1)
   assert.equal(model.depthByRecord.get('r2'), 2)
@@ -563,6 +567,10 @@ test('the branch tree model connects reply versions to child turns and marks the
     records: tree.records.map((record, index) => (index === 0 ? { ...record, active: false } : record)),
   })
   assert.equal(rootInactive.lastActiveBranch2Id, 'a4')
+  assert.equal(rootInactive.activeRootIds.has('r1'), true)
+  assert.equal(rootInactive.activeRootIds.has('r3'), false)
+  assert.equal(rootInactive.byBranch2.get('a1').reachable, false)
+  assert.equal(rootInactive.byBranch2.get('a4').reachable, true)
   assert.equal(model.byBranch2.get('a1').reachable, true)
   assert.equal(model.byBranch2.get('a4').reachable, true)
   assert.equal(model.byBranch2.get('a5').reachable, false)
@@ -858,6 +866,13 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.equal(source.includes("'tree.subtitle'"), false)
   assert.ok(source.includes('.dshcl-tree-detail{align-self:start;box-sizing:border-box;min-width:0;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;'))
   assert.ok(source.includes('.dshcl-tree-forest{width:auto;min-width:0;max-width:100%}'))
+  assert.ok(source.includes('.dshcl-tree-history{filter:grayscale(1);opacity:.6}'))
+  assert.equal(source.includes('dshcl-tree-history-divider'), false)
+  assert.equal(source.includes("'tree.otherRoots'"), false)
+  assert.equal(source.includes('historicalRoots'), false)
+  assert.ok(source.includes("active ? 'dshcl-tree-root' : 'dshcl-tree-root dshcl-tree-history'"))
+  assert.equal(source.includes('details.dshcl-tree-history'), false)
+  assert.equal(source.includes('dshcl-tree-history-note'), false)
   assert.ok(source.includes('new ResizeObserver(scheduleMeasure)'))
   assert.ok(source.includes('if (width === lastWidth) return'))
   assert.ok(source.includes('.dshcl-tree-text-collapsed{display:-webkit-box;overflow:hidden;white-space:pre-wrap;text-overflow:ellipsis;-webkit-box-orient:vertical;-webkit-line-clamp:3}'))
@@ -1005,6 +1020,10 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     && node.children.includes('tree.deleteVersion')), false)
   assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
     && node.children.includes('tree.switch')), true)
+  const nonChatMulti = nodes.find(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes('tree.multiSelect'))
+  assert.ok(nonChatMulti)
+  assert.equal(nonChatMulti.props.disabled, true)
 
   hookIndex = 0
   const chatModeView = component({
@@ -1019,6 +1038,12 @@ test('the branch tree view renders reply nodes, current-path border styling, and
     String(node.props?.className ?? '').split(' ').includes('dshcl-tree-detail-secondary')), true)
   assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
     && node.children.includes('tree.deleteVersion')), true)
+  const chatMulti = nodes.find(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes('tree.multiSelect'))
+  assert.ok(chatMulti)
+  assert.equal(chatMulti.props.disabled, false)
+  assert.ok(source.includes('const multiSelectDisabled = !chatlikeUiVisible || loading || switching !== null'))
+  assert.ok(source.includes('if (chatlikeUiVisible || !multiSelect) return'))
   hookValues[12] = defaultChatModePreference
 
   hookIndex = 0
@@ -1123,9 +1148,213 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   nodes.length = 0
   visit(normalView)
   assert.equal(buttonWithText('tree.multiSelect') !== undefined, true)
+  assert.equal(buttonWithText('tree.multiSelect').props.disabled, false)
   assert.equal(nodes.some(node => String(node.props?.className ?? '').split(' ').includes('dshcl-tree-answer-check')), false)
   assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
     && node.children.includes('tree.multiHide')), false)
+})
+
+test('the branch tree shows historical and active roots in one ordered forest', () => {
+  let loaded
+  const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const snapshot = {
+    writable: true,
+    busy: false,
+    roots: ['r0', 'r1'],
+    totals: { exchanges: 2, branch1s: 2, branch2s: 2 },
+    records: [
+      {
+        id: 'r0', turn: 1, active: false, parentBranch2Id: null,
+        branch1s: [{
+          id: 'p0', text: 'old prompt', active: false, activeBranch2Id: 'h1', attachmentCount: 0,
+          branch2s: [{
+            id: 'h1', kind: 'original', active: false, text: 'old answer',
+            hidden: false, unfinished: false, tokens: null,
+          }],
+        }],
+      },
+      {
+        id: 'r1', turn: 2, active: true, parentBranch2Id: null,
+        branch1s: [{
+          id: 'p1', text: 'new prompt', active: true, activeBranch2Id: 'a1', attachmentCount: 0,
+          branch2s: [{
+            id: 'a1', kind: 'original', active: true, text: 'new answer',
+            hidden: false, unfinished: false, tokens: null,
+          }],
+        }],
+      },
+    ],
+  }
+  const liveState = { writable: true, busy: false, generation: null }
+  const hookValues = [
+    snapshot, false, null, null, new Set(), null, null, null, liveState,
+    new Set(), new Set(),
+    {
+      query: '', turnFrom: '', turnTo: '', dateFrom: '', dateTo: '',
+      role: 'all', attachments: false, shape: 'all', current: false, statuses: [],
+    },
+    { chatModeOnly: false },
+    'content', false, new Set(),
+  ]
+  let hookIndex = 0
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState() { return [hookValues[hookIndex++], () => {}] },
+    useEffect() {},
+    useLayoutEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const component = registrations.find(item => item.key === 'conversation.view').value.component
+  const rendered = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  assert.equal(hookIndex, hookValues.length)
+  const nodes = []
+  const visit = value => {
+    if (Array.isArray(value)) { for (const item of value) visit(item); return }
+    if (value === null || typeof value !== 'object') return
+    nodes.push(value)
+    visit(value.children)
+  }
+  visit(rendered)
+  const rootRows = nodes.filter(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-root'))
+  assert.deepEqual(rootRows.map(root => root.props.className), [
+    'dshcl-tree-root dshcl-tree-history',
+    'dshcl-tree-root',
+  ])
+  assert.equal(nodes.some(node =>
+    String(node.props?.className ?? '').split(' ').includes('dshcl-tree-history-divider')), false)
+  assert.ok(JSON.stringify(rendered).includes('old prompt'))
+  assert.ok(JSON.stringify(rendered).includes('new prompt'))
+})
+
+test('branch tree grays compacted records and disables their branch actions', () => {
+  let loaded
+  const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const snapshot = {
+    writable: true,
+    busy: false,
+    roots: ['r1'],
+    totals: { exchanges: 1, branch1s: 1, branch2s: 2 },
+    records: [{
+      id: 'r1', turn: 1, active: true, parentBranch2Id: null, compressed: true, selectable: false,
+      branch1s: [{
+        id: 'p1', text: 'old prompt', active: true, activeBranch2Id: 'a1', attachmentCount: 0,
+        branch2s: [
+          {
+            id: 'a1', kind: 'original', active: true, hidden: false, text: 'old answer',
+            messageId: 'm1', unfinished: false, goalLocked: false, tokens: null,
+          },
+          {
+            id: 'a2', kind: 'edit', active: false, hidden: false, text: 'old alternative',
+            messageId: 'm2', unfinished: false, goalLocked: false, tokens: null,
+          },
+        ],
+      }],
+    }],
+  }
+  const liveState = { writable: true, busy: false, generation: null }
+  const hookValues = [
+    snapshot, false, null, 'a2', new Set(), null, null, null, liveState,
+    new Set(), new Set(),
+    {
+      query: '', turnFrom: '', turnTo: '', dateFrom: '', dateTo: '',
+      role: 'all', attachments: false, shape: 'all', current: false, statuses: [],
+    },
+    { chatModeOnly: false },
+    'content', false, new Set(),
+  ]
+  let hookIndex = 0
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState() { return [hookValues[hookIndex++], () => {}] },
+    useEffect() {},
+    useLayoutEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const component = registrations.find(item => item.key === 'conversation.view').value.component
+  const rendered = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  assert.equal(hookIndex, hookValues.length)
+  const nodes = []
+  const visit = value => {
+    if (Array.isArray(value)) { for (const item of value) visit(item); return }
+    if (value === null || typeof value !== 'object') return
+    nodes.push(value)
+    visit(value.children)
+  }
+  visit(rendered)
+  const rowWith = className => nodes.filter(node => (
+    String(node.props?.className ?? '').split(' ').includes(className)
+  ))
+  for (const className of ['dshcl-tree-turn-row', 'dshcl-tree-prompt-row', 'dshcl-tree-answer-row']) {
+    const rows = rowWith(className)
+    assert.ok(rows.length > 0)
+    assert.equal(rows.every(row => String(row.props.className).split(' ').includes('dshcl-tree-history')), true)
+  }
+  const buttonWithText = text => nodes.find(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes(text))
+  for (const label of ['tree.switch', 'tree.hideVersion', 'tree.deleteVersion']) {
+    const button = buttonWithText(label)
+    assert.ok(button)
+    assert.equal(button.props.disabled, true)
+  }
+  const secondSnapshot = {
+    ...snapshot,
+    records: snapshot.records.map(record => ({ ...record, compressed: false })),
+  }
+  hookValues[0] = secondSnapshot
+  hookIndex = 0
+  const secondRendered = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  const secondNodes = []
+  const visitSecond = value => {
+    if (Array.isArray(value)) { for (const item of value) visitSecond(item); return }
+    if (value === null || typeof value !== 'object') return
+    secondNodes.push(value)
+    visitSecond(value.children)
+  }
+  visitSecond(secondRendered)
+  const secondButtonWithText = text => secondNodes.find(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes(text))
+  assert.equal(secondButtonWithText('tree.switch').props.disabled, true)
+  assert.equal(secondButtonWithText('tree.deleteVersion').props.disabled, true)
+  assert.equal(secondButtonWithText('tree.hideVersion').props.disabled, false)
 })
 
 test('branch tree multi-select batches skip already hidden or visible versions and delete in tree order', async () => {
@@ -3491,6 +3720,100 @@ test('a branch switch keeps the old suffix visible and hides incoming replay tur
   assert.equal(controller.get().branchSwitchPending, false)
 })
 
+test('a branch switch keeps visible history fragments outside state.messages', async () => {
+  let loaded
+  const rowFor = (turn, hidden) => ({
+    getAttribute(name) {
+      return name === 'data-chat-turn' ? String(turn) : null
+    },
+    hasAttribute(name) {
+      return name === 'data-dshcl-hidden' ? hidden : false
+    },
+    closest(selector) {
+      return selector === '[hidden]' && hidden ? {} : null
+    },
+  })
+  const rows = [rowFor(1, true), rowFor(2, false), rowFor(3, false), rowFor(4, true)]
+  const root = {
+    getAttribute(name) {
+      return name === 'data-conversation-session' ? 'session-x' : null
+    },
+    querySelector() {
+      return null
+    },
+    querySelectorAll(selector) {
+      return selector === '[data-chat-turn]:not([data-chat-group-key])' ? rows : []
+    },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      visibilityState: 'visible',
+      body: { nodeType: 1 },
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      querySelectorAll(selector) {
+        return selector === '[data-conversation-session]' ? [root] : []
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true,
+    writable: true,
+    busy: false,
+    hiddenTurns: [1, 4],
+    supersededTurns: [],
+    generation: null,
+    messages: {
+      'a-visible': {
+        role: 'assistant',
+        turn: 3,
+        text: 'visible answer',
+        branch2: { index: 1, total: 2 },
+      },
+    },
+  }
+  let releaseSwitch
+  const switchResponse = new Promise((resolve) => { releaseSwitch = resolve })
+  const json = value => ({
+    ok: true,
+    status: 200,
+    async json() { return value },
+  })
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') return json(initial)
+    if (url === '/dsh-chatlike/branch2' && init?.method === 'POST') {
+      return await switchResponse
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  plugin.apply({
+    effect(fn) {
+      fn()
+      return () => {}
+    },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const switching = controller.selectBranch2('a-visible', 2)
+  assert.deepEqual(
+    [...controller.get().branchSwitchKeepTurns].sort((left, right) => left - right),
+    [2, 3],
+  )
+  releaseSwitch(json({ ...initial, hiddenTurns: [1, 4] }))
+  await switching
+  assert.equal(controller.get().branchSwitchPending, false)
+})
+
 test('a finalizing continuation hides the suffix before its replayed message can duplicate it', async () => {
   let loaded
   const finalizingScroller = {
@@ -4992,6 +5315,7 @@ test('confirm-regenerate setting gates both regenerate actions and its dialog st
     return selector({ nodes: new Map() })
   }
   buttonByLabel(assistant({ ...baseProps, messageId: 'a1', useChat: actionChatSpy }), 'action.share').props.onClick()
+  await tick()
   assert.equal(actionChatSubscriptions, 0,
     'ordinary assistant actions do not subscribe every message to chat snapshot updates')
   assert.equal(activeDialog.kind, 'share')
@@ -7659,6 +7983,58 @@ test('share message helpers expose one-line previews, question and detail availa
     { model: 'm', tokens: 50 },
   )
   assert.equal(helpers.shareTurnDetailsWithUsage(undefined, { totalTokens: 0 }), undefined)
+
+  const history = helpers.shareHistoryMessages([{
+    shareId: 'history:r1:r1:p1:a1',
+    turn: 7,
+    question: 'old question',
+    questionAttachments: [{ type: 'image', attachment: { attachmentId: 'q1', name: 'question.png' } }],
+    answerText: 'old answer',
+    answerContent: [
+      { type: 'text', text: '**old answer**' },
+      { type: 'image', attachment: { attachmentId: 'a1', name: 'answer.png' } },
+    ],
+    answerMessageId: 'm-old',
+    usage: { totalTokens: 15 },
+    unfinished: false,
+  }, {
+    shareId: 'history:empty',
+    turn: 8,
+    answerText: '  ',
+    answerContent: [],
+  }], {
+    ui: {
+      peekImageUrl(sessionId, attachment) {
+        return `blob:${sessionId}:${attachment.attachmentId}`
+      },
+    },
+    sessionId: 'session-x',
+    hiddenTurns: [],
+  })
+  assert.equal(history.length, 1)
+  assert.equal(history[0].messageId, 'history:r1:r1:p1:a1')
+  assert.equal(history[0].question, 'old question')
+  assert.equal(history[0].questionAttachments[0].src, 'blob:session-x:q1')
+  assert.equal(history[0].preview, 'old answer')
+  assert.equal(history[0].html.includes('<strong>old answer</strong>'), true)
+  assert.equal(history[0].images.length, 1)
+  assert.equal(history[0].rawText, 'old answer')
+  assert.equal(history[0].turnDetails.tokens, 15)
+})
+
+test('message sharing loads detached history fragments through the tree endpoint', () => {
+  const start = source.indexOf('const startShare = async () => {')
+  const end = source.indexOf('const toggleHidden =', start)
+  assert.ok(start > 0 && end > start)
+  const block = source.slice(start, end)
+  assert.ok(block.includes("requestJson('/tree'"))
+  assert.ok(block.includes('share: true'))
+  assert.ok(block.includes('historicalShareMessages'))
+  assert.ok(block.includes('shareHistoryMessages(historicalEntries'))
+  assert.ok(source.includes('shareHistoryMessages,'))
+  const serverSource = fs.readFileSync(path.join(here, '..', 'index.js'), 'utf8')
+  assert.ok(serverSource.includes('historicalShareMessages(records, activeMessageIds)'))
+  assert.ok(serverSource.includes('body.share === true'))
 })
 
 test('share dialog multi-selects current-branch messages and applies options to every selected reply', async () => {
@@ -7776,6 +8152,9 @@ test('share dialog multi-selects current-branch messages and applies options to 
   const firstRow = optionFor('first reply')
   assert.ok(firstRow)
   assert.ok(secondRow)
+  assert.notEqual(pickerNow().props.ref, undefined)
+  assert.equal(firstRow.props['data-share-message-id'], 'a1')
+  assert.equal(secondRow.props['data-share-message-id'], 'a2')
   assert.notEqual(findNode(secondRow, node => node.type === 'input').props.disabled, true)
   assert.notEqual(findNode(firstRow, node => node.type === 'input').props.disabled, true)
 
@@ -7809,6 +8188,47 @@ test('share dialog multi-selects current-branch messages and applies options to 
   await flush()
   assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-card').length, 1)
   assert.equal(findNodes(tree, node => node.props?.className === 'dshcl-share-answer').length, 1)
+})
+
+test('share message picker scrolls the opened list to the current message checkbox', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const helper = loaded.factory(() => reactStub()).__chatlikeShare
+    .scrollShareMessageOptionIntoView
+  assert.equal(typeof helper, 'function')
+  const makePicker = (rowTops, { clientHeight = 132, scrollHeight = 600, scrollTop = 0 } = {}) => {
+    const rows = Object.entries(rowTops).map(([id, top]) => ({
+      getAttribute(name) { return name === 'data-share-message-id' ? id : null },
+      getBoundingClientRect() {
+        return { top: 50 + top - picker.scrollTop, height: 22 }
+      },
+    }))
+    const picker = {
+      clientHeight,
+      scrollHeight,
+      scrollTop,
+      getBoundingClientRect() { return { top: 50 } },
+      querySelectorAll() { return rows },
+    }
+    return picker
+  }
+  const picker = makePicker({ a1: 0, a2: 180, a3: 360, a4: 540 })
+  assert.equal(helper(picker, 'a2'), true)
+  assert.equal(picker.scrollTop, 125,
+    'the message being shared is centered in the opened picker')
+  picker.scrollTop = 300
+  assert.equal(helper(picker, 'a1'), true)
+  assert.equal(picker.scrollTop, 0, 'a target near the start clamps to the top')
+  picker.scrollTop = 0
+  assert.equal(helper(picker, 'a4'), true)
+  assert.equal(picker.scrollTop, 468, 'a target near the end clamps to the bottom')
+  const beforeMissing = picker.scrollTop
+  assert.equal(helper(picker, 'missing'), false)
+  assert.equal(picker.scrollTop, beforeMissing, 'an unknown message leaves the picker alone')
 })
 
 test('chat node lookup excludes hidden-turn replay duplicates and prefers the visible copy', () => {
@@ -7865,6 +8285,55 @@ test('chat node lookup excludes hidden-turn replay duplicates and prefers the vi
   assert.equal(helpers.findChatNodeKey(snapshot, 'assistant', undefined), undefined)
   assert.equal(helpers.findChatUserNode(snapshot, undefined), undefined)
   assert.equal(nodeReads, 1, 'missing message ids do not build or scan the chat node lookup')
+})
+
+test('the inline editor finds an interrupted assistant body without a settled text source', () => {
+  let loaded
+  const target = {
+    closest() {
+      return null
+    },
+    getAttribute() {
+      return null
+    },
+  }
+  const row = {
+    getAttribute(name) {
+      if (name === 'data-chat-node-key') return 'assistant-a3'
+      return null
+    },
+    querySelectorAll(selector) {
+      if (selector.includes('data-text-interaction-source')) return []
+      if (selector.includes('class*="markdown"')) return [target]
+      return []
+    },
+  }
+  const root = {
+    getAttribute(name) {
+      if (name === 'data-conversation-session') return 'session-x'
+      return null
+    },
+    querySelectorAll(selector) {
+      if (selector === '[data-chat-node-key]') return [row]
+      return []
+    },
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    document: {
+      visibilityState: 'visible',
+      body: { nodeType: 1 },
+      documentElement: { style: {}, setAttribute() {}, removeAttribute() {} },
+      querySelectorAll(selector) {
+        return selector === '[data-conversation-session]' ? [root] : []
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const helpers = loaded.factory(() => reactStub()).__chatlikeEditor
+  assert.equal(helpers.findInlineReplyTarget('session-x', 'assistant-a3'), target)
 })
 
 test('the input-dock inline editor owns the reply editor and rebinds after view unmounts', () => {
@@ -9360,6 +9829,92 @@ test('streaming scroll follows content with smooth bounded acceleration and yiel
   assert.equal(frames.size, 0)
 })
 
+test('streaming scroll snaps a far session-entry landing instead of animating from the earlier position', () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const createStreamingScrollFollower = plugin.__chatlikeEditor.createStreamingScrollFollower
+  assert.equal(typeof createStreamingScrollFollower, 'function')
+  const frames = new Map()
+  let nextFrameId = 0
+  const currentTime = 1000
+  class FakeScrollElement {
+    constructor() {
+      this._top = 0
+      this.scrollHeight = 500
+      this.clientHeight = 500
+      this.isConnected = true
+    }
+    get scrollTop() { return this._top }
+    set scrollTop(value) {
+      const next = Number(value)
+      if (!Number.isFinite(next)) return
+      this._top = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, next))
+    }
+    addEventListener() {}
+    removeEventListener() {}
+    querySelector() { return null }
+    closest() { return null }
+  }
+  const windowRef = {
+    Element: FakeScrollElement,
+    performance: { now: () => currentTime },
+    requestAnimationFrame(callback) {
+      nextFrameId += 1
+      frames.set(nextFrameId, callback)
+      return nextFrameId
+    },
+    cancelAnimationFrame(id) { frames.delete(id) },
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const followingScope = {
+    querySelector(selector) {
+      if (selector === '[data-chat-flow]') return {}
+      if (selector === '[data-chat-following-tail]') return {}
+      return null
+    },
+  }
+  const makeScroller = (scrollHeight) => {
+    const scroller = new FakeScrollElement()
+    scroller.scrollHeight = scrollHeight
+    scroller.closest = selector => (
+      selector === '[data-conversation-session]' ? followingScope : null
+    )
+    return scroller
+  }
+
+  const entryScroller = makeScroller(4000)
+  const entryController = createStreamingScrollFollower({}, windowRef, entryScroller, { active: true })
+  assert.ok(entryController)
+  assert.equal(entryScroller.scrollTop, 3500,
+    'opening a busy Session from an earlier position lands directly at the tail')
+  assert.equal(frames.size, 0, 'the session-entry landing is not replayed as a long scroll ease')
+  entryScroller.scrollHeight += 12
+  entryScroller.scrollTop = 3512
+  assert.equal(frames.size, 1,
+    'streaming growth after the initial landing still uses the smooth follower')
+  entryController.dispose()
+
+  // DSH may attach the follower while the scroller is still at the top and
+  // restore the tail in the following layout pass.
+  const restoreScroller = makeScroller(500)
+  const restoreController = createStreamingScrollFollower({}, windowRef, restoreScroller, { active: true })
+  assert.ok(restoreController)
+  assert.equal(restoreScroller.scrollTop, 0)
+  restoreScroller.scrollHeight = 4000
+  restoreScroller.scrollTop = 3500
+  assert.equal(restoreScroller.scrollTop, 3500,
+    'the host initial tail restore is applied at once rather than deferred to an animation')
+  assert.equal(frames.size, 0, 'the host initial restore leaves no scroll animation behind')
+  restoreController.dispose()
+})
+
 test('assistant messages open the Git binding dialog with their reply refs', () => {
   const react = {
     Fragment: Symbol('Fragment'),
@@ -9700,4 +10255,26 @@ test('branch tree search matches Git commit hashes and bound reference names and
   assert.equal(hits('message note').length, 1)
   assert.equal(hits('prompt text').length, 1)
   assert.equal(hits('missing-commit').length, 0)
+})
+
+test('completion avoids remounting message actions and redundant visibility scans', () => {
+  assert.ok(source.includes(
+    '[data-conversation-session][data-dshcl-actions-running="1"] .dshcl-actions',
+  ))
+  assert.ok(source.includes(
+    '[data-conversation-session][data-dshcl-actions-running="1"] .dshcl-branch-group',
+  ))
+  assert.ok(source.includes("root.setAttribute?.('data-dshcl-actions-running', '1')"))
+  assert.ok(source.includes("root.removeAttribute?.('data-dshcl-actions-running')"))
+  assert.equal(source.includes('messageActionsRunning'), false)
+  assert.equal(source.includes('gateMessageActions'), false)
+  assert.ok(source.includes('}, UserMessageActions)'))
+  assert.ok(source.includes('}, AssistantMessageActions)'))
+  assert.ok(source.includes('}, UnfinishedTurnActions)'))
+  assert.ok(source.includes('const runningStatusOnly = running === true && !fullVisibilityActive'))
+  assert.ok(source.includes(
+    '[sessionId, hiddenKey, modelHiddenKey, nativeSettling, runningStatusOnly]',
+  ))
+  assert.ok(source.includes('// A settled root only needs to repair blocks with live fades.'))
+  assert.ok(source.includes('root.contains(fade.block)'))
 })

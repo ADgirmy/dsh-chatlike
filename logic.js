@@ -1270,18 +1270,22 @@ function parseImageTexts(value, content, label) {
   if (!Array.isArray(value)) {
     throw new LogicError('invalid-exchange-record', `${label} must be an array`)
   }
-  const imageCount = (Array.isArray(content) ? content : []).filter(block => block?.type === 'image').length
-  if (value.length !== imageCount) {
-    throw new LogicError('invalid-exchange-record', `${label} must have one entry per image block`)
-  }
-  const texts = value.map(text => {
+  const texts = value.map((text, index) => {
     if (typeof text !== 'string') {
       throw new LogicError('invalid-exchange-record', `${label}[${index}] must be a string`)
     }
     const normalized = text.trim()
     return normalized
   })
-  return texts.some(text => text !== '') ? texts : undefined
+  const normalized = texts.some(text => text !== '') ? texts : undefined
+  // A compacted branch row keeps only the image-text metadata; its message
+  // content lives in the DSH event log and is resolved when the row is read.
+  if (content === undefined) return normalized
+  const imageCount = content.filter(block => block?.type === 'image').length
+  if (value.length !== imageCount) {
+    throw new LogicError('invalid-exchange-record', `${label} must have one entry per image block`)
+  }
+  return normalized
 }
 
 function parseBranchAttachments(value, label) {
@@ -1495,6 +1499,78 @@ export function activeBranch1Of(exchange) {
 /** The selected branch2 inside one branch1. */
 export function activeBranch2Of(branch1) {
   return branch1?.branch2s?.find(entry => entry.id === branch1.activeBranch2Id)
+}
+
+/**
+ * Flatten the currently selected path of every fully detached root for the
+ * share picker. A root that still has any active descendant stays in the
+ * current tree; only roots with no active records belong to history.
+ * @param records - every exchange record of one session.
+ * @param activeMessageIds - message ids present on the current model surface.
+ * @returns share inputs for the active path of each detached historical root.
+ */
+export function historicalShareMessages(records, activeMessageIds) {
+  const list = Array.isArray(records) ? records : []
+  const active = activeMessageIds instanceof Set ? activeMessageIds : new Set(activeMessageIds ?? [])
+  const roots = list.filter(record => typeof record?.parentBranch2Id !== 'string')
+  const children = new Map()
+  for (const record of list) {
+    if (typeof record?.parentBranch2Id === 'string') children.set(record.parentBranch2Id, record)
+  }
+  // A root is current when any exchange under it is still on the surface.
+  // DSH compaction can remove a root prompt while keeping later descendants,
+  // so checking only root.userMessageId would misclassify the active suffix as
+  // a detached history fragment.
+  const activeRootIds = new Set()
+  for (const root of roots) {
+    const stack = [root]
+    const seen = new Set()
+    let rootActive = false
+    while (stack.length > 0) {
+      const record = stack.pop()
+      if (record === undefined || seen.has(record.id)) continue
+      seen.add(record.id)
+      if (active.has(record.userMessageId)) {
+        rootActive = true
+        break
+      }
+      for (const branch1 of record.branch1s ?? []) {
+        for (const branch2 of branch1.branch2s ?? []) {
+          const child = children.get(branch2.id)
+          if (child !== undefined) stack.push(child)
+        }
+      }
+    }
+    if (rootActive) activeRootIds.add(root.id)
+  }
+  // Match the tree: historical roots only exist underneath an active root;
+  // a session with no active record treats all roots as the primary tree.
+  if (activeRootIds.size === 0) return []
+  const messages = []
+  for (const root of roots) {
+    if (activeRootIds.has(root.id)) continue
+    const seen = new Set()
+    let current = root
+    while (current !== undefined && !seen.has(current.id)) {
+      seen.add(current.id)
+      const branch1 = activeBranch1Of(current)
+      const branch2 = activeBranch2Of(branch1)
+      if (branch1 === undefined || branch2 === undefined) break
+      messages.push({
+        shareId: `history:${root.id}:${current.id}:${branch1.id}:${branch2.id}`,
+        turn: current.turn,
+        question: typeof branch1.text === 'string' ? branch1.text : '',
+        questionAttachments: Array.isArray(branch1.attachments) ? branch1.attachments : [],
+        answerText: typeof branch2.text === 'string' ? branch2.text : '',
+        ...(Array.isArray(branch2.content) ? { answerContent: branch2.content } : {}),
+        answerMessageId: typeof branch2.messageId === 'string' ? branch2.messageId : undefined,
+        usage: branch2.usage,
+        unfinished: branch2.kind === 'unfinished',
+      })
+      current = children.get(branch2.id)
+    }
+  }
+  return messages
 }
 
 /**

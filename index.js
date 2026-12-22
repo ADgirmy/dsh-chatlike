@@ -13,14 +13,17 @@
 // legacy records; after materialization the active text is already the real
 // message content and no longer depends on a text override.
 //
-// Branch metadata (the branch1/branch2 tree and active selections) lives in
-// the plugin's storage domain. Whole-turn delete still uses the official
-// surface-replace carrier and the client hides the turn's transcript rows.
+// Branch metadata now has a content-free relation store (dsh_chatlike_lineage)
+// whose nodes reference raw DSH events; the legacy exchange table remains the
+// active-operation compatibility index while that layer is migrated.
+// Whole-turn delete still uses the official surface-replace carrier and the
+// client hides the turn's transcript rows.
 
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import {
   LogicError,
   EXCHANGE_VERSION,
@@ -53,6 +56,7 @@ import {
   goalProtectedTurnsAtTurnEnds,
   hiddenPairsOf,
   hiddenTurns,
+  historicalShareMessages,
   indexEvents,
   isBusyEvents,
   isActivePairHidden,
@@ -84,6 +88,20 @@ import {
   visibilityTargetsForExchange,
 } from './logic.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from './exporting.js'
+import {
+  LINEAGE_CONTENT_VERSION,
+  LINEAGE_CONTENT_RECORD_TYPE,
+  LINEAGE_VERSION,
+  lineageTurnNodes,
+  parseLineageContentAnchor,
+  parseLineageExchange,
+  parseLineageLink,
+  parseLineageMeta,
+  parseLineageMode,
+  parseLineagePrompt,
+  parseLineageReply,
+  parseLineageSession,
+} from './lineage.js'
 import {
   createSessionLogValidator,
   createSessionRepair,
@@ -161,6 +179,21 @@ const branchDomainSpec = {
   tables: {
     groups: { valueSchema: { parse: parseBranchGroup } },
     exchanges: { valueSchema: { parse: parseExchangeRecord } },
+  },
+}
+
+const lineageDomainSpec = {
+  name: 'dsh_chatlike_lineage',
+  version: LINEAGE_VERSION,
+  layout: 'per-record',
+  tables: {
+    exchanges: { valueSchema: { parse: parseLineageExchange } },
+    prompts: { valueSchema: { parse: parseLineagePrompt } },
+    replies: { valueSchema: { parse: parseLineageReply } },
+    sessions: { valueSchema: { parse: parseLineageSession } },
+    links: { valueSchema: { parse: parseLineageLink } },
+    modes: { valueSchema: { parse: parseLineageMode } },
+    meta: { valueSchema: { parse: parseLineageMeta } },
   },
 }
 
@@ -781,6 +814,17 @@ function createHostRuntime(ctx) {
       }
       return module.appendPluginRecord(session, OPERATION_RECORD_TYPE, data)
     },
+    async appendLineageContent(session, data) {
+      const module = await loadHostSessionStore()
+      if (!(session instanceof module.Session)) {
+        throw new HttpError(
+          503,
+          'projection-unavailable',
+          'The lineage writer does not belong to the running DSH session store.',
+        )
+      }
+      return module.appendPluginRecord(session, LINEAGE_CONTENT_RECORD_TYPE, parseLineageContentAnchor(data))
+    },
     validateSessionLog,
     async flush(session) {
       const sessions = ctx.get('sessions')
@@ -809,6 +853,10 @@ function createHostRuntime(ctx) {
 function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   let exchangeDomain
   let exchangeTablePromise
+  let lineageDomain
+  let lineageTablesPromise
+  const branchModeCache = new Map()
+  const testLegacyBranchBackend = pluginConfig?.__testBranchBackend === 'legacy'
   const sessionQueues = new Map()
   const generations = new Map()
   let exportInFlight = null
@@ -875,6 +923,1940 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       exchangeTablePromise = undefined
     })
     return exchangeTablePromise
+  }
+
+  async function getLineageTables() {
+    if (lineageTablesPromise !== undefined) return lineageTablesPromise
+    lineageTablesPromise = (async () => {
+      const domainService = requireService(ctx, 'storageDomain')
+      let domain
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          domain = await domainService.open(lineageDomainSpec)
+          break
+        } catch (error) {
+          // A hot reload can race the previous fiber's asynchronous close.
+          if (attempt < 4 && /already-open|still closing/iu.test(errorText(error))) {
+            await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)))
+            continue
+          }
+          throw new HttpError(503, 'storage-unavailable', `Cannot open the lineage store: ${errorText(error)}`)
+        }
+      }
+      if (domain === undefined) {
+        throw new HttpError(503, 'storage-unavailable', 'Cannot open the lineage store.')
+      }
+      lineageDomain = domain
+      return {
+        exchanges: domain.table('exchanges'),
+        prompts: domain.table('prompts'),
+        replies: domain.table('replies'),
+        sessions: domain.table('sessions'),
+        links: domain.table('links'),
+        modes: domain.table('modes'),
+        meta: domain.table('meta'),
+      }
+    })()
+    lineageTablesPromise.catch(() => {
+      lineageTablesPromise = undefined
+    })
+    return lineageTablesPromise
+  }
+
+  async function writeBranchMode(sessionId, mode, extra = {}) {
+    if (mode !== 'v2' && mode !== 'legacy') {
+      throw new HttpError(400, 'invalid', 'branch store mode must be v2 or legacy')
+    }
+    const tables = await getLineageTables()
+    const current = tables.modes.get(sessionId)
+    const legacyMigratedAt = extra.legacyMigratedAt ?? current?.legacyMigratedAt
+    if (extra.force !== true
+      && current?.mode === mode
+      && current?.legacyMigratedAt === legacyMigratedAt) {
+      branchModeCache.set(sessionId, mode)
+      return current
+    }
+    const row = parseLineageMode({
+      version: LINEAGE_VERSION,
+      sessionId,
+      mode,
+      ...(legacyMigratedAt === undefined ? {} : { legacyMigratedAt }),
+      taggedAt: Date.now(),
+    })
+    await tables.modes.put(sessionId, row)
+    branchModeCache.set(sessionId, mode)
+    return row
+  }
+
+  /**
+   * Normal sessions always use the relation backend. The legacy backend is
+   * only reachable through the test-only explicit per-session tag below; it is
+   * never selected by inspecting a session's age or metadata.
+   */
+  async function getBranchStoreMode(sessionId) {
+    if (branchModeCache.has(sessionId)) return branchModeCache.get(sessionId)
+    const tables = await getLineageTables()
+    const tag = tables.modes.get(sessionId)
+    if (!testLegacyBranchBackend) {
+      if (tag?.mode !== 'v2') await writeBranchMode(sessionId, 'v2')
+      branchModeCache.set(sessionId, 'v2')
+      return 'v2'
+    }
+    if (tag !== undefined) {
+      branchModeCache.set(sessionId, tag.mode)
+      return tag.mode
+    }
+    await writeBranchMode(sessionId, 'legacy')
+    return 'legacy'
+  }
+
+  async function captureLineageTurn(session, turn) {
+    const sessionId = session?.id
+    if (typeof sessionId !== 'string' || sessionId === '' || !Number.isInteger(turn)) return false
+    if (await getBranchStoreMode(sessionId) !== 'v2') return false
+    return withSessionLock(sessionId, async () => {
+      let events
+      try {
+        if (typeof session.readEvents === 'function') events = [...await session.readEvents()]
+        else if (typeof session.snapshotEvents === 'function') events = [...session.snapshotEvents()]
+      } catch {
+        return false
+      }
+      if (!Array.isArray(events) || events.length === 0) return false
+      const eventIndex = indexEvents(events)
+      const operationRequestIds = new Set()
+      for (const event of events) {
+        if (event?.type !== OPERATION_RECORD_TYPE) continue
+        const data = event.data
+        if (data?.sessionId !== sessionId) continue
+        const requestId = data.plan?.promptRequestId ?? data.promptRequestId
+        if (typeof requestId === 'string' && requestId !== '') operationRequestIds.add(requestId)
+      }
+      if (operationRequestIds.size > 0) {
+        for (const event of events) {
+          if (event?.type !== 'user/message' || eventIndex.turnOf.get(event.seq) !== turn) continue
+          const requestId = event.data?.source?.rpcId
+          if (typeof requestId === 'string' && operationRequestIds.has(requestId)) return false
+        }
+      }
+      const tables = await getLineageTables()
+      const exchangeId = `lineage_${sessionId}_turn_${turn}_exchange`
+      if (tables.exchanges.get(exchangeId) !== undefined) return false
+      const state = tables.sessions.get(sessionId)
+      const now = Date.now()
+      const built = lineageTurnNodes({
+        events,
+        index: eventIndex,
+        sessionId,
+        turn,
+        exchangeId,
+        promptId: `lineage_${sessionId}_turn_${turn}_prompt`,
+        replyId: `lineage_${sessionId}_turn_${turn}_reply`,
+        sequence: state?.nextSequence ?? 0,
+        parentReplyId: state?.headReplyId ?? null,
+        now,
+      })
+      if (built === undefined) return false
+      const promptMessageId = built.prompt.source?.messageId
+      const replyMessageId = built.reply.source?.messageId
+      for (const [, prompt] of tables.prompts.entries()) {
+        if (prompt.sessionId === sessionId && prompt.source?.messageId === promptMessageId) return false
+      }
+      for (const [, reply] of tables.replies.entries()) {
+        if (reply.sessionId === sessionId && reply.source?.messageId === replyMessageId) return false
+      }
+      const maxEventSeq = events.reduce((max, event) => (
+        eventIndex.turnOf.get(event.seq) === turn && Number.isSafeInteger(event.seq)
+          ? Math.max(max, event.seq)
+          : max
+      ), -1)
+      const nextState = parseLineageSession({
+        version: LINEAGE_VERSION,
+        sessionId,
+        headReplyId: built.reply.id,
+        cursorSeq: Math.max(state?.cursorSeq ?? 0, maxEventSeq + 1),
+        nextSequence: (state?.nextSequence ?? 0) + 1,
+        createdAt: state?.createdAt ?? now,
+        updatedAt: now,
+      })
+      await tables.prompts.put(built.prompt.id, built.prompt)
+      await tables.replies.put(built.reply.id, built.reply)
+      await tables.exchanges.put(built.exchange.id, built.exchange)
+      await tables.sessions.put(sessionId, nextState)
+      return true
+    })
+  }
+
+  function lineageLinkKey(sessionId, kind, legacyId) {
+    return `lineage_${sessionId}_link_${kind}_${legacyId}`
+  }
+
+  function lineageMessageEvents(events) {
+    const users = new Map()
+    const assistants = new Map()
+    for (const event of events) {
+      if (event.type === 'user/message' && typeof event.data?.id === 'string') {
+        users.set(event.data.id, event)
+      } else if (event.type === 'assistant/message' && typeof event.data?.message?.id === 'string') {
+        assistants.set(event.data.message.id, event)
+      }
+    }
+    return { users, assistants }
+  }
+
+  /**
+   * Mirror legacy branch records that already belong to the new lineage store.
+   * This never creates a lineage session or an exchange by itself: old sessions
+   * remain untouched until an explicit repair, and new sessions have one
+   * exchange already captured by the raw-event listener. Only missing prompt or
+   * reply versions of those existing exchanges are materialized as references.
+   */
+  async function syncLineageBranchState({ sessionId, events, table, allowAnchors = false }) {
+    if (!Array.isArray(events) || events.length === 0) return false
+    const tables = await getLineageTables()
+    const state = tables.sessions.get(sessionId)
+    if (state === undefined) return false
+    const eventIndex = indexEvents(events)
+    const messageEvents = lineageMessageEvents(events)
+    const eventBySeq = new Map(events.map(event => [event.seq, event]))
+    const assistantEventsByMessageId = new Map()
+    for (const event of events) {
+      if (event.type !== 'assistant/message' || typeof event.data?.message?.id !== 'string') continue
+      const messageId = event.data.message.id
+      const list = assistantEventsByMessageId.get(messageId)
+      if (list === undefined) assistantEventsByMessageId.set(messageId, [event])
+      else list.push(event)
+    }
+    const contentOfEvent = (event, role) => {
+      if (event === undefined) return undefined
+      let content
+      if (event.type === 'user/message' && role === 'user') content = event.data?.content
+      else if (event.type === 'assistant/message' && role === 'assistant') content = event.data?.message?.content
+      else if (event.type === LINEAGE_CONTENT_RECORD_TYPE && event.data?.role === role) content = event.data?.content
+      return Array.isArray(content) ? content : undefined
+    }
+    const anchorEventsByKey = new Map()
+    for (const event of events) {
+      if (event.type !== LINEAGE_CONTENT_RECORD_TYPE) continue
+      const data = event.data
+      if (data?.sessionId !== sessionId
+        || typeof data.messageId !== 'string'
+        || typeof data.role !== 'string') continue
+      const key = `${data.role}:${data.messageId}`
+      const list = anchorEventsByKey.get(key)
+      if (list === undefined) anchorEventsByKey.set(key, [event])
+      else list.push(event)
+    }
+    const anchorSession = allowAnchors ? ctx.get('sessions')?.get?.(sessionId) : undefined
+    const canWriteAnchor = anchorSession !== undefined && typeof runtime.appendLineageContent === 'function'
+    const appendAnchor = async (role, messageId, content, turn) => {
+      if (!canWriteAnchor) return undefined
+      const seq = await runtime.appendLineageContent(anchorSession, {
+        version: LINEAGE_CONTENT_VERSION,
+        sessionId,
+        role,
+        messageId,
+        content,
+      })
+      const anchorEvent = {
+        seq,
+        type: LINEAGE_CONTENT_RECORD_TYPE,
+        data: {
+          version: LINEAGE_CONTENT_VERSION,
+          sessionId,
+          role,
+          messageId,
+          content,
+        },
+      }
+      eventBySeq.set(seq, anchorEvent)
+      const key = `${role}:${messageId}`
+      const list = anchorEventsByKey.get(key)
+      if (list === undefined) anchorEventsByKey.set(key, [anchorEvent])
+      else list.push(anchorEvent)
+      return {
+        seq,
+        messageId,
+        ...(Number.isInteger(turn) ? { turn } : {}),
+      }
+    }
+    const promptById = new Map()
+    const replyById = new Map()
+    const replyByMessageId = new Map()
+    const linkByLegacy = new Map()
+    const exchangeById = new Map()
+    for (const [, prompt] of tables.prompts.entries()) {
+      if (prompt.sessionId === sessionId) promptById.set(prompt.id, prompt)
+    }
+    for (const [, reply] of tables.replies.entries()) {
+      if (reply.sessionId !== sessionId) continue
+      replyById.set(reply.id, reply)
+      if (typeof reply.source?.messageId === 'string') {
+        replyByMessageId.set(reply.source.messageId, reply)
+      }
+    }
+    for (const [, link] of tables.links.entries()) {
+      if (link.sessionId === sessionId) linkByLegacy.set(`${link.kind}:${link.legacyId}`, link)
+    }
+    for (const [, exchange] of tables.exchanges.entries()) {
+      if (exchange.sessionId === sessionId) exchangeById.set(exchange.id, exchange)
+    }
+    const nextPromptOrderByExchange = new Map()
+    for (const prompt of promptById.values()) {
+      nextPromptOrderByExchange.set(prompt.exchangeId, Math.max(
+        nextPromptOrderByExchange.get(prompt.exchangeId) ?? 0,
+        (prompt.order ?? -1) + 1,
+      ))
+    }
+    const nextReplyOrderByPrompt = new Map()
+    for (const reply of replyById.values()) {
+      nextReplyOrderByPrompt.set(reply.promptId, Math.max(
+        nextReplyOrderByPrompt.get(reply.promptId) ?? 0,
+        (reply.order ?? -1) + 1,
+      ))
+    }
+    const recordEntries = exchangeEntriesForSession(table, sessionId)
+    const branch2ById = new Map()
+    for (const { record } of recordEntries) {
+      for (const branch1 of record.branch1s) {
+        for (const branch2 of branch1.branch2s) branch2ById.set(branch2.id, branch2)
+      }
+    }
+    const recordExchange = new Map()
+    for (const { record } of recordEntries) {
+      let exchangeId
+      for (const branch1 of record.branch1s) {
+        const link = linkByLegacy.get(`branch1:${branch1.id}`)
+        if (link !== undefined) {
+          exchangeId = link.exchangeId
+          break
+        }
+      }
+      if (exchangeId === undefined) {
+        for (const branch1 of record.branch1s) {
+          for (const branch2 of branch1.branch2s) {
+            const reply = replyByMessageId.get(branch2MessageId(branch2))
+            if (reply !== undefined) {
+              exchangeId = reply.exchangeId
+              break
+            }
+          }
+          if (exchangeId !== undefined) break
+        }
+      }
+      if (exchangeId === undefined) continue
+      const exchange = exchangeById.get(exchangeId)
+      if (exchange !== undefined) recordExchange.set(record.id, exchange)
+    }
+    if (recordExchange.size === 0) return false
+    const recordParentsByExchange = new Map()
+    for (const { record } of recordEntries) {
+      const exchange = recordExchange.get(record.id)
+      if (exchange === undefined) continue
+      let parents = recordParentsByExchange.get(exchange.id)
+      if (parents === undefined) {
+        parents = new Set()
+        recordParentsByExchange.set(exchange.id, parents)
+      }
+      parents.add(record.parentBranch2Id)
+    }
+
+    let changed = false
+    const writeLink = async (kind, legacyId, exchangeId, promptId, replyId) => {
+      const current = linkByLegacy.get(`${kind}:${legacyId}`)
+      if (current !== undefined
+        && current.exchangeId === exchangeId
+        && current.promptId === promptId
+        && current.replyId === replyId) return false
+      const link = parseLineageLink({
+        version: LINEAGE_VERSION,
+        sessionId,
+        kind,
+        legacyId,
+        exchangeId,
+        promptId,
+        ...(replyId === undefined ? {} : { replyId }),
+      })
+      await tables.links.put(lineageLinkKey(sessionId, kind, legacyId), link)
+      linkByLegacy.set(`${kind}:${legacyId}`, link)
+      return true
+    }
+    const branch1ToPrompt = new Map()
+    const branch2ToReply = new Map()
+    for (const { record } of recordEntries) {
+      const exchange = recordExchange.get(record.id)
+      if (exchange === undefined) continue
+      const hidden = new Set(hiddenPairsOf(record).map(pair => `${pair.branch1Id}:${pair.branch2Id}`))
+      const effectiveBranch1MessageId = branch1 => branch1.messageId
+        ?? (branch1.id === record.activeBranch1Id ? record.userMessageId : undefined)
+      const effectiveBranch2MessageId = (branch1, branch2) => (
+        branch2.messageId
+        ?? (branch1.id === record.activeBranch1Id && branch2.id === branch1.activeBranch2Id
+          ? record.assistantMessageId
+          : undefined)
+        ?? branch2MessageId(branch2)
+      )
+      for (const [branch1Index, branch1] of record.branch1s.entries()) {
+        const branch1MessageId = effectiveBranch1MessageId(branch1)
+        let promptId = linkByLegacy.get(`branch1:${branch1.id}`)?.promptId
+        if (promptId !== undefined && !promptById.has(promptId)) promptId = undefined
+        if (promptId === undefined && promptById.has(branch1.id)) promptId = branch1.id
+        if (promptId === undefined) {
+          const promptNodeId = `lineage_${sessionId}_branch1_${branch1.id}`
+          if (promptById.has(promptNodeId)) {
+            promptId = promptNodeId
+          } else {
+            const userEvent = messageEvents.users.get(branch1MessageId)
+            let source
+            if (userEvent !== undefined) {
+              const sourceTurn = eventIndex.turnOf.get(userEvent.seq)
+              source = {
+                seq: userEvent.seq,
+                messageId: branch1MessageId,
+                ...(Number.isInteger(sourceTurn) ? { turn: sourceTurn } : {}),
+              }
+            } else {
+              const messageId = branch1MessageId ?? `lineage_${sessionId}_prompt_${branch1.id}`
+              const content = []
+              if (Array.isArray(branch1.attachments)) content.push(...structuredClone(branch1.attachments))
+              if (typeof branch1.text === 'string' && branch1.text !== '') {
+                content.push({ type: 'text', text: branch1.text })
+              }
+              source = await appendAnchor('user', messageId, content, record.turn)
+            }
+            if (source !== undefined) {
+              const order = nextPromptOrderByExchange.get(exchange.id) ?? 0
+              const prompt = parseLineagePrompt({
+                version: LINEAGE_VERSION,
+                id: promptNodeId,
+                sessionId,
+                kind: 'prompt',
+                exchangeId: exchange.id,
+                order,
+                createdAt: branch1.createdAt,
+                source,
+                ...(branch1.name === undefined ? {} : { name: branch1.name }),
+                ...(branch1.note === undefined ? {} : { note: branch1.note }),
+              })
+              await tables.prompts.put(prompt.id, prompt)
+              promptById.set(prompt.id, prompt)
+              nextPromptOrderByExchange.set(exchange.id, order + 1)
+              promptId = prompt.id
+              changed = true
+            }
+          }
+        }
+        if (promptId !== undefined) {
+          const currentPrompt = promptById.get(promptId)
+          if (currentPrompt !== undefined) {
+            const userEvent = messageEvents.users.get(branch1MessageId)
+            const candidate = { ...currentPrompt }
+            if (userEvent !== undefined) {
+              const sourceTurn = eventIndex.turnOf.get(userEvent.seq)
+              candidate.source = {
+                seq: userEvent.seq,
+                messageId: branch1MessageId,
+                ...(Number.isInteger(sourceTurn) ? { turn: sourceTurn } : {}),
+              }
+            }
+            if (branch1.name === undefined) delete candidate.name
+            else candidate.name = branch1.name
+            if (branch1.note === undefined) delete candidate.note
+            else candidate.note = branch1.note
+            const updatedPrompt = parseLineagePrompt(candidate)
+            if (!isDeepStrictEqual(updatedPrompt, currentPrompt)) {
+              await tables.prompts.put(updatedPrompt.id, updatedPrompt)
+              promptById.set(updatedPrompt.id, updatedPrompt)
+              changed = true
+            }
+          }
+          branch1ToPrompt.set(branch1.id, promptId)
+          if (await writeLink('branch1', branch1.id, exchange.id, promptId)) changed = true
+        }
+        for (const [branch2Index, branch2] of branch1.branch2s.entries()) {
+          const replyMessageId = effectiveBranch2MessageId(branch1, branch2)
+          let reply
+          const linked = linkByLegacy.get(`branch2:${branch2.id}`)
+          if (linked?.replyId !== undefined) reply = replyById.get(linked.replyId)
+          if (reply === undefined && replyById.has(branch2.id)) reply = replyById.get(branch2.id)
+          const replyNodeId = `lineage_${sessionId}_branch2_${branch2.id}`
+          if (reply === undefined && promptId !== undefined && replyById.has(replyNodeId)) {
+            reply = replyById.get(replyNodeId)
+          }
+          const assistantEvent = messageEvents.assistants.get(replyMessageId)
+          const branchContent = Array.isArray(branch2.content) ? branch2.content : undefined
+          const branchTextContent = branchContent === undefined
+            && typeof branch2.text === 'string' && branch2.text !== ''
+            ? [{ type: 'text', text: branch2.text }]
+            : undefined
+          const assistantEvents = assistantEventsByMessageId.get(replyMessageId) ?? []
+          const firstAssistantEventForContent = content => assistantEvents.find(event => (
+            isDeepStrictEqual(contentOfEvent(event, 'assistant'), content)
+          ))
+          const sourceForEvent = (event) => {
+            if (event === undefined) return undefined
+            const sourceTurn = eventIndex.turnOf.get(event.seq)
+            const turn = Number.isInteger(sourceTurn)
+              ? sourceTurn
+              : (event.type === LINEAGE_CONTENT_RECORD_TYPE ? record.turn : undefined)
+            return {
+              seq: event.seq,
+              messageId: replyMessageId,
+              ...(Number.isInteger(turn) ? { turn } : {}),
+            }
+          }
+          let source
+          if (branchContent !== undefined) {
+            if (reply !== undefined
+              && isDeepStrictEqual(contentOfEvent(eventBySeq.get(reply.source.seq), 'assistant'), branchContent)) {
+              source = reply.source
+            } else {
+              const matchingRaw = firstAssistantEventForContent(branchContent)
+              const anchors = anchorEventsByKey.get(`assistant:${replyMessageId}`) ?? []
+              const matchingAnchor = anchors.find(event => (
+                isDeepStrictEqual(contentOfEvent(event, 'assistant'), branchContent)
+              ))
+              if (matchingRaw !== undefined) {
+                source = sourceForEvent(matchingRaw)
+              } else if (matchingAnchor !== undefined) {
+                source = sourceForEvent(matchingAnchor)
+              } else if (allowAnchors) {
+                source = await appendAnchor('assistant', replyMessageId, branchContent, record.turn)
+              } else if (assistantEvent !== undefined) {
+                source = sourceForEvent(assistantEvent)
+              }
+            }
+          } else if (reply !== undefined) {
+            source = reply.source
+          } else if (assistantEvents.length > 0) {
+            source = sourceForEvent(assistantEvents[0])
+          } else if (allowAnchors) {
+            source = await appendAnchor(
+              'assistant',
+              replyMessageId,
+              branchTextContent ?? [],
+              record.turn,
+            )
+          }
+          if (reply === undefined && promptId !== undefined && source !== undefined) {
+            const order = nextReplyOrderByPrompt.get(promptId) ?? 0
+            const parsed = parseLineageReply({
+              version: LINEAGE_VERSION,
+              id: replyNodeId,
+              sessionId,
+              kind: 'reply',
+              exchangeId: exchange.id,
+              promptId,
+              order,
+              replyKind: branch2.kind,
+              createdAt: branch2.createdAt,
+              source,
+              ...(branch2.name === undefined ? {} : { name: branch2.name }),
+              ...(branch2.note === undefined ? {} : { note: branch2.note }),
+              ...(branch2.gitRefs === undefined ? {} : { gitRefs: branch2.gitRefs }),
+              ...(branch2.usage === undefined ? {} : { usage: branch2.usage }),
+              ...(branch2.imageTexts === undefined ? {} : { imageTexts: branch2.imageTexts }),
+              ...(branch2.kind === 'unfinished' ? { unfinished: true } : {}),
+              ...(hidden.has(`${branch1.id}:${branch2.id}`) ? { hidden: true } : {}),
+            })
+            await tables.replies.put(parsed.id, parsed)
+            replyById.set(parsed.id, parsed)
+            replyByMessageId.set(replyMessageId, parsed)
+            nextReplyOrderByPrompt.set(promptId, order + 1)
+            reply = parsed
+            changed = true
+          }
+          if (reply !== undefined) {
+            const candidate = {
+              ...reply,
+              order: branch2Index,
+              replyKind: branch2.kind,
+            }
+            if (source !== undefined) candidate.source = source
+            if (branch2.name === undefined) delete candidate.name
+            else candidate.name = branch2.name
+            if (branch2.note === undefined) delete candidate.note
+            else candidate.note = branch2.note
+            if (branch2.gitRefs === undefined) delete candidate.gitRefs
+            else candidate.gitRefs = branch2.gitRefs
+            if (branch2.usage === undefined) delete candidate.usage
+            else candidate.usage = branch2.usage
+            if (branch2.imageTexts === undefined) delete candidate.imageTexts
+            else candidate.imageTexts = branch2.imageTexts
+            if (branch2.kind === 'unfinished') candidate.unfinished = true
+            else delete candidate.unfinished
+            if (hidden.has(`${branch1.id}:${branch2.id}`)) candidate.hidden = true
+            else delete candidate.hidden
+            const updatedReply = parseLineageReply(candidate)
+            if (!isDeepStrictEqual(updatedReply, reply)) {
+              await tables.replies.put(updatedReply.id, updatedReply)
+              replyById.set(updatedReply.id, updatedReply)
+              replyByMessageId.set(replyMessageId, updatedReply)
+              reply = updatedReply
+              changed = true
+            }
+            branch2ToReply.set(branch2.id, reply.id)
+            if (await writeLink('branch2', branch2.id, exchange.id, reply.promptId, reply.id)) {
+              changed = true
+            }
+          }
+        }
+      }
+    }
+    for (const { record } of recordEntries) {
+      const exchange = recordExchange.get(record.id)
+      if (exchange === undefined) continue
+      const activeReplyByPrompt = { ...exchange.activeReplyByPrompt }
+      let activePromptId = exchange.activePromptId
+      let touched = false
+      const nextActivePrompt = branch1ToPrompt.get(record.activeBranch1Id)
+      if (nextActivePrompt !== undefined && nextActivePrompt !== activePromptId) {
+        activePromptId = nextActivePrompt
+        touched = true
+      }
+      for (const branch1 of record.branch1s) {
+        const promptId = branch1ToPrompt.get(branch1.id)
+        if (promptId === undefined) continue
+        const replyId = branch2ToReply.get(branch1.activeBranch2Id)
+        if (replyId === undefined) continue
+        if (activeReplyByPrompt[promptId] !== replyId) {
+          activeReplyByPrompt[promptId] = replyId
+          touched = true
+        }
+      }
+      let parentReplyId = exchange.parentReplyId
+      if (record.parentBranch2Id === null) {
+        const parents = recordParentsByExchange.get(exchange.id)
+        const hasOtherParent = parents !== undefined
+          && [...parents].some(parent => parent !== null && parent !== undefined)
+        if (!hasOtherParent && parentReplyId !== null) {
+          parentReplyId = null
+          touched = true
+        }
+      } else {
+        const linkedParent = linkByLegacy.get(`branch2:${record.parentBranch2Id}`)
+        let nextParent = linkedParent?.replyId
+        if (nextParent === undefined) {
+          const parentBranch2 = branch2ById.get(record.parentBranch2Id)
+          if (parentBranch2 !== undefined) {
+            nextParent = replyByMessageId.get(parentBranch2.messageId)?.id
+          }
+        }
+        if (nextParent !== undefined && nextParent !== parentReplyId) {
+          parentReplyId = nextParent
+          touched = true
+        }
+      }
+      if (!touched) continue
+      const updated = parseLineageExchange({
+        ...exchange,
+        activePromptId,
+        activeReplyByPrompt,
+        parentReplyId,
+        updatedAt: Date.now(),
+      })
+      await tables.exchanges.put(updated.id, updated)
+      exchangeById.set(updated.id, updated)
+      changed = true
+    }
+    const nodes = surfaceNodesFor(ctx, sessionId, events)
+    const messages = surfaceMessages(nodes, eventIndex)
+    const head = [...messages].reverse().find(message => (
+      message.role === 'assistant' && replyByMessageId.has(message.messageId)
+    ))
+    if (head !== undefined) {
+      const headReply = replyByMessageId.get(head.messageId)
+      if (headReply.id !== state.headReplyId) {
+        const updated = parseLineageSession({
+          ...state,
+          headReplyId: headReply.id,
+          updatedAt: Date.now(),
+        })
+        await tables.sessions.put(sessionId, updated)
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  /**
+   * A native branch replay appends a new DSH turn, but the branch tree keeps
+   * the exchange at the turn where that conversation node was created.
+   * Capture-created exchanges carry the turn in their id; imported exchanges
+   * carry the original user event seq, which maps back to its turn.
+   */
+  function lineageExchangeDisplayTurn(exchange, eventIndex) {
+    const id = typeof exchange?.id === 'string' ? exchange.id : ''
+    const capture = /_turn_(\d+)_exchange$/.exec(id)
+    if (capture !== null) {
+      const turn = Number(capture[1])
+      if (Number.isSafeInteger(turn) && turn > 0) return turn
+    }
+    const imported = /_repair_(\d+)$/.exec(id)
+    if (imported !== null) {
+      const turn = eventIndex.turnOf.get(Number(imported[1]))
+      if (Number.isSafeInteger(turn) && turn > 0) return turn
+    }
+    return undefined
+  }
+
+  /**
+   * Legacy capture could turn a mid-turn steer user message into its own root
+   * exchange paired with the assistant message that preceded it. Its only
+   * prompt appears after its only reply in the same turn and it has no
+   * descendants, so it is not a conversation branch. Keep it out of the tree,
+   * sharing, and export projections.
+   */
+  function lineageInvalidSteerRoot({
+    exchange, prompts, repliesByPrompt, eventIndex, active, parentReplyIds,
+  }) {
+    if (exchange.parentReplyId !== null && exchange.parentReplyId !== undefined) return false
+    if (active === true) return false
+    if (!Array.isArray(prompts) || prompts.length !== 1) return false
+    const prompt = prompts[0]
+    const replies = repliesByPrompt.get(prompt.id) ?? []
+    if (replies.length !== 1) return false
+    const reply = replies[0]
+    if (parentReplyIds?.has(reply.id) === true) return false
+    const promptSeq = prompt.source?.seq
+    const replySeq = reply.source?.seq
+    if (!Number.isSafeInteger(promptSeq) || !Number.isSafeInteger(replySeq)
+      || promptSeq <= replySeq) return false
+    const promptTurn = eventIndex.turnOf.get(promptSeq)
+    const replyTurn = eventIndex.turnOf.get(replySeq)
+    return promptTurn !== undefined && promptTurn === replyTurn
+  }
+
+  /**
+   * Build in-memory legacy-shaped records from the lineage store so the
+   * existing tree UI and its legacy branch actions can keep their ids. Content
+   * is resolved from the raw event log; nothing is copied into a branch row.
+   */
+  function lineageTreeRecords({ sessionId, events, tables, state }) {
+    const eventBySeq = new Map(events.map(event => [event.seq, event]))
+    const eventIndex = indexEvents(events)
+    const exchanges = []
+    const prompts = []
+    const replies = []
+    for (const [, exchange] of tables.exchanges.entries()) {
+      if (exchange.sessionId === sessionId) exchanges.push(exchange)
+    }
+    for (const [, prompt] of tables.prompts.entries()) {
+      if (prompt.sessionId === sessionId) prompts.push(prompt)
+    }
+    for (const [, reply] of tables.replies.entries()) {
+      if (reply.sessionId === sessionId) replies.push(reply)
+    }
+    if (exchanges.length === 0) return undefined
+    const exchangeById = new Map(exchanges.map(exchange => [exchange.id, exchange]))
+    const childParentReplyIds = new Set(
+      exchanges
+        .map(exchange => exchange.parentReplyId)
+        .filter(parentReplyId => typeof parentReplyId === 'string'),
+    )
+    const promptById = new Map(prompts.map(prompt => [prompt.id, prompt]))
+    const replyById = new Map(replies.map(reply => [reply.id, reply]))
+    const promptsByExchange = new Map()
+    const repliesByPrompt = new Map()
+    for (const prompt of prompts) {
+      const list = promptsByExchange.get(prompt.exchangeId)
+      if (list === undefined) promptsByExchange.set(prompt.exchangeId, [prompt])
+      else list.push(prompt)
+    }
+    for (const reply of replies) {
+      const list = repliesByPrompt.get(reply.promptId)
+      if (list === undefined) repliesByPrompt.set(reply.promptId, [reply])
+      else list.push(reply)
+    }
+    const promptLegacyId = new Map()
+    const replyLegacyId = new Map()
+    for (const [, link] of tables.links.entries()) {
+      if (link.sessionId !== sessionId) continue
+      if (link.kind === 'branch1' && promptById.has(link.promptId)) {
+        promptLegacyId.set(link.promptId, link.legacyId)
+      } else if (link.kind === 'branch2' && link.replyId !== undefined && replyById.has(link.replyId)) {
+        replyLegacyId.set(link.replyId, link.legacyId)
+      }
+    }
+    const legacyPromptId = id => promptLegacyId.get(id) ?? id
+    const legacyReplyId = id => replyLegacyId.get(id) ?? id
+    const activeReplyIds = new Set()
+    const activePromptIds = new Set()
+    const activeExchangeIds = new Set()
+    const activeReplyByPromptId = new Map()
+    let cursorReply = replyById.get(state.headReplyId)
+    const visited = new Set()
+    while (cursorReply !== undefined) {
+      if (visited.has(cursorReply.id)) break
+      visited.add(cursorReply.id)
+      activeReplyIds.add(cursorReply.id)
+      activeReplyByPromptId.set(cursorReply.promptId, cursorReply.id)
+      const prompt = promptById.get(cursorReply.promptId)
+      if (prompt === undefined) break
+      activePromptIds.add(prompt.id)
+      const exchange = exchangeById.get(prompt.exchangeId)
+      if (exchange === undefined) break
+      activeExchangeIds.add(exchange.id)
+      cursorReply = exchange.parentReplyId === null || exchange.parentReplyId === undefined
+        ? undefined
+        : replyById.get(exchange.parentReplyId)
+    }
+    const contentOf = (source, role) => {
+      const event = eventBySeq.get(source?.seq)
+      if (event === undefined) return []
+      let content
+      if (event.type === 'user/message' && role === 'user') content = event.data?.content
+      else if (event.type === 'assistant/message' && role === 'assistant') content = event.data?.message?.content
+      else if (event.type === LINEAGE_CONTENT_RECORD_TYPE && event.data?.role === role) content = event.data?.content
+      return Array.isArray(content) ? content : []
+    }
+    const orderBy = (left, right) => (
+      (left.order ?? Number.MAX_SAFE_INTEGER) - (right.order ?? Number.MAX_SAFE_INTEGER)
+      || (left.createdAt ?? 0) - (right.createdAt ?? 0)
+      || String(left.id).localeCompare(String(right.id))
+    )
+    const activeUserMessageIds = new Set()
+    const records = []
+    for (const exchange of exchanges) {
+      const exchangePrompts = [...(promptsByExchange.get(exchange.id) ?? [])].sort(orderBy)
+      const activeExchange = activeExchangeIds.has(exchange.id)
+      if (lineageInvalidSteerRoot({
+        exchange,
+        prompts: exchangePrompts,
+        repliesByPrompt,
+        eventIndex,
+        active: activeExchange,
+        parentReplyIds: childParentReplyIds,
+      })) continue
+      const activePrompt = activeExchange
+        ? exchangePrompts.find(prompt => activePromptIds.has(prompt.id))
+        : undefined
+      const selectedPrompt = activePrompt ?? promptById.get(exchange.activePromptId)
+      const selectedPromptId = selectedPrompt?.id
+      const branch1s = []
+      const hiddenPairs = []
+      for (const prompt of exchangePrompts) {
+        const promptContent = contentOf(prompt.source, 'user')
+        const branch2s = []
+        for (const reply of [...(repliesByPrompt.get(prompt.id) ?? [])].sort(orderBy)) {
+          const replyContent = contentOf(reply.source, 'assistant')
+          const branch2Id = legacyReplyId(reply.id)
+          branch2s.push({
+            id: branch2Id,
+            messageId: reply.source?.messageId ?? reply.id,
+            kind: reply.replyKind,
+            text: extractText(replyContent),
+            content: replyContent,
+            createdAt: reply.createdAt,
+            ...(reply.name === undefined ? {} : { name: reply.name }),
+            ...(reply.note === undefined ? {} : { note: reply.note }),
+            ...(reply.gitRefs === undefined ? {} : { gitRefs: structuredClone(reply.gitRefs) }),
+            ...(reply.usage === undefined ? {} : { usage: structuredClone(reply.usage) }),
+          })
+          if (reply.hidden === true) {
+            hiddenPairs.push({ branch1Id: legacyPromptId(prompt.id), branch2Id })
+          }
+        }
+        const activeBranch2Id = activeExchange && activePromptIds.has(prompt.id)
+          ? (activeReplyByPromptId.get(prompt.id) ?? exchange.activeReplyByPrompt[prompt.id])
+          : exchange.activeReplyByPrompt[prompt.id]
+        branch1s.push({
+          id: legacyPromptId(prompt.id),
+          text: extractText(promptContent),
+          attachments: promptContent.filter(block => (
+            block?.type === 'image' || block?.type === 'file'
+          ) && block.attachment !== undefined),
+          createdAt: prompt.createdAt,
+          ...(prompt.name === undefined ? {} : { name: prompt.name }),
+          ...(prompt.note === undefined ? {} : { note: prompt.note }),
+          activeBranch2Id: activeBranch2Id === undefined ? undefined : legacyReplyId(activeBranch2Id),
+          branch2s,
+        })
+      }
+      let selectedReply
+      if (selectedPromptId !== undefined) {
+        const replyId = activeExchange && activePromptIds.has(selectedPromptId)
+          ? (activeReplyByPromptId.get(selectedPromptId) ?? exchange.activeReplyByPrompt[selectedPromptId])
+          : exchange.activeReplyByPrompt[selectedPromptId]
+        selectedReply = replyId === undefined ? undefined : replyById.get(replyId)
+      }
+      const turn = lineageExchangeDisplayTurn(exchange, eventIndex)
+        ?? selectedReply?.source?.turn
+        ?? selectedPrompt?.source?.turn
+        ?? exchange.sequence
+      const userMessageId = selectedPrompt?.source?.messageId ?? selectedPromptId ?? exchange.id
+      if (activeExchange) activeUserMessageIds.add(userMessageId)
+      records.push({
+        id: exchange.id,
+        turn,
+        userMessageId,
+        parentBranch2Id: exchange.parentReplyId === null || exchange.parentReplyId === undefined
+          ? null
+          : legacyReplyId(exchange.parentReplyId),
+        activeBranch1Id: selectedPromptId === undefined ? undefined : legacyPromptId(selectedPromptId),
+        hiddenPairs,
+        branch1s,
+      })
+    }
+    records.sort((left, right) => (
+      (left.turn ?? Number.MAX_SAFE_INTEGER) - (right.turn ?? Number.MAX_SAFE_INTEGER)
+      || String(left.id).localeCompare(String(right.id))
+    ))
+    return { records, activeUserMessageIds }
+  }
+
+  /**
+   * Build the legacy-shaped exchange view used by the branch actions, but from
+   * the new relation store. Message content is resolved from the Session log
+   * while reading; the returned records are never persisted in the old table.
+   */
+  function lineageLegacyExchangeRecords({ sessionId, events, tables }) {
+    const state = tables.sessions.get(sessionId)
+    if (state === undefined) return []
+    const eventBySeq = new Map(events.map(event => [event.seq, event]))
+    const messageEvents = lineageMessageEvents(events)
+    const eventIndex = indexEvents(events)
+    const exchanges = []
+    const prompts = []
+    const replies = []
+    for (const [, exchange] of tables.exchanges.entries()) {
+      if (exchange.sessionId === sessionId) exchanges.push(exchange)
+    }
+    for (const [, prompt] of tables.prompts.entries()) {
+      if (prompt.sessionId === sessionId) prompts.push(prompt)
+    }
+    for (const [, reply] of tables.replies.entries()) {
+      if (reply.sessionId === sessionId) replies.push(reply)
+    }
+    const promptById = new Map(prompts.map(prompt => [prompt.id, prompt]))
+    const replyById = new Map(replies.map(reply => [reply.id, reply]))
+    const childParentReplyIds = new Set(
+      exchanges
+        .map(exchange => exchange.parentReplyId)
+        .filter(parentReplyId => typeof parentReplyId === 'string'),
+    )
+    const promptsByExchange = new Map()
+    const repliesByPrompt = new Map()
+    for (const prompt of prompts) {
+      const list = promptsByExchange.get(prompt.exchangeId)
+      if (list === undefined) promptsByExchange.set(prompt.exchangeId, [prompt])
+      else list.push(prompt)
+    }
+    for (const reply of replies) {
+      const list = repliesByPrompt.get(reply.promptId)
+      if (list === undefined) repliesByPrompt.set(reply.promptId, [reply])
+      else list.push(reply)
+    }
+    const promptLegacyId = new Map()
+    const replyLegacyId = new Map()
+    for (const [, link] of tables.links.entries()) {
+      if (link.sessionId !== sessionId) continue
+      if (link.kind === 'branch1' && promptById.has(link.promptId)) {
+        promptLegacyId.set(link.promptId, link.legacyId)
+      } else if (link.kind === 'branch2' && link.replyId !== undefined && replyById.has(link.replyId)) {
+        replyLegacyId.set(link.replyId, link.legacyId)
+      }
+    }
+    const legacyPromptId = id => promptLegacyId.get(id) ?? id
+    const legacyReplyId = id => replyLegacyId.get(id) ?? id
+    const contentOf = (source, role) => {
+      const event = eventBySeq.get(source?.seq)
+      if (event === undefined) return []
+      let content
+      if (event.type === 'user/message' && role === 'user') content = event.data?.content
+      else if (event.type === 'assistant/message' && role === 'assistant') content = event.data?.message?.content
+      else if (event.type === LINEAGE_CONTENT_RECORD_TYPE && event.data?.role === role) content = event.data?.content
+      return Array.isArray(content) ? content : []
+    }
+    const orderBy = (left, right) => (
+      (left.order ?? Number.MAX_SAFE_INTEGER) - (right.order ?? Number.MAX_SAFE_INTEGER)
+      || (left.createdAt ?? 0) - (right.createdAt ?? 0)
+      || String(left.id).localeCompare(String(right.id))
+    )
+    const pathPromptIds = new Set()
+    const pathReplyByPrompt = new Map()
+    const visited = new Set()
+    let cursor = replyById.get(state.headReplyId)
+    while (cursor !== undefined && !visited.has(cursor.id)) {
+      visited.add(cursor.id)
+      pathPromptIds.add(cursor.promptId)
+      pathReplyByPrompt.set(cursor.promptId, cursor.id)
+      const prompt = promptById.get(cursor.promptId)
+      const exchange = prompt === undefined ? undefined : exchanges.find(entry => entry.id === prompt.exchangeId)
+      cursor = exchange?.parentReplyId === null || exchange?.parentReplyId === undefined
+        ? undefined
+        : replyById.get(exchange.parentReplyId)
+    }
+    const records = []
+    for (const exchange of exchanges) {
+      const exchangePrompts = [...(promptsByExchange.get(exchange.id) ?? [])].sort(orderBy)
+      if (exchangePrompts.length === 0) continue
+      if (lineageInvalidSteerRoot({
+        exchange,
+        prompts: exchangePrompts,
+        repliesByPrompt,
+        eventIndex,
+        active: exchangePrompts.some(prompt => pathPromptIds.has(prompt.id)),
+        parentReplyIds: childParentReplyIds,
+      })) continue
+      const selectedPrompt = promptById.get(exchange.activePromptId)
+        ?? exchangePrompts.find(prompt => pathPromptIds.has(prompt.id))
+        ?? exchangePrompts[0]
+      if (selectedPrompt === undefined) continue
+      const selectedReply = (() => {
+        const activeId = exchange.activeReplyByPrompt[selectedPrompt.id]
+          ?? pathReplyByPrompt.get(selectedPrompt.id)
+        const candidate = activeId === undefined ? undefined : replyById.get(activeId)
+        if (candidate !== undefined) return candidate
+        return [...(repliesByPrompt.get(selectedPrompt.id) ?? [])].sort(orderBy)[0]
+      })()
+      if (selectedReply === undefined) continue
+      const hiddenPairs = []
+      const branch1s = []
+      for (const prompt of exchangePrompts) {
+        const promptContent = contentOf(prompt.source, 'user')
+        const promptReplies = [...(repliesByPrompt.get(prompt.id) ?? [])].sort(orderBy)
+        if (promptReplies.length === 0) continue
+        const branch2s = []
+        for (const reply of promptReplies) {
+          const replyContent = contentOf(reply.source, 'assistant')
+          const branch2Id = legacyReplyId(reply.id)
+          branch2s.push({
+            id: branch2Id,
+            kind: reply.replyKind,
+            messageId: reply.source.messageId,
+            text: extractText(replyContent),
+            content: replyContent,
+            createdAt: reply.createdAt,
+            ...(reply.name === undefined ? {} : { name: reply.name }),
+            ...(reply.note === undefined ? {} : { note: reply.note }),
+            ...(reply.gitRefs === undefined ? {} : { gitRefs: structuredClone(reply.gitRefs) }),
+            ...(reply.usage === undefined ? {} : { usage: structuredClone(reply.usage) }),
+            ...(reply.imageTexts === undefined ? {} : { imageTexts: structuredClone(reply.imageTexts) }),
+          })
+          if (reply.hidden === true) {
+            hiddenPairs.push({ branch1Id: legacyPromptId(prompt.id), branch2Id })
+          }
+        }
+        const selectedBranch2 = exchange.activeReplyByPrompt[prompt.id]
+          ?? (prompt.id === selectedPrompt.id ? selectedReply.id : undefined)
+          ?? promptReplies[0]?.id
+        branch1s.push({
+          id: legacyPromptId(prompt.id),
+          messageId: prompt.source.messageId,
+          text: extractText(promptContent),
+          ...(promptContent.some(block => (
+            (block?.type === 'image' || block?.type === 'file') && block.attachment !== undefined
+          )) ? {
+              attachments: promptContent.filter(block => (
+                block?.type === 'image' || block?.type === 'file'
+              ) && block.attachment !== undefined),
+            } : {}),
+          createdAt: prompt.createdAt,
+          ...(prompt.name === undefined ? {} : { name: prompt.name }),
+          ...(prompt.note === undefined ? {} : { note: prompt.note }),
+          activeBranch2Id: legacyReplyId(selectedBranch2),
+          branch2s,
+        })
+      }
+      if (branch1s.length === 0) continue
+      const rawUser = messageEvents.users.get(selectedPrompt.source.messageId)
+      const rawAssistant = messageEvents.assistants.get(selectedReply.source.messageId)
+      const userSeq = rawUser?.seq ?? selectedPrompt.source.seq
+      const assistantSeq = rawAssistant?.seq ?? selectedReply.source.seq
+      const turn = eventIndex.turnOf.get(rawUser?.seq)
+        ?? selectedPrompt.source.turn
+        ?? selectedReply.source.turn
+        ?? (exchange.sequence + 1)
+      if (!Number.isSafeInteger(turn) || turn <= 0) continue
+      try {
+        records.push({
+          exchangeId: exchange.id,
+          record: parseExchangeRecord({
+            version: EXCHANGE_VERSION,
+            id: exchangeKey(sessionId, userSeq),
+            sessionId,
+            turn,
+            createdAt: exchange.createdAt,
+            updatedAt: exchange.updatedAt,
+            userSeq,
+            userMessageId: selectedPrompt.source.messageId,
+            assistantSeq,
+            assistantMessageId: selectedReply.source.messageId,
+            activeBranch1Id: legacyPromptId(selectedPrompt.id),
+            parentBranch2Id: exchange.parentReplyId === null || exchange.parentReplyId === undefined
+              ? null
+              : legacyReplyId(exchange.parentReplyId),
+            hiddenPairs,
+            branch1s,
+          }),
+        })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not materialize a branch record for "${sessionId}": ${errorText(error)}`)
+      }
+    }
+    return records
+  }
+
+  /**
+   * Resolve the content of every legacy branch version that is already linked
+   * to a lineage node. The index is intentionally keyed by the old branch ids so
+   * the legacy action layer can hydrate rows whose content was compacted out.
+   */
+  function buildLegacyContentIndex({ sessionId, events, tables }) {
+    const eventBySeq = new Map(events.map(event => [event.seq, event]))
+    const contentFor = (seq, role) => {
+      const event = eventBySeq.get(seq)
+      if (event === undefined) return undefined
+      let content
+      if (event.type === 'user/message' && role === 'user') content = event.data?.content
+      else if (event.type === 'assistant/message' && role === 'assistant') content = event.data?.message?.content
+      else if (event.type === LINEAGE_CONTENT_RECORD_TYPE && event.data?.role === role) content = event.data?.content
+      return Array.isArray(content) ? content : undefined
+    }
+    const prompts = new Map()
+    const replies = new Map()
+    for (const [, prompt] of tables.prompts.entries()) {
+      if (prompt.sessionId === sessionId) prompts.set(prompt.id, prompt)
+    }
+    for (const [, reply] of tables.replies.entries()) {
+      if (reply.sessionId === sessionId) replies.set(reply.id, reply)
+    }
+    const branch1 = new Map()
+    const branch2 = new Map()
+    for (const [, link] of tables.links.entries()) {
+      if (link.sessionId !== sessionId) continue
+      if (link.kind === 'branch1') {
+        const prompt = prompts.get(link.promptId)
+        if (prompt === undefined) continue
+        const content = contentFor(prompt.source.seq, 'user')
+        if (content === undefined) continue
+        branch1.set(link.legacyId, {
+          text: extractText(content),
+          attachments: content.filter(block => (
+            block?.type === 'image' || block?.type === 'file'
+          ) && block.attachment !== undefined),
+        })
+      } else if (link.kind === 'branch2' && link.replyId !== undefined) {
+        const reply = replies.get(link.replyId)
+        if (reply === undefined) continue
+        const content = contentFor(reply.source.seq, 'assistant')
+        if (content === undefined) continue
+        branch2.set(link.legacyId, {
+          text: extractText(content),
+          content,
+        })
+      }
+    }
+    return { branch1, branch2 }
+  }
+
+  function hydrateLegacyExchangeRecord(record, index) {
+    if (record === null || record === undefined || index === undefined) return record
+    let changed = false
+    const next = structuredClone(record)
+    for (const branch1 of next.branch1s) {
+      const prompt = index.branch1.get(branch1.id)
+      if (prompt !== undefined) {
+        if (branch1.text === '' && prompt.text !== '') {
+          branch1.text = prompt.text
+          changed = true
+        }
+        if ((!Array.isArray(branch1.attachments) || branch1.attachments.length === 0)
+          && prompt.attachments.length > 0) {
+          branch1.attachments = structuredClone(prompt.attachments)
+          changed = true
+        }
+      }
+      for (const branch2 of branch1.branch2s) {
+        const reply = index.branch2.get(branch2.id)
+        if (reply === undefined) continue
+        if (branch2.text === '' && reply.text !== '') {
+          branch2.text = reply.text
+          changed = true
+        }
+        if (!Array.isArray(branch2.content)) {
+          branch2.content = structuredClone(reply.content)
+          changed = true
+        }
+      }
+    }
+    return changed ? next : record
+  }
+
+  /**
+   * Remove duplicated message bodies only when the linked lineage content has
+   * the same value. A pending in-place update therefore stays in the legacy row
+   * until its new content has been captured into the DSH log.
+   */
+  function compactLegacyExchangeRecord(record, index) {
+    if (record === null || record === undefined || index === undefined) return undefined
+    let changed = false
+    const next = structuredClone(record)
+    for (const branch1 of next.branch1s) {
+      const prompt = index.branch1.get(branch1.id)
+      if (prompt !== undefined) {
+        const hasText = typeof branch1.text === 'string' && branch1.text !== ''
+        const hasAttachments = Array.isArray(branch1.attachments) && branch1.attachments.length > 0
+        const contentMatches = (!hasText || branch1.text === prompt.text)
+          && (!hasAttachments || isDeepStrictEqual(branch1.attachments, prompt.attachments))
+        if (contentMatches) {
+          if (hasText) {
+            branch1.text = ''
+            changed = true
+          }
+          if (branch1.attachments !== undefined) {
+            delete branch1.attachments
+            changed = true
+          }
+        }
+      }
+      for (const branch2 of branch1.branch2s) {
+        const reply = index.branch2.get(branch2.id)
+        if (reply === undefined) continue
+        const hasContent = branch2.content !== undefined
+        const hasText = typeof branch2.text === 'string' && branch2.text !== ''
+        const contentMatches = (!hasContent || isDeepStrictEqual(branch2.content, reply.content))
+          && (!hasText || branch2.text === reply.text)
+        if (!contentMatches) continue
+        if (hasContent) {
+          delete branch2.content
+          changed = true
+        }
+        if (hasText) {
+          branch2.text = ''
+          changed = true
+        }
+      }
+    }
+    if (!changed) return undefined
+    return parseExchangeRecord(next)
+  }
+
+  async function compactLegacyExchangeContent({ sessionId, events, table, index }) {
+    const baseTable = table ?? await getExchangeTable()
+    const contentIndex = index ?? buildLegacyContentIndex({
+      sessionId,
+      events,
+      tables: await getLineageTables(),
+    })
+    if (contentIndex.branch1.size === 0 && contentIndex.branch2.size === 0) return contentIndex
+    const entries = exchangeEntriesForSession(baseTable, sessionId)
+    for (const entry of entries) {
+      const compacted = compactLegacyExchangeRecord(entry.record, contentIndex)
+      if (compacted !== undefined) await baseTable.put(entry.key, compacted)
+    }
+    return contentIndex
+  }
+
+  function createHydratedExchangeTable(baseTable, sessionId, contentIndex) {
+    return {
+      async get(key) {
+        const record = await baseTable.get(key)
+        if (record === null || record === undefined || record.sessionId !== sessionId) {
+          return record
+        }
+        return hydrateLegacyExchangeRecord(record, contentIndex)
+      },
+      entries() {
+        const entries = []
+        for (const [key, record] of baseTable.entries()) {
+          entries.push([
+            key,
+            record !== null && typeof record === 'object' && record.sessionId === sessionId
+              ? hydrateLegacyExchangeRecord(record, contentIndex)
+              : record,
+          ])
+        }
+        return entries
+      },
+      async put(key, record) {
+        return baseTable.put(key, record)
+      },
+      async delete(key) {
+        return baseTable.delete(key)
+      },
+    }
+  }
+
+  /**
+   * The new-session branch table. Branch records are materialized into the
+   * legacy in-memory shape for the existing branch operations, but every write
+   * is persisted only as lineage relations and DSH log references. The old
+   * exchange table is never touched by this backend.
+   */
+  function createLineageExchangeTable({ sessionId, events, tables }) {
+    const byKey = new Map()
+    for (const { exchangeId, record } of lineageLegacyExchangeRecords({ sessionId, events, tables })) {
+      byKey.set(record.id, { key: record.id, exchangeId, record })
+    }
+    let persistQueue = Promise.resolve()
+    const branchIdsOf = record => {
+      const ids = new Set()
+      for (const branch1 of record.branch1s) {
+        ids.add(branch1.id)
+        for (const branch2 of branch1.branch2s) ids.add(branch2.id)
+      }
+      return ids
+    }
+    const findEntry = (key, record) => {
+      let entry = byKey.get(key)
+      if (entry !== undefined) return entry
+      entry = byKey.get(record.id)
+      if (entry !== undefined) return entry
+      const nextIds = branchIdsOf(record)
+      let best
+      let bestOverlap = 0
+      for (const candidate of byKey.values()) {
+        const candidateIds = branchIdsOf(candidate.record)
+        let overlap = 0
+        for (const id of nextIds) if (candidateIds.has(id)) overlap += 1
+        if (overlap > bestOverlap) {
+          best = candidate
+          bestOverlap = overlap
+        }
+      }
+      return best
+    }
+    const latestEvents = async () => {
+      const live = ctx.get('sessions')?.get?.(sessionId)
+      if (live === undefined) return { session: undefined, events }
+      try {
+        return { session: live, events: [...await live.readEvents()] }
+      } catch {
+        return { session: live, events }
+      }
+    }
+    const persistNow = async () => {
+      const latest = await latestEvents()
+      const records = exchangeEntriesForSession(table, sessionId)
+      if (records.length === 0) {
+        await reconcileLineageAfterDelete({
+          sessionId,
+          events: latest.events,
+          table,
+        })
+        return
+      }
+      await importLegacyTreeToLineage({
+        sessionId,
+        session: latest.session,
+        events: latest.events,
+        table,
+        allowAnchors: true,
+        reconcile: false,
+      })
+      const afterImport = latest.session === undefined
+        ? latest
+        : await latestEvents()
+      await reconcileLineageAfterDelete({
+        sessionId,
+        events: afterImport.events,
+        table,
+      })
+    }
+    const persist = () => {
+      const run = persistQueue.then(persistNow, persistNow)
+      persistQueue = run.catch(() => {})
+      return run
+    }
+    const table = {
+      async get(key) {
+        return byKey.get(key)?.record
+      },
+      entries() {
+        return [...byKey.values()].map(entry => [entry.key, entry.record])
+      },
+      async put(key, raw) {
+        const record = parseExchangeRecord(raw)
+        const entry = findEntry(key, record)
+        if (entry === undefined) {
+          byKey.set(key, { key, exchangeId: undefined, record })
+        } else {
+          if (entry.key !== key) {
+            byKey.delete(entry.key)
+            entry.key = key
+            byKey.set(key, entry)
+          }
+          entry.record = record
+        }
+        await persist()
+      },
+      async delete(key) {
+        if (!byKey.has(key)) return
+        byKey.delete(key)
+        await persist()
+      },
+    }
+    return table
+  }
+
+  async function getHydratedExchangeTable({
+    sessionId,
+    events,
+    baseTable,
+    contentIndex,
+  }) {
+    if (await getBranchStoreMode(sessionId) === 'v2') {
+      return createLineageExchangeTable({
+        sessionId,
+        events,
+        tables: await getLineageTables(),
+      })
+    }
+    const table = baseTable ?? await getExchangeTable()
+    const index = contentIndex ?? buildLegacyContentIndex({
+      sessionId,
+      events,
+      tables: await getLineageTables(),
+    })
+    return createHydratedExchangeTable(table, sessionId, index)
+  }
+
+  async function getLegacyRepairTable({ sessionId, events }) {
+    const table = await getExchangeTable()
+    const index = buildLegacyContentIndex({
+      sessionId,
+      events,
+      tables: await getLineageTables(),
+    })
+    return createHydratedExchangeTable(table, sessionId, index)
+  }
+
+  /**
+   * Explicit repair-only import: map every branch version in the legacy tree
+   * into the lineage store, referencing the original event log where possible
+   * and writing an ignorable content anchor only as a fallback. Never called
+   * from startup, polling, or ordinary turn capture.
+   */
+  async function importLegacyTreeToLineage({
+    sessionId, session, events, table, allowAnchors = false, reconcile = true,
+  }) {
+    const recordEntries = exchangeEntriesForSession(table, sessionId)
+    if (recordEntries.length === 0) return { mapped: false }
+    const tables = await getLineageTables()
+    const eventIndex = indexEvents(events)
+    const messageEvents = lineageMessageEvents(events)
+    const now = Date.now()
+    let sessionState = tables.sessions.get(sessionId)
+    if (sessionState === undefined) {
+      sessionState = parseLineageSession({
+        version: LINEAGE_VERSION,
+        sessionId,
+        headReplyId: null,
+        cursorSeq: 0,
+        nextSequence: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+    }
+    let nextSequence = sessionState.nextSequence
+    let maxEventSeq = events.reduce((max, event) => (
+      Number.isSafeInteger(event.seq) ? Math.max(max, event.seq) : max
+    ), -1)
+    const anchorByKey = new Map()
+    for (const event of events) {
+      if (event.type !== LINEAGE_CONTENT_RECORD_TYPE) continue
+      const data = event.data
+      if (data?.sessionId !== sessionId || typeof data.messageId !== 'string' || typeof data.role !== 'string') continue
+      anchorByKey.set(`${data.role}:${data.messageId}`, event.seq)
+    }
+    const promptById = new Map()
+    const replyById = new Map()
+    const replyByMessageId = new Map()
+    const linkByLegacy = new Map()
+    const exchangeById = new Map()
+    for (const [, prompt] of tables.prompts.entries()) {
+      if (prompt.sessionId === sessionId) promptById.set(prompt.id, prompt)
+    }
+    for (const [, reply] of tables.replies.entries()) {
+      if (reply.sessionId !== sessionId) continue
+      replyById.set(reply.id, reply)
+      if (typeof reply.source?.messageId === 'string') {
+        replyByMessageId.set(reply.source.messageId, reply)
+      }
+    }
+    for (const [, link] of tables.links.entries()) {
+      if (link.sessionId === sessionId) linkByLegacy.set(`${link.kind}:${link.legacyId}`, link)
+    }
+    for (const [, exchange] of tables.exchanges.entries()) {
+      if (exchange.sessionId === sessionId) exchangeById.set(exchange.id, exchange)
+    }
+    const nextPromptOrderByExchange = new Map()
+    for (const prompt of promptById.values()) {
+      nextPromptOrderByExchange.set(prompt.exchangeId, Math.max(
+        nextPromptOrderByExchange.get(prompt.exchangeId) ?? 0,
+        (prompt.order ?? -1) + 1,
+      ))
+    }
+    const nextReplyOrderByPrompt = new Map()
+    for (const reply of replyById.values()) {
+      nextReplyOrderByPrompt.set(reply.promptId, Math.max(
+        nextReplyOrderByPrompt.get(reply.promptId) ?? 0,
+        (reply.order ?? -1) + 1,
+      ))
+    }
+    let changed = false
+    let appendedAnchors = false
+    const appendAnchor = async (role, messageId, content, turn) => {
+      const key = `${role}:${messageId}`
+      let seq = anchorByKey.get(key)
+      if (seq === undefined) {
+        if (typeof runtime.appendLineageContent !== 'function') {
+          throw new HttpError(503, 'projection-unavailable', 'The lineage content writer is unavailable.')
+        }
+        seq = await runtime.appendLineageContent(session, {
+          version: LINEAGE_CONTENT_VERSION,
+          sessionId,
+          role,
+          messageId,
+          content,
+        })
+        anchorByKey.set(key, seq)
+        maxEventSeq = Math.max(maxEventSeq, seq)
+        appendedAnchors = true
+      }
+      return {
+        seq,
+        messageId,
+        ...(Number.isInteger(turn) ? { turn } : {}),
+      }
+    }
+    const writeLink = async (kind, legacyId, exchangeId, promptId, replyId) => {
+      const current = linkByLegacy.get(`${kind}:${legacyId}`)
+      if (current !== undefined
+        && current.exchangeId === exchangeId
+        && current.promptId === promptId
+        && current.replyId === replyId) return false
+      const link = parseLineageLink({
+        version: LINEAGE_VERSION,
+        sessionId,
+        kind,
+        legacyId,
+        exchangeId,
+        promptId,
+        ...(replyId === undefined ? {} : { replyId }),
+      })
+      await tables.links.put(lineageLinkKey(sessionId, kind, legacyId), link)
+      linkByLegacy.set(`${kind}:${legacyId}`, link)
+      return true
+    }
+    const orderedEntries = [...recordEntries].sort((left, right) => (
+      (left.record.turn ?? 0) - (right.record.turn ?? 0)
+      || String(left.record.createdAt ?? '').localeCompare(String(right.record.createdAt ?? ''))
+      || String(left.key).localeCompare(String(right.key))
+    ))
+    for (const { record } of orderedEntries) {
+      const effectiveBranch1MessageId = branch1 => branch1.messageId
+        ?? (branch1.id === record.activeBranch1Id ? record.userMessageId : undefined)
+      const effectiveBranch2MessageId = (branch1, branch2) => (
+        branch2.messageId
+        ?? (branch1.id === record.activeBranch1Id && branch2.id === branch1.activeBranch2Id
+          ? record.assistantMessageId
+          : undefined)
+        ?? branch2MessageId(branch2)
+      )
+      let exchangeId
+      for (const branch1 of record.branch1s) {
+        const link = linkByLegacy.get(`branch1:${branch1.id}`)
+        if (link !== undefined) {
+          exchangeId = link.exchangeId
+          break
+        }
+      }
+      if (exchangeId === undefined) {
+        for (const branch1 of record.branch1s) {
+          for (const branch2 of branch1.branch2s) {
+            const link = linkByLegacy.get(`branch2:${branch2.id}`)
+            if (link !== undefined) {
+              exchangeId = link.exchangeId
+              break
+            }
+            const reply = replyByMessageId.get(effectiveBranch2MessageId(branch1, branch2))
+            if (reply !== undefined) {
+              exchangeId = reply.exchangeId
+              break
+            }
+          }
+          if (exchangeId !== undefined) break
+        }
+      }
+      if (exchangeId === undefined) {
+        exchangeId = `lineage_${sessionId}_repair_${record.userSeq}`
+        if (!exchangeById.has(exchangeId)) {
+          const exchange = parseLineageExchange({
+            version: LINEAGE_VERSION,
+            id: exchangeId,
+            sessionId,
+            sequence: nextSequence,
+            parentReplyId: null,
+            activePromptId: null,
+            activeReplyByPrompt: {},
+            createdAt: record.createdAt ?? now,
+            updatedAt: now,
+          })
+          nextSequence += 1
+          await tables.exchanges.put(exchange.id, exchange)
+          exchangeById.set(exchange.id, exchange)
+          changed = true
+        }
+      }
+      const hidden = new Set(hiddenPairsOf(record).map(pair => `${pair.branch1Id}:${pair.branch2Id}`))
+      for (const [branch1Index, branch1] of record.branch1s.entries()) {
+        const branch1MessageId = effectiveBranch1MessageId(branch1)
+        let promptId = linkByLegacy.get(`branch1:${branch1.id}`)?.promptId
+        if (promptId !== undefined && !promptById.has(promptId)) promptId = undefined
+        if (promptId === undefined && promptById.has(branch1.id)) promptId = branch1.id
+        if (promptId === undefined) {
+          const promptNodeId = `lineage_${sessionId}_branch1_${branch1.id}`
+          if (promptById.has(promptNodeId)) {
+            promptId = promptNodeId
+          } else {
+            let source
+            const userEvent = messageEvents.users.get(branch1MessageId)
+            if (userEvent !== undefined) {
+              const sourceTurn = eventIndex.turnOf.get(userEvent.seq)
+              source = {
+                seq: userEvent.seq,
+                messageId: branch1MessageId,
+                ...(Number.isInteger(sourceTurn) ? { turn: sourceTurn } : {}),
+              }
+            } else {
+          const messageId = branch1MessageId ?? `lineage_${sessionId}_prompt_${branch1.id}`
+              const content = []
+              if (Array.isArray(branch1.attachments)) content.push(...structuredClone(branch1.attachments))
+              if (typeof branch1.text === 'string' && branch1.text !== '') {
+                content.push({ type: 'text', text: branch1.text })
+              }
+              source = await appendAnchor('user', messageId, content, record.turn)
+            }
+            const order = nextPromptOrderByExchange.get(exchangeId) ?? 0
+            const prompt = parseLineagePrompt({
+              version: LINEAGE_VERSION,
+              id: promptNodeId,
+              sessionId,
+              kind: 'prompt',
+              exchangeId,
+              order,
+              createdAt: branch1.createdAt,
+              source,
+              ...(branch1.name === undefined ? {} : { name: branch1.name }),
+              ...(branch1.note === undefined ? {} : { note: branch1.note }),
+            })
+            await tables.prompts.put(prompt.id, prompt)
+            promptById.set(prompt.id, prompt)
+            nextPromptOrderByExchange.set(exchangeId, order + 1)
+            promptId = prompt.id
+            changed = true
+          }
+        }
+        if (promptId !== undefined && await writeLink('branch1', branch1.id, exchangeId, promptId)) {
+          changed = true
+        }
+        for (const [branch2Index, branch2] of branch1.branch2s.entries()) {
+          const messageId = effectiveBranch2MessageId(branch1, branch2)
+          let reply
+          const linked = linkByLegacy.get(`branch2:${branch2.id}`)
+          if (linked?.replyId !== undefined) reply = replyById.get(linked.replyId)
+          if (reply === undefined && replyById.has(branch2.id)) reply = replyById.get(branch2.id)
+          if (reply === undefined && promptId !== undefined) {
+            const replyNodeId = `lineage_${sessionId}_branch2_${branch2.id}`
+            if (!replyById.has(replyNodeId)) {
+              let source
+              const assistantEvent = messageEvents.assistants.get(messageId)
+              if (assistantEvent !== undefined) {
+                const sourceTurn = eventIndex.turnOf.get(assistantEvent.seq)
+                source = {
+                  seq: assistantEvent.seq,
+                  messageId,
+                  ...(Number.isInteger(sourceTurn) ? { turn: sourceTurn } : {}),
+                }
+              } else {
+                const content = Array.isArray(branch2.content)
+                  ? structuredClone(branch2.content)
+                  : (typeof branch2.text === 'string' && branch2.text !== ''
+                    ? [{ type: 'text', text: branch2.text }]
+                    : [])
+                source = await appendAnchor('assistant', messageId, content, record.turn)
+              }
+              const order = nextReplyOrderByPrompt.get(promptId) ?? 0
+              const parsed = parseLineageReply({
+                version: LINEAGE_VERSION,
+                id: replyNodeId,
+                sessionId,
+                kind: 'reply',
+                exchangeId,
+                promptId,
+                order,
+                replyKind: branch2.kind,
+                createdAt: branch2.createdAt,
+                source,
+                ...(branch2.name === undefined ? {} : { name: branch2.name }),
+                ...(branch2.note === undefined ? {} : { note: branch2.note }),
+                ...(branch2.gitRefs === undefined ? {} : { gitRefs: branch2.gitRefs }),
+                ...(branch2.usage === undefined ? {} : { usage: branch2.usage }),
+                ...(branch2.imageTexts === undefined ? {} : { imageTexts: branch2.imageTexts }),
+                ...(branch2.kind === 'unfinished' ? { unfinished: true } : {}),
+                ...(hidden.has(`${branch1.id}:${branch2.id}`) ? { hidden: true } : {}),
+              })
+              await tables.replies.put(parsed.id, parsed)
+              replyById.set(parsed.id, parsed)
+              replyByMessageId.set(messageId, parsed)
+              nextReplyOrderByPrompt.set(promptId, order + 1)
+              reply = parsed
+              changed = true
+            } else {
+              reply = replyById.get(replyNodeId)
+            }
+          }
+          if (reply !== undefined) {
+            if (await writeLink('branch2', branch2.id, exchangeId, reply.promptId, reply.id)) {
+              changed = true
+            }
+          }
+        }
+      }
+    }
+    const nextState = parseLineageSession({
+      ...sessionState,
+      cursorSeq: Math.max(sessionState.cursorSeq, maxEventSeq + 1),
+      nextSequence,
+      updatedAt: now,
+    })
+    await tables.sessions.put(sessionId, nextState)
+    const bridgeChanged = await syncLineageBranchState({ sessionId, events, table, allowAnchors })
+    if (reconcile) {
+      try {
+        await reconcileLineageAfterDelete({ sessionId, events, table })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not prune stale lineage links for "${sessionId}": ${errorText(error)}`)
+      }
+    }
+    return {
+      mapped: changed || bridgeChanged,
+      appendedAnchors,
+      exchangeCount: recordEntries.length,
+    }
+  }
+
+  /**
+   * Mirror a legacy deletion/reparent operation into lineage while keeping all
+   * nodes that have no legacy link (new-logic history) untouched. Linked
+   * prompts that moved to another exchange are rehomed; versions that no longer
+   * exist in any legacy record are removed.
+   */
+  async function reconcileLineageAfterDelete({ sessionId, events, table }) {
+    const tables = await getLineageTables()
+    let state = tables.sessions.get(sessionId)
+    if (state === undefined) return false
+    const recordEntries = exchangeEntriesForSession(table, sessionId)
+    const liveBranch1Ids = new Set()
+    const liveBranch2Ids = new Set()
+    const recordByBranch1 = new Map()
+    for (const { record } of recordEntries) {
+      for (const branch1 of record.branch1s) {
+        liveBranch1Ids.add(branch1.id)
+        recordByBranch1.set(branch1.id, record)
+        for (const branch2 of branch1.branch2s) liveBranch2Ids.add(branch2.id)
+      }
+    }
+    const prompts = new Map()
+    const replies = new Map()
+    const links = new Map()
+    const exchanges = new Map()
+    for (const [, prompt] of tables.prompts.entries()) {
+      if (prompt.sessionId === sessionId) prompts.set(prompt.id, prompt)
+    }
+    for (const [, reply] of tables.replies.entries()) {
+      if (reply.sessionId === sessionId) replies.set(reply.id, reply)
+    }
+    for (const [, exchange] of tables.exchanges.entries()) {
+      if (exchange.sessionId === sessionId) exchanges.set(exchange.id, exchange)
+    }
+    for (const [key, link] of tables.links.entries()) {
+      if (link.sessionId === sessionId) links.set(key, link)
+    }
+    const branch1LinkByPrompt = new Map()
+    const branch2LinksByReply = new Map()
+    for (const [key, link] of links.entries()) {
+      if (link.kind === 'branch1') {
+        branch1LinkByPrompt.set(link.promptId, { key, link })
+      } else if (link.kind === 'branch2' && link.replyId !== undefined) {
+        const list = branch2LinksByReply.get(link.replyId)
+        if (list === undefined) branch2LinksByReply.set(link.replyId, [{ key, link }])
+        else list.push({ key, link })
+      }
+    }
+    const exchangeForRecord = new Map()
+    for (const { record } of recordEntries) {
+      const activeLink = record.activeBranch1Id === undefined
+        ? undefined
+        : links.get(lineageLinkKey(sessionId, 'branch1', record.activeBranch1Id))
+      if (activeLink !== undefined && exchanges.has(activeLink.exchangeId)) {
+        exchangeForRecord.set(record.id, activeLink.exchangeId)
+        continue
+      }
+      for (const branch1 of record.branch1s) {
+        const link = links.get(lineageLinkKey(sessionId, 'branch1', branch1.id))
+        if (link !== undefined && exchanges.has(link.exchangeId)) {
+          exchangeForRecord.set(record.id, link.exchangeId)
+          break
+        }
+      }
+      if (exchangeForRecord.has(record.id)) continue
+      for (const branch1 of record.branch1s) {
+        for (const branch2 of branch1.branch2s) {
+          const link = links.get(lineageLinkKey(sessionId, 'branch2', branch2.id))
+          if (link !== undefined && exchanges.has(link.exchangeId)) {
+            exchangeForRecord.set(record.id, link.exchangeId)
+            break
+          }
+        }
+        if (exchangeForRecord.has(record.id)) break
+      }
+    }
+    const removedPromptIds = new Set()
+    const removedReplyIds = new Set()
+    let changed = false
+    for (const prompt of [...prompts.values()]) {
+      const mapping = branch1LinkByPrompt.get(prompt.id)
+      if (mapping === undefined) continue
+      if (!liveBranch1Ids.has(mapping.link.legacyId)) {
+        removedPromptIds.add(prompt.id)
+        for (const reply of replies.values()) {
+          if (reply.promptId === prompt.id) removedReplyIds.add(reply.id)
+        }
+        continue
+      }
+      const targetRecord = recordByBranch1.get(mapping.link.legacyId)
+      const targetExchangeId = targetRecord === undefined
+        ? undefined
+        : exchangeForRecord.get(targetRecord.id)
+      if (targetExchangeId === undefined || prompt.exchangeId === targetExchangeId) continue
+      const nextPrompt = parseLineagePrompt({ ...prompt, exchangeId: targetExchangeId })
+      await tables.prompts.put(nextPrompt.id, nextPrompt)
+      prompts.set(nextPrompt.id, nextPrompt)
+      changed = true
+      for (const reply of [...replies.values()]) {
+        if (reply.promptId !== prompt.id || reply.exchangeId === targetExchangeId) continue
+        const nextReply = parseLineageReply({ ...reply, exchangeId: targetExchangeId })
+        await tables.replies.put(nextReply.id, nextReply)
+        replies.set(nextReply.id, nextReply)
+      }
+    }
+    for (const reply of [...replies.values()]) {
+      if (removedReplyIds.has(reply.id)) continue
+      const replyLinks = branch2LinksByReply.get(reply.id) ?? []
+      if (replyLinks.length === 0) continue
+      if (!replyLinks.some(entry => liveBranch2Ids.has(entry.link.legacyId))) {
+        removedReplyIds.add(reply.id)
+      }
+    }
+    for (const replyId of removedReplyIds) {
+      if (!replies.has(replyId)) continue
+      await tables.replies.delete(replyId)
+      replies.delete(replyId)
+      changed = true
+    }
+    for (const promptId of removedPromptIds) {
+      if (!prompts.has(promptId)) continue
+      await tables.prompts.delete(promptId)
+      prompts.delete(promptId)
+      changed = true
+    }
+    for (const [key, link] of [...links.entries()]) {
+      let remove = false
+      if (link.kind === 'branch1') {
+        if (!liveBranch1Ids.has(link.legacyId) || !prompts.has(link.promptId)) remove = true
+        else {
+          const prompt = prompts.get(link.promptId)
+          if (prompt.exchangeId !== link.exchangeId) {
+            const nextLink = parseLineageLink({ ...link, exchangeId: prompt.exchangeId })
+            await tables.links.put(key, nextLink)
+            links.set(key, nextLink)
+            changed = true
+          }
+        }
+      } else {
+        if (!liveBranch2Ids.has(link.legacyId)
+          || link.replyId === undefined
+          || !replies.has(link.replyId)) {
+          remove = true
+        } else {
+          const reply = replies.get(link.replyId)
+          if (reply.exchangeId !== link.exchangeId) {
+            const nextLink = parseLineageLink({ ...link, exchangeId: reply.exchangeId })
+            await tables.links.put(key, nextLink)
+            links.set(key, nextLink)
+            changed = true
+          }
+        }
+      }
+      if (!remove) continue
+      await tables.links.delete(key)
+      links.delete(key)
+      changed = true
+    }
+    const remainingPromptExchangeIds = new Set([...prompts.values()].map(prompt => prompt.exchangeId))
+    for (const exchange of [...exchanges.values()]) {
+      if (remainingPromptExchangeIds.has(exchange.id)) continue
+      await tables.exchanges.delete(exchange.id)
+      exchanges.delete(exchange.id)
+      changed = true
+    }
+    const remainingReplyIds = new Set(replies.keys())
+    for (const exchange of [...exchanges.values()]) {
+      let next = exchange
+      let touched = false
+      if (exchange.parentReplyId !== null && !remainingReplyIds.has(exchange.parentReplyId)) {
+        next = { ...next, parentReplyId: null, updatedAt: Date.now() }
+        touched = true
+      }
+      if (exchange.activePromptId !== null && !prompts.has(exchange.activePromptId)) {
+        next = { ...next, activePromptId: null, updatedAt: Date.now() }
+        touched = true
+      }
+      let mapChanged = false
+      const activeReplyByPrompt = { ...next.activeReplyByPrompt }
+      for (const [promptId, replyId] of Object.entries(activeReplyByPrompt)) {
+        if (prompts.has(promptId) && remainingReplyIds.has(replyId)) continue
+        delete activeReplyByPrompt[promptId]
+        mapChanged = true
+      }
+      if (mapChanged) {
+        next = { ...next, activeReplyByPrompt, updatedAt: Date.now() }
+        touched = true
+      }
+      if (!touched) continue
+      const parsed = parseLineageExchange(next)
+      await tables.exchanges.put(parsed.id, parsed)
+      exchanges.set(parsed.id, parsed)
+      changed = true
+    }
+    if (state.headReplyId !== null && !replies.has(state.headReplyId)) {
+      state = parseLineageSession({
+        ...state,
+        headReplyId: null,
+        updatedAt: Date.now(),
+      })
+      await tables.sessions.put(sessionId, state)
+      changed = true
+    }
+    const bridgeChanged = await syncLineageBranchState({ sessionId, events, table })
+    return changed || bridgeChanged
+  }
+
+  async function syncLineageAfterDelete(sessionId, table) {
+    try {
+      const log = await readLog(ctx, sessionId)
+      await reconcileLineageAfterDelete({
+        sessionId,
+        events: [...log.events],
+        table,
+      })
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] could not reconcile the lineage store after a deletion: ${errorText(error)}`)
+    }
   }
 
   function withSessionLock(sessionId, operation) {
@@ -1401,7 +3383,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       }
       return { pending: pendingNativeOperations(log.events, sessionId).length, recovered: 0 }
     }
-    const table = await getExchangeTable()
+    const table = await getHydratedExchangeTable({
+      sessionId,
+      events: log.events,
+    })
     let recovered = 0
     let lastAttempted
     for (let attempt = 0; attempt < 16; attempt += 1) {
@@ -1583,24 +3568,87 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const busy = agent?.status === 'running' || hasPendingInput(agent) || isBusyEvents(log.events)
       || (pendingGeneration && generation?.ready !== true)
     const writable = log.header.origin === undefined
-    const table = writable ? await getExchangeTable() : undefined
+    const branchMode = await getBranchStoreMode(sessionId)
+    let table
+    let entriesTable
+    let contentIndex
+    const maintainTree = writable && !busy && !pendingGeneration
+      && pendingNativeOperations(log.events, sessionId).length === 0
+    if (branchMode === 'v2') {
+      table = await getHydratedExchangeTable({
+        sessionId,
+        events: log.events,
+      })
+      entriesTable = table
+      if (maintainTree) {
+        try {
+          await withSessionLock(sessionId, async () => {
+            await ensureTreeLocked({
+              sessionId,
+              table,
+              index,
+              messages,
+              lineageAnchors: true,
+            })
+          })
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not refresh branch anchors during state: ${errorText(error)}`)
+        }
+      }
+    } else {
+      const baseTable = writable ? await getExchangeTable() : undefined
+      entriesTable = baseTable
+      if (maintainTree && baseTable !== undefined) {
+        try {
+          await withSessionLock(sessionId, async () => {
+            await ensureTreeLocked({
+              sessionId,
+              table: baseTable,
+              index,
+              messages,
+              lineageAnchors: true,
+            })
+            const latestLog = await readLog(ctx, sessionId)
+            contentIndex = buildLegacyContentIndex({
+              sessionId,
+              events: latestLog.events,
+              tables: await getLineageTables(),
+            })
+            try {
+              await compactLegacyExchangeContent({
+                sessionId,
+                events: latestLog.events,
+                table: baseTable,
+                index: contentIndex,
+              })
+            } catch (error) {
+              logWarn(ctx, `[${PLUGIN_ID}] could not compact duplicated branch content: ${errorText(error)}`)
+            }
+          })
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not refresh branch anchors during state: ${errorText(error)}`)
+        }
+      }
+      if (writable) {
+        if (contentIndex === undefined) {
+          contentIndex = buildLegacyContentIndex({
+            sessionId,
+            events: log.events,
+            tables: await getLineageTables(),
+          })
+        }
+        table = createHydratedExchangeTable(baseTable, sessionId, contentIndex)
+      }
+    }
     const messageMap = {}
     const seenTurns = new Set()
 
-    if (writable && table !== undefined && !busy && !pendingGeneration
-      && pendingNativeOperations(log.events, sessionId).length === 0) {
-      try {
-        await withSessionLock(sessionId, () => ensureTreeLocked({ sessionId, table, index, messages }))
-      } catch (error) {
-        logWarn(ctx, `[${PLUGIN_ID}] could not refresh branch anchors during state: ${errorText(error)}`)
-      }
-    }
-
+    const branchEntries = entriesTable === undefined
+      ? []
+      : exchangeEntriesForSession(entriesTable, sessionId)
     const childBranch2Ids = new Set()
-    if (table !== undefined) {
-      for (const { record } of exchangeEntriesForSession(table, sessionId)) {
-        if (typeof record.parentBranch2Id === 'string') childBranch2Ids.add(record.parentBranch2Id)
-      }
+    for (const { record } of branchEntries) {
+      if (typeof record.parentBranch2Id === 'string') childBranch2Ids.add(record.parentBranch2Id)
     }
 
     for (const prompt of messages) {
@@ -1632,6 +3680,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           exchange = candidate
         }
       }
+      // A compacted prompt can disappear while its turn's later steer prompt
+      // and closing reply remain visible. That visible steer must not be
+      // treated as a new prompt branch; the turn stays matched by its stored
+      // reply, but branching operations need the original prompt on-surface.
+      const promptUnavailable = exchange === undefined && closed && anchor !== undefined
+        && exchangeRecordByClosingAssistant(branchEntries, sessionId, turn, anchor) !== undefined
 
       const branch1 = exchange === undefined ? undefined : activeBranch1Of(exchange)
       const branch2 = branch1 === undefined ? undefined : activeBranch2Of(branch1)
@@ -1659,7 +3713,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const unfinished = branch2?.kind === 'unfinished'
         || (closed && primary === undefined && anchor !== undefined)
       const userCanEdit = writable && closed && goalCaps.edit && textBlockCount(promptContent) <= 1
-        && (promptHasText || promptHasAttachments)
+        && (promptHasText || promptHasAttachments) && !promptUnavailable
       messageMap[prompt.messageId] = {
         role: 'user',
         turn,
@@ -1668,10 +3722,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         text: branch1?.text ?? promptText,
         attachments: promptAttachments,
         canEdit: userCanEdit,
-        canHide: writable && closed && goalCaps.hide,
-        canDelete: writable && goalCaps.delete,
-        canBranch: goalCaps.branch,
-        canContinue: primary === undefined && canContinue,
+        canHide: writable && closed && goalCaps.hide && !promptUnavailable,
+        canDelete: writable && goalCaps.delete && !promptUnavailable,
+        canBranch: goalCaps.branch && !promptUnavailable,
+        canContinue: primary === undefined && canContinue && !promptUnavailable,
         goalLocked,
         hostActions: primary !== undefined || goalLocked,
         hasAnswer,
@@ -1703,12 +3757,13 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           createdAt: branch2?.createdAt ?? primary.event?.time,
           nativeText: assistantText,
           text: branch2?.text ?? assistantText,
-          canEdit: assistantCanEdit && goalCaps.edit,
-          canRegenerate: assistantCanEdit && assistantHasRegenerableText && goalCaps.regenerate,
-          canHide: writable && closed && goalCaps.hide,
-          canDelete: writable && goalCaps.delete,
-          canBranch: goalCaps.branch,
-          canContinue: primary !== undefined && canContinue,
+          canEdit: assistantCanEdit && goalCaps.edit && !promptUnavailable,
+          canRegenerate: assistantCanEdit && assistantHasRegenerableText
+            && goalCaps.regenerate && !promptUnavailable,
+          canHide: writable && closed && goalCaps.hide && !promptUnavailable,
+          canDelete: writable && goalCaps.delete && !promptUnavailable,
+          canBranch: goalCaps.branch && !promptUnavailable,
+          canContinue: primary !== undefined && canContinue && !promptUnavailable,
           goalLocked,
           hostActions: true,
           hasAnswer: true,
@@ -1796,6 +3851,18 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return replaceAssistantEditableBlocks(content, [{ type: 'text', text }])
   }
 
+  function exchangeRecordByClosingAssistant(entries, sessionId, turn, closing) {
+    if (closing === undefined || closing === null) return undefined
+    for (const entry of entries) {
+      const record = entry?.record ?? entry
+      if (record?.sessionId !== sessionId || record.turn !== turn) continue
+      if (record.assistantSeq === closing.seq && record.assistantMessageId === closing.messageId) {
+        return record
+      }
+    }
+    return undefined
+  }
+
   async function exchangeForPair({ table, sessionId, prompt, closing }) {
     const key = exchangeKey(sessionId, prompt.seq)
     const raw = await table.get(key)
@@ -1805,6 +3872,19 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       && raw?.assistantSeq === closing.seq
       && raw?.assistantMessageId === closing.messageId) {
       return { key, previous: raw }
+    }
+    // DSH compaction can remove a turn's original prompt while leaving a later
+    // steer message (and the final reply) on the surface. Never turn that
+    // compacted prompt into a second exchange for the reply; callers need to
+    // restore the original turn from the branch tree instead.
+    if (exchangeRecordByClosingAssistant(
+      exchangeEntriesForSession(table, sessionId), sessionId, prompt.turn, closing,
+    ) !== undefined) {
+      throw new HttpError(
+        409,
+        'not-on-surface',
+        'The original prompt for this turn is no longer on the current model surface.',
+      )
     }
     return { key, previous: undefined }
   }
@@ -1925,7 +4005,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * predate the tree get their linear order as parent links; older branch
    * records are attached along the currently visible path.
    */
-  async function ensureTreeLocked({ sessionId, table, index, messages, repair = false }) {
+  async function ensureTreeLocked({
+    sessionId, table, index, messages, repair = false, lineageAnchors = false,
+  }) {
     const entries = exchangeEntriesForSession(table, sessionId)
     const byKey = new Map(entries.map(entry => [entry.key, entry]))
     const updates = new Map()
@@ -1953,6 +4035,14 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         && existing.record.assistantMessageId === closing.messageId
         ? existing.record
         : undefined
+      if (record === undefined) {
+        // Compaction may remove the prompt event while preserving a later
+        // steer message and the closing reply. Keep the turn owned by its
+        // existing reply-bearing exchange instead of creating a second root.
+        record = exchangeRecordByClosingAssistant(
+          [...byKey.values()], sessionId, prompt.turn, closing,
+        )
+      }
       // A compacted Session can start its visible surface in the middle of a
       // previously recorded path. In that case the first message is not a new
       // root: keep the ownership it already has in the tree instead of
@@ -2035,6 +4125,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       else throw new HttpError(409, 'tree-inconsistent', 'More than one turn is attached to the same branch.')
     }
     for (const [key, record] of updates) await table.put(key, record)
+    await syncLineageBranchState({
+      sessionId,
+      events: [...index.bySeq.values()],
+      table,
+      allowAnchors: lineageAnchors,
+    })
     return {
       entries: [...byKey.values()],
       records: [...byKey.values()].map(entry => entry.record),
@@ -2371,6 +4467,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         logWarn(ctx, `[${PLUGIN_ID}] could not re-point the agent loop after a branch-path replay.`)
       }
     }
+
+    await syncLineageBranchState({ sessionId, events: allEvents, table })
 
     let warnings = []
     if (typeof runtime.flush === 'function') {
@@ -2991,7 +5089,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         })
       }
 
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       entry.finalizeMutated = true
       await migrateNativeExchanges({
         session: agent.session,
@@ -3114,7 +5212,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         })
       }
 
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       entry.finalizeMutated = true
       await migrateNativeExchanges({
         session: agent.session,
@@ -3189,7 +5287,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         }
       }
 
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       const writes = buildReplayWrites({
         events,
         plan: {
@@ -3573,7 +5671,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const nodes = surfaceNodesFor(ctx, sessionId, events)
       const index = indexEvents(events)
       const messages = surfaceMessages(nodes, index)
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       const { item, prompt, closing: primaryClosing, answer, closed } = await resolveLivePair({
         sessionId, messageId, events, nodes, index, messages,
       })
@@ -3849,7 +5947,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const nodes = surfaceNodesFor(ctx, sessionId, events)
       const indexEventsResult = indexEvents(events)
       const messages = surfaceMessages(nodes, indexEventsResult)
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       await ensureTreeLocked({ sessionId, table, index: indexEventsResult, messages })
       const { item, prompt, closing, answer, closed } = await resolveLivePair({
         sessionId, messageId, events, nodes, index: indexEventsResult, messages,
@@ -4472,7 +6570,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         || closingAssistantOfTurn(messages, prompt.turn)?.messageId !== closing.messageId) {
         return { preserved: false, reason: 'target-moved' }
       }
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing })
       if ((previous === undefined && plan.branch1IdAtStart !== undefined)
         || (previous !== undefined && previous.activeBranch1Id !== plan.branch1IdAtStart)) {
@@ -4567,7 +6665,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         if (prompt.turn !== plan.turn || closing.seq !== plan.assistantSeq || prompt.seq !== plan.promptSeq) {
           throw new HttpError(409, 'target-gone', 'The target turn moved while the reply was being generated.')
         }
-        const table = await getExchangeTable()
+        const table = await getHydratedExchangeTable({ sessionId, events })
         const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing })
         if (previous !== undefined && previous.activeBranch1Id !== plan.branch1IdAtStart) {
           throw new HttpError(409, 'target-gone', 'The active branch changed while the reply was being generated.')
@@ -4665,7 +6763,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const nodes = surfaceNodesFor(ctx, sessionId, events)
       const index = indexEvents(events)
       const messages = surfaceMessages(nodes, index)
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       await ensureTreeLocked({ sessionId, table, index, messages })
       const { item, prompt, closing: primaryClosing, answer, closed } = await resolveLivePair({
         sessionId, messageId, events, nodes, index, messages,
@@ -4881,7 +6979,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         || answerAnchorOfTurn(messages, prompt.turn, index)?.messageId !== closing.messageId) {
         throw new HttpError(409, 'target-gone', 'The continuation target moved while its text was being generated.')
       }
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       const { key, previous } = await exchangeForPair({ table, sessionId, prompt, closing })
       if ((previous === undefined && plan.branch1IdAtStart !== undefined)
         || (previous !== undefined && previous.activeBranch1Id !== plan.branch1IdAtStart)) {
@@ -5029,7 +7127,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   async function finishContinuationBranch(sessionId, entry, plan, addedBlocks, kind) {
     return withSessionLock(sessionId, async () => {
       const agent = await liveAgentFor(ctx, sessionId)
-      const table = await getExchangeTable()
+      const events = [...(await agent.session.readEvents())]
+      const table = await getHydratedExchangeTable({ sessionId, events })
       const record = await table.get(plan.exchangeKey)
       if (record === undefined || record.sessionId !== sessionId
         || record.activeBranch1Id !== plan.branch1Id) {
@@ -5075,6 +7174,17 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         if (branchSync.warnings.length > 0) warnings = [...new Set([...warnings, ...branchSync.warnings])]
         parsed = branchSync.target ?? parsed
       }
+      try {
+        const log = await readLog(ctx, sessionId)
+        await syncLineageBranchState({
+          sessionId,
+          events: [...log.events],
+          table,
+          allowAnchors: true,
+        })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not mirror a completed continuation into the lineage store: ${errorText(error)}`)
+      }
       const finalBranch1 = activeBranch1Of(parsed)
       entry.result = {
         messageId: parsed.assistantMessageId,
@@ -5089,7 +7199,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     if (plan.replayDetachedDescendants !== true) return
     await withSessionLock(sessionId, async () => {
       const agent = await liveAgentFor(ctx, sessionId)
-      const table = await getExchangeTable()
+      const events = [...(await agent.session.readEvents())]
+      const table = await getHydratedExchangeTable({ sessionId, events })
       const record = await table.get(plan.exchangeKey)
       if (record === undefined || record.activeBranch1Id !== plan.branch1Id) return
       const branch1 = activeBranch1Of(record)
@@ -5190,7 +7301,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const nodes = surfaceNodesFor(ctx, sessionId, events)
       const index = indexEvents(events)
       const messages = surfaceMessages(nodes, index)
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       await ensureTreeLocked({ sessionId, table, index, messages })
       const { item, prompt, closing: primaryClosing, answer, closed } = await resolveLivePair({
         sessionId, messageId, events, nodes, index, messages,
@@ -5370,7 +7481,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const nodes = surfaceNodesFor(ctx, sessionId, events)
       const index = indexEvents(events)
       const messages = messagesOf(nodes, index)
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       await ensureTreeLocked({ sessionId, table, index, messages })
       const prompt = messages.find(message => message.role === 'user' && message.turn === turn)
       if (prompt?.goalLocked === true) assertGoalActionAllowed(prompt, 'hide')
@@ -5419,6 +7530,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           logWarn(ctx, `[${PLUGIN_ID}] could not restore visibility after a branch-store failure: ${errorText(correctionError)}`)
         }
         throw new HttpError(503, 'branch-store-failed', `Cannot save the branch tree: ${errorText(error)}`)
+      }
+      try {
+        await syncLineageBranchState({ sessionId, events, table })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not sync visibility into the lineage store: ${errorText(error)}`)
       }
       let warnings = []
       if (typeof runtime.flush === 'function') {
@@ -5503,7 +7619,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const nodes = surfaceNodesFor(ctx, sessionId, events)
       const index = indexEvents(events)
       const messages = messagesOf(nodes, index)
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       await ensureTreeLocked({ sessionId, table, index, messages })
       const prompt = messages.find(message => message.role === 'user' && message.turn === turn)
       if (prompt === undefined) {
@@ -5548,6 +7664,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
             logWarn(ctx, `[${PLUGIN_ID}] could not remove all deleted branch history: ${errorText(error)}`)
           }
         }
+        await syncLineageAfterDelete(sessionId, table)
         const flush = await flushDelete(agent.session)
         return {
           ok: true,
@@ -5696,6 +7813,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         }
       }
 
+      await syncLineageAfterDelete(sessionId, table)
       const flush = await flushDelete(agent.session)
       return {
         ok: true,
@@ -5728,13 +7846,31 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * that leaf was the visible conversation.
    */
   async function exportVersionsNow() {
-    const table = await getExchangeTable()
     const recordsBySession = new Map()
-    for (const [, record] of table.entries()) {
-      if (record === null || typeof record !== 'object' || typeof record.sessionId !== 'string') continue
-      const list = recordsBySession.get(record.sessionId)
-      if (list === undefined) recordsBySession.set(record.sessionId, [record])
-      else list.push(record)
+    if (testLegacyBranchBackend) {
+      const table = await getExchangeTable()
+      for (const [, record] of table.entries()) {
+        if (record === null || typeof record !== 'object' || typeof record.sessionId !== 'string') continue
+        const list = recordsBySession.get(record.sessionId)
+        if (list === undefined) recordsBySession.set(record.sessionId, [record])
+        else list.push(record)
+      }
+    }
+    const lineageTables = await getLineageTables()
+    for (const [, state] of lineageTables.sessions.entries()) {
+      const sessionId = state.sessionId
+      let log
+      try {
+        log = await readLog(ctx, sessionId)
+      } catch {
+        continue
+      }
+      const records = lineageLegacyExchangeRecords({
+        sessionId,
+        events: [...log.events],
+        tables: lineageTables,
+      }).map(entry => entry.record)
+      if (records.length > 0) recordsBySession.set(sessionId, records)
     }
     const controller = ctx.get('sessionController')
     const workspaceRegistry = ctx.get('workspaceRegistry')
@@ -5854,6 +7990,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     ctx,
     runtime,
     getExchangeTable,
+    getLegacyRepairTable,
     withSessionLock,
     liveAgentFor: sessionId => liveAgentFor(ctx, sessionId),
     generations,
@@ -5863,6 +8000,36 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     surfaceNodesFor: (sessionId, events) => surfaceNodesFor(ctx, sessionId, events),
     pendingNativeOperations,
     hasPendingInput,
+    importLegacyTree: args => importLegacyTreeToLineage(args),
+    isLegacyTreeMigrated: async sessionId => (
+      (await getLineageTables()).modes.get(sessionId)?.legacyMigratedAt !== undefined
+    ),
+    legacyRepairSteps: testLegacyBranchBackend,
+    tagSessionV2: async sessionId => {
+      const row = await writeBranchMode(sessionId, 'v2', {
+        legacyMigratedAt: Date.now(),
+        force: true,
+      })
+      try {
+        const legacy = await getExchangeTable()
+        const log = await readLog(ctx, sessionId)
+        const tables = await getLineageTables()
+        const contentIndex = buildLegacyContentIndex({
+          sessionId,
+          events: log.events,
+          tables,
+        })
+        await compactLegacyExchangeContent({
+          sessionId,
+          events: log.events,
+          table: legacy,
+          index: contentIndex,
+        })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not strip migrated branch bodies for "${sessionId}": ${errorText(error)}`)
+      }
+      return row
+    },
     logWarn,
   })
 
@@ -5878,13 +8045,51 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const sessionId = requireSessionId(body.sessionId)
     await ensureReady()
     const view = await state(sessionId)
-    const table = await getExchangeTable()
-    const records = exchangeEntriesForSession(table, sessionId).map(entry => entry.record)
     const log = await readLog(ctx, sessionId)
     const events = [...log.events]
     const index = indexEvents(events)
+    const surfaceUserMessageIds = new Set()
+    const surfaceAssistantMessageIds = new Set()
+    for (const [messageId, message] of Object.entries(view.messages ?? {})) {
+      if (message?.role === 'user') surfaceUserMessageIds.add(messageId)
+      else if (message?.role === 'assistant') surfaceAssistantMessageIds.add(messageId)
+    }
+    const durableAssistantMessageIds = new Set()
+    for (const event of events) {
+      if (event.type !== 'assistant/message') continue
+      const messageId = event.data?.message?.id
+      if (typeof messageId === 'string' && messageId !== '') durableAssistantMessageIds.add(messageId)
+    }
+    let records
+    let activeMessageIds
+    if (await getBranchStoreMode(sessionId) === 'v2') {
+      const lineageTables = await getLineageTables()
+      const lineageState = lineageTables.sessions.get(sessionId)
+      if (lineageState === undefined) {
+        records = []
+        activeMessageIds = new Set()
+      } else {
+        const lineage = lineageTreeRecords({
+          sessionId,
+          events,
+          tables: lineageTables,
+          state: lineageState,
+        })
+        records = lineage?.records ?? []
+        activeMessageIds = lineage?.activeUserMessageIds ?? new Set()
+      }
+    } else {
+      const table = await getExchangeTable()
+      records = exchangeEntriesForSession(table, sessionId).map(entry => entry.record)
+      activeMessageIds = new Set(Object.keys(view.messages ?? {}))
+    }
     const goalLocked = branchTreeGoalLockedIds(records, events, index, Object.values(view.messages ?? {}))
-    const projected = branchTreeRecords(records, new Set(Object.keys(view.messages ?? {})), goalLocked)
+    const projected = branchTreeRecords(records, activeMessageIds, goalLocked, {
+      userMessageIds: surfaceUserMessageIds,
+      assistantMessageIds: surfaceAssistantMessageIds,
+      durableAssistantMessageIds,
+    })
+    const includeHistoryShare = body !== null && typeof body === 'object' && body.share === true
     return {
       ok: true,
       sessionId,
@@ -5893,6 +8098,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       roots: projected.records.filter(record => typeof record.parentBranch2Id !== 'string').map(record => record.id),
       records: projected.records,
       totals: projected.totals,
+      ...(includeHistoryShare
+        ? { historicalShareMessages: historicalShareMessages(records, activeMessageIds) }
+        : {}),
     }
   }
 
@@ -5915,7 +8123,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const nodes = surfaceNodesFor(ctx, sessionId, events)
       const index = indexEvents(events)
       const messages = surfaceMessages(nodes, index)
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       await ensureTreeLocked({ sessionId, table, index, messages })
       const entries = exchangeEntriesForSession(table, sessionId)
       const locate = branch2 => {
@@ -6022,7 +8230,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const nodes = surfaceNodesFor(ctx, sessionId, events)
       const index = indexEvents(events)
       const messages = surfaceMessages(nodes, index)
-      const table = await getExchangeTable()
+      const table = await getHydratedExchangeTable({ sessionId, events })
       await ensureTreeLocked({ sessionId, table, index, messages })
       const entries = exchangeEntriesForSession(table, sessionId)
       let target
@@ -6080,6 +8288,11 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       } catch (error) {
         throw new HttpError(503, 'branch-store-failed', `Cannot save the visibility flag: ${errorText(error)}`)
       }
+      try {
+        await syncLineageBranchState({ sessionId, events, table })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not sync tree visibility into the lineage store: ${errorText(error)}`)
+      }
       let warnings = []
       if (typeof runtime.flush === 'function') {
         const flushed = await runtime.flush(agent.session)
@@ -6108,7 +8321,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     if (typeof body.note !== 'string') throw new HttpError(400, 'invalid', 'note must be a string')
     await ensureReady()
     return withSessionLock(sessionId, async () => {
-      const table = await getExchangeTable()
+      const log = await readLog(ctx, sessionId)
+      const table = await getHydratedExchangeTable({ sessionId, events: log.events })
       let target
       for (const entry of exchangeEntriesForSession(table, sessionId)) {
         const branch1 = entry.record.branch1s.find(candidate => candidate.id === branch1Id)
@@ -6145,6 +8359,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         await table.put(target.entry.key, parsed)
       } catch (error) {
         throw new HttpError(503, 'branch-store-failed', `Cannot save the version annotation: ${errorText(error)}`)
+      }
+      try {
+        const latestLog = await readLog(ctx, sessionId)
+        await syncLineageBranchState({ sessionId, events: [...latestLog.events], table })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not sync the version annotation into the lineage store: ${errorText(error)}`)
       }
       return { ok: true, changed: true, branch1Id, branch2Id, name, note }
     })
@@ -6224,7 +8444,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const refs = await resolveRequestedGitRefs(body.refs)
     await ensureReady()
     return withSessionLock(sessionId, async () => {
-      const table = await getExchangeTable()
+      const log = await readLog(ctx, sessionId)
+      const table = await getHydratedExchangeTable({ sessionId, events: log.events })
       let target
       for (const entry of exchangeEntriesForSession(table, sessionId)) {
         for (const branch1 of entry.record.branch1s) {
@@ -6279,6 +8500,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       } catch (error) {
         throw new HttpError(503, 'branch-store-failed', `Cannot save the Git references: ${errorText(error)}`)
       }
+      try {
+        const log = await readLog(ctx, sessionId)
+        await syncLineageBranchState({ sessionId, events: [...log.events], table })
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not sync Git references into the lineage store: ${errorText(error)}`)
+      }
       return {
         ok: true,
         changed: true,
@@ -6324,7 +8551,8 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   }
 
   async function imageTextsByMessage(sessionId) {
-    const table = await getExchangeTable()
+    const log = await readLog(ctx, sessionId)
+    const table = await getHydratedExchangeTable({ sessionId, events: log.events })
     const byMessage = new Map()
     for (const { record } of exchangeEntriesForSession(table, sessionId)) {
       for (const branch1 of record.branch1s) {
@@ -6361,6 +8589,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     exchangeDomain = undefined
     exchangeTablePromise = undefined
     if (domain !== undefined) void domain.close().catch(() => {})
+    const lineage = lineageDomain
+    lineageDomain = undefined
+    lineageTablesPromise = undefined
+    if (lineage !== undefined) void lineage.close().catch(() => {})
   }
 
   return {
@@ -6384,6 +8616,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     deleteTurn,
     exportVersions,
     repairSessions,
+    captureLineageTurn,
     imageTextsByMessage,
     dispose,
   }
@@ -6533,11 +8766,70 @@ function branchTreePreview(value) {
  * The snapshot carries only branch ids, previews, state marks, and counters;
  * the view never needs full message bodies or seq anchors.
  */
-function branchTreeRecords(records, activeMessageIds, goalLockedBranch2Ids = new Set()) {
+function branchTreeRecords(
+  records, activeMessageIds, goalLockedBranch2Ids = new Set(), surface = {},
+) {
   const active = activeMessageIds instanceof Set ? activeMessageIds : new Set(activeMessageIds ?? [])
+  const surfaceUserIds = surface?.userMessageIds instanceof Set ? surface.userMessageIds : undefined
+  const surfaceAssistantIds = surface?.assistantMessageIds instanceof Set
+    ? surface.assistantMessageIds
+    : undefined
+  const durableAssistantIds = surface?.durableAssistantMessageIds instanceof Set
+    ? surface.durableAssistantMessageIds
+    : undefined
+  const recordByBranch2 = new Map()
+  for (const record of records) {
+    for (const branch1 of record.branch1s) {
+      for (const branch2 of branch1.branch2s) recordByBranch2.set(branch2.id, record)
+    }
+  }
+  const rootByRecordId = new Map()
+  const rootRecordOf = record => {
+    if (rootByRecordId.has(record.id)) return rootByRecordId.get(record.id)
+    let current = record
+    let root
+    const seen = new Set()
+    while (true) {
+      if (seen.has(current.id)) {
+        root = undefined
+        break
+      }
+      seen.add(current.id)
+      if (typeof current.parentBranch2Id !== 'string') {
+        root = current
+        break
+      }
+      const parent = recordByBranch2.get(current.parentBranch2Id)
+      if (parent === undefined) {
+        root = undefined
+        break
+      }
+      current = parent
+    }
+    rootByRecordId.set(record.id, root)
+    return root
+  }
   const totals = { exchanges: records.length, branch1s: 0, branch2s: 0 }
   const projected = records.map(record => {
     const isActive = active.has(record.userMessageId)
+    const root = rootRecordOf(record)
+    const selectable = surfaceUserIds === undefined
+      ? true
+      : root !== undefined && typeof root.userMessageId === 'string'
+        && surfaceUserIds.has(root.userMessageId)
+    const activeBranch1 = record.branch1s.find(branch1 => branch1.id === record.activeBranch1Id)
+    const activeReply = activeBranch1?.branch2s.find(branch2 => (
+      branch2.id === activeBranch1.activeBranch2Id
+    ))
+    const activeReplyId = activeReply === undefined ? undefined : branch2MessageId(activeReply)
+    const promptRemoved = isActive && surfaceUserIds !== undefined
+      && typeof record.userMessageId === 'string'
+      && !surfaceUserIds.has(record.userMessageId)
+    const replyRemoved = isActive && surfaceAssistantIds !== undefined
+      && durableAssistantIds !== undefined
+      && typeof activeReplyId === 'string'
+      && durableAssistantIds.has(activeReplyId)
+      && !surfaceAssistantIds.has(activeReplyId)
     const hidden = new Set(hiddenPairsOf(record).map(pair => `${pair.branch1Id}:${pair.branch2Id}`))
     const branch1s = record.branch1s.map(branch1 => {
       totals.branch1s += 1
@@ -6582,6 +8874,8 @@ function branchTreeRecords(records, activeMessageIds, goalLockedBranch2Ids = new
       id: record.id,
       turn: record.turn,
       active: isActive,
+      selectable,
+      compressed: promptRemoved || replyRemoved,
       parentBranch2Id: record.parentBranch2Id,
       branch1s,
     }
@@ -6773,6 +9067,24 @@ export function apply(ctx, config) {
   }
   const service = createService(ctx, runtime, config)
   ctx.effect(() => () => service.dispose(), `${PLUGIN_ID}: branch state`)
+  ctx.effect(() => {
+    if (typeof ctx.on !== 'function') return () => {}
+    let dispose
+    try {
+      dispose = ctx.on('session/event', (session, event) => {
+        if (event?.type !== 'turn/end') return
+        const turn = event.data?.turn
+        if (typeof session?.id !== 'string' || !Number.isInteger(turn)) return
+        void service.captureLineageTurn(session, turn).catch((error) => {
+          logWarn(ctx, `[${PLUGIN_ID}] lineage capture failed for session "${session.id}": ${errorText(error)}`)
+        })
+      }, { global: true })
+    } catch (error) {
+      logWarn(ctx, `[${PLUGIN_ID}] lineage capture listener is unavailable: ${errorText(error)}`)
+      return () => {}
+    }
+    return typeof dispose === 'function' ? dispose : () => {}
+  }, `${PLUGIN_ID}: lineage capture`)
   // Chatlike's path-switch carriers and hidden-turn placeholder messages are
   // internal projections, not user input, and must never reach any model.
   // DeepSeek's Messages adapter accepts images only in user/tool content.

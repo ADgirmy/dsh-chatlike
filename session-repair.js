@@ -571,6 +571,7 @@ export function createSessionRepair({
   ctx,
   runtime,
   getExchangeTable,
+  getLegacyRepairTable,
   withSessionLock,
   liveAgentFor,
   generations,
@@ -580,6 +581,10 @@ export function createSessionRepair({
   surfaceNodesFor: readSurfaceNodes,
   pendingNativeOperations,
   hasPendingInput,
+  importLegacyTree,
+  isLegacyTreeMigrated,
+  legacyRepairSteps = false,
+  tagSessionV2,
   logWarn,
 }) {
   let repairInFlight = null
@@ -634,16 +639,22 @@ export function createSessionRepair({
       repairedStoredLog = true
       agent = await liveAgentFor(sessionId)
     }
-    const table = await getExchangeTable()
     let events = [...(await agent.session.readEvents())]
-    if (agent.session.header.origin !== undefined
-      || generations.get(sessionId)?.pending === true
-      || agent.status === 'running' || hasPendingInput(agent)
-      || isBusyEvents(events)
-      || pendingNativeOperations(events, sessionId).length > 0) {
+    const skipReason = agent.session.header.origin !== undefined ? 'origin'
+      : generations.get(sessionId)?.pending === true ? 'pending-generation'
+        : agent.status === 'running' ? 'agent-running'
+          : hasPendingInput(agent) ? 'pending-input'
+            : isBusyEvents(events) ? 'busy-events'
+              : pendingNativeOperations(events, sessionId).length > 0 ? 'pending-native-operation'
+                : undefined
+    if (skipReason !== undefined) {
       return { repaired: repairedStoredLog, skipped: true }
     }
+    const table = typeof getLegacyRepairTable === 'function'
+      ? await getLegacyRepairTable({ sessionId, events })
+      : await getExchangeTable()
     let repaired = false
+    if (legacyRepairSteps) {
     for (let pass = 0; pass < 16; pass += 1) {
       events = [...(await agent.session.readEvents())]
       const nodes = readSurfaceNodes(sessionId, events)
@@ -699,7 +710,36 @@ export function createSessionRepair({
       }
       break
     }
-    return { repaired: repaired || repairedStoredLog, skipped: false }
+    }
+    let lineageMapped = false
+    if (typeof importLegacyTree === 'function') {
+      try {
+        events = [...(await agent.session.readEvents())]
+        const result = await importLegacyTree({
+          sessionId,
+          session: agent.session,
+          events,
+          table,
+          reconcile: false,
+          allowAnchors: !legacyRepairSteps,
+        })
+        lineageMapped = result?.mapped === true
+        if (result !== undefined && typeof tagSessionV2 === 'function') {
+          try {
+            await tagSessionV2(sessionId)
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not tag "${sessionId}" for the new branch backend: ${errorText(error)}`)
+          }
+        }
+      } catch (error) {
+        logWarn(ctx, `[${PLUGIN_ID}] could not map the legacy branch tree of "${sessionId}" into the lineage store: ${errorText(error)}`)
+      }
+    }
+    return {
+      repaired: repaired || repairedStoredLog,
+      skipped: false,
+      lineageMapped,
+    }
   }
 
   async function repairSessionsNow() {
@@ -710,19 +750,44 @@ export function createSessionRepair({
         sessionIds.add(record.sessionId)
       }
     }
+    const persistence = ctx.get('sessionPersistence')
+    const liveSessions = ctx.get('sessions')
+    const liveAgents = ctx.get('agents')
+    if (typeof persistence?.stat === 'function') {
+      for (const sessionId of [...sessionIds]) {
+        if (liveSessions?.get?.(sessionId) !== undefined) continue
+        if (liveAgents?.get?.(sessionId) !== undefined) continue
+        try {
+          if (await persistence.stat(sessionId) === undefined) sessionIds.delete(sessionId)
+        } catch {
+          // An unreadable store is not proof of deletion; let the explicit repair pass report it.
+        }
+      }
+    }
+    if (typeof isLegacyTreeMigrated === 'function') {
+      for (const sessionId of [...sessionIds]) {
+        try {
+          if (await isLegacyTreeMigrated(sessionId)) sessionIds.delete(sessionId)
+        } catch (error) {
+          logWarn(ctx, `[${PLUGIN_ID}] could not determine whether "${sessionId}" was already migrated: ${errorText(error)}`)
+        }
+      }
+    }
     let repaired = 0
     let skipped = 0
+    let lineageMapped = 0
     for (const sessionId of sessionIds) {
       try {
         const result = await withSessionLock(sessionId, () => repairSessionLocked(sessionId))
         if (result.repaired) repaired += 1
         if (result.skipped) skipped += 1
+        if (result.lineageMapped) lineageMapped += 1
       } catch (error) {
         skipped += 1
         logWarn(ctx, `[${PLUGIN_ID}] could not repair Session "${sessionId}": ${errorText(error)}`)
       }
     }
-    return { checked: sessionIds.size, repaired, skipped }
+    return { checked: sessionIds.size, repaired, skipped, lineageMapped }
   }
 
   function repairSessions() {

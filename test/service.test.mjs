@@ -15,6 +15,7 @@ import {
   activeBranch1Of,
   activeBranch2Of,
   addBranch2,
+  extractText,
   foldSurfaceNodes,
   hiddenPairsOf,
   indexEvents,
@@ -26,6 +27,10 @@ import {
   projectVariantData,
   shadowCarrier,
 } from '../logic.js'
+import {
+  LINEAGE_CONTENT_RECORD_TYPE,
+  parseLineageContentAnchor,
+} from '../lineage.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
 import { HEALED_REPLAY_RECORD_TYPE, parseSessionLog } from '../session-repair.js'
 
@@ -513,6 +518,15 @@ function createHarness(options = {}) {
   const records = new Map()
   const recordAliases = new Map()
   const recordKeyHistory = new Map()
+  const lineageStores = {
+    exchanges: new Map(),
+    prompts: new Map(),
+    replies: new Map(),
+    sessions: new Map(),
+    links: new Map(),
+    modes: new Map(),
+    meta: new Map(),
+  }
   const directRecordGet = records.get.bind(records)
   records.get = (key) => directRecordGet(key) ?? (
     recordAliases.has(key) ? directRecordGet(recordAliases.get(key)) : undefined
@@ -598,18 +612,54 @@ function createHarness(options = {}) {
     delete: async key => records.delete(key),
     entries: () => records.entries(),
   }
+  const assertLineageKey = (key) => {
+    if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(key)) {
+      throw new Error(`unit 'dsh_chatlike_lineage': per-record key '${key}' is not path-safe (must match /^[a-zA-Z0-9_-]+$/)`)
+    }
+  }
+  const lineageTables = Object.fromEntries(Object.entries(lineageStores).map(([name, store]) => [
+    name,
+    {
+      get: key => { assertLineageKey(key); return store.get(key) },
+      put: async (key, value) => { assertLineageKey(key); store.set(key, structuredClone(value)) },
+      delete: async key => { assertLineageKey(key); return store.delete(key) },
+      entries: () => store.entries(),
+      keys: () => store.keys(),
+      get size() { return store.size },
+    },
+  ]))
   const storageDomain = {
     async open(spec) {
-      assert.equal(spec.name, 'dsh_chatlike')
-      assert.ok(spec.tables.groups !== undefined)
-      assert.ok(spec.tables.exchanges !== undefined)
-      return {
-        table(name) {
-          assert.equal(name, 'exchanges')
-          return table
-        },
-        async close() {},
+      if (spec.name === 'dsh_chatlike') {
+        assert.ok(spec.tables.groups !== undefined)
+        assert.ok(spec.tables.exchanges !== undefined)
+        return {
+          table(name) {
+            assert.equal(name, 'exchanges')
+            return table
+          },
+          async close() {},
+        }
       }
+      if (spec.name === 'dsh_chatlike_lineage') {
+        assert.equal(spec.layout, 'per-record')
+        assert.ok(spec.tables.exchanges !== undefined)
+        assert.ok(spec.tables.prompts !== undefined)
+        assert.ok(spec.tables.replies !== undefined)
+        assert.ok(spec.tables.sessions !== undefined)
+        assert.ok(spec.tables.links !== undefined)
+        assert.ok(spec.tables.modes !== undefined)
+        assert.ok(spec.tables.meta !== undefined)
+        return {
+          table(name) {
+            const target = lineageTables[name]
+            assert.ok(target !== undefined)
+            return target
+          },
+          async close() {},
+        }
+      }
+      assert.fail(`unexpected storage domain ${spec.name}`)
     },
   }
 
@@ -633,6 +683,17 @@ function createHarness(options = {}) {
         seq,
         time: Date.now(),
         type: OPERATION_RECORD_TYPE,
+        data: structuredClone(data),
+        ignorable: true,
+      })
+      return seq
+    },
+    async appendLineageContent(session, data) {
+      const seq = session.events.length
+      session.events.push({
+        seq,
+        time: Date.now(),
+        type: LINEAGE_CONTENT_RECORD_TYPE,
         data: structuredClone(data),
         ignorable: true,
       })
@@ -872,7 +933,9 @@ function createHarness(options = {}) {
       error(...args) { warnings.push(args.map(String).join(' ')) },
     },
   }
-  apply(ctx, options.config)
+  apply(ctx, options.productionBackend === true
+    ? options.config
+    : { ...(options.config ?? {}), __testBranchBackend: 'legacy' })
 
   return {
     ctx,
@@ -882,6 +945,7 @@ function createHarness(options = {}) {
     records,
     recordAliases,
     recordKeyHistory,
+    lineageStores,
     operationListeners,
     llmCalls,
     nativeRequests,
@@ -1106,6 +1170,62 @@ function messageTextOfEvent(event) {
     .filter(block => block?.type === 'text' && typeof block.text === 'string')
     .map(block => block.text)
     .join('')
+}
+
+function lineageBranchContent(harness, kind, legacyId) {
+  const link = [...harness.lineageStores.links.values()].find(item => (
+    item.kind === kind && item.legacyId === legacyId
+  ))
+  if (link === undefined) return undefined
+  const node = kind === 'branch1'
+    ? harness.lineageStores.prompts.get(link.promptId)
+    : harness.lineageStores.replies.get(link.replyId)
+  if (node === undefined) return undefined
+  const event = harness.sourceSession.events.find(item => item.seq === node.source.seq)
+  if (event === undefined) return undefined
+  let content
+  if (kind === 'branch1') {
+    if (event.type === 'user/message' && event.data?.id === node.source.messageId) content = event.data.content
+    else if (event.type === LINEAGE_CONTENT_RECORD_TYPE && event.data?.role === 'user') {
+      content = parseLineageContentAnchor(event.data).content
+    }
+  } else if (event.type === 'assistant/message' && event.data?.message?.id === node.source.messageId) {
+    content = event.data.message.content
+  } else if (event.type === LINEAGE_CONTENT_RECORD_TYPE && event.data?.role === 'assistant') {
+    content = parseLineageContentAnchor(event.data).content
+  }
+  if (!Array.isArray(content)) return undefined
+  return { content, text: extractText(content) }
+}
+
+function branchContentOf(harness, kind, branch) {
+  if (kind === 'branch1') {
+    if (typeof branch.text === 'string' && branch.text !== '') {
+      return { text: branch.text, content: undefined }
+    }
+    return lineageBranchContent(harness, kind, branch.id)
+  }
+  if (Array.isArray(branch.content)) {
+    return {
+      content: branch.content,
+      text: typeof branch.text === 'string' ? branch.text : extractText(branch.content),
+    }
+  }
+  const linked = lineageBranchContent(harness, kind, branch.id)
+  if (linked !== undefined) return linked
+  if (typeof branch.text === 'string' && branch.text !== '') {
+    return { content: undefined, text: branch.text }
+  }
+  return undefined
+}
+
+function tagBranchV2(harness, sessionId = 's1') {
+  harness.lineageStores.modes.set(sessionId, {
+    version: 1,
+    sessionId,
+    mode: 'v2',
+    taggedAt: Date.now(),
+  })
 }
 
 function nativeCrashPlan(harness, {
@@ -2033,6 +2153,29 @@ test('editing an assistant reply creates branch2 under the active branch1', asyn
   assert.equal(harness.records.get('s1:9').parentBranch2Id, record.branch1s[0].branch2s[0].id)
 })
 
+test('editing an interrupted reply with body text is allowed', async () => {
+  const harness = createHarness({
+    productionBackend: true,
+    events: fixtureEventsWithStoppedTextReply(),
+  })
+  const before = await getState(harness, 's1')
+  assert.equal(before.status, 200, before.body)
+  assert.equal(before.json.messages.a3.unfinished, true)
+  assert.equal(before.json.messages.a3.canEdit, true)
+  assert.equal(before.json.messages.a3.text, 'partial answer')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a3',
+    text: 'edited interrupted answer',
+    blocks: [{ type: 'text', text: 'edited interrupted answer' }],
+  })
+  assert.equal(edited.status, 200, edited.body)
+  assert.equal(edited.json.kind, 'branch2')
+  assert.equal(Object.values(edited.json.state.messages).some(message => (
+    message.role === 'assistant' && message.text === 'edited interrupted answer'
+  )), true)
+})
+
 test('editing a reply inherits the replaced version usage', async () => {
   const harness = createHarness()
   await getState(harness, 's1')
@@ -2329,10 +2472,16 @@ test('editing a user prompt can immediately regenerate through the native agent 
   const record = [...harness.records.values()].find(entry => entry.userMessageId === 'u-native-1')
   assert.ok(record)
   assert.equal(record.branch1s.length, 2)
-  assert.equal(record.branch1s[1].text, 'edited first prompt')
-  assert.deepEqual(record.branch1s[1].branch2s.map(entry => entry.text), ['native regenerated answer'])
+  assert.equal(branchContentOf(harness, 'branch1', record.branch1s[1])?.text, 'edited first prompt')
+  assert.deepEqual(
+    record.branch1s[1].branch2s.map(entry => branchContentOf(harness, 'branch2', entry)?.text),
+    ['native regenerated answer'],
+  )
   assert.deepEqual(record.branch1s[1].branch2s.map(entry => entry.kind), ['regenerate'])
-  assert.deepEqual(record.branch1s[0].branch2s.map(entry => entry.text), ['first answer'])
+  assert.deepEqual(
+    record.branch1s[0].branch2s.map(entry => branchContentOf(harness, 'branch2', entry)?.text),
+    ['first answer'],
+  )
 
   const previousBranch1 = await post(harness, 'branch1', {
     sessionId: 's1', messageId: 'u-native-1', index: 1,
@@ -3032,7 +3181,7 @@ test('the tree can hide, restore, and delete reply versions through the shared s
   const switchBack = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: alternate })
   assert.equal(switchBack.status, 200)
   const removed = await post(harness, 'tree-delete', { sessionId: 's1', branch2Id: original, mode: 'only' })
-  assert.equal(removed.status, 200)
+  assert.equal(removed.status, 200, JSON.stringify(removed.json))
   assert.equal(removed.json.ok, true)
   assert.equal(removed.json.flushed, true)
   const afterDelete = (await post(harness, 'tree', { sessionId: 's1' })).json
@@ -4179,19 +4328,43 @@ test('a legacy v1 exchange is upgraded and attached to its current parent', asyn
   const repaired = await post(harness, 'repair-sessions', {})
   assert.equal(repaired.status, 200, JSON.stringify(repaired.json))
   assert.equal(repaired.json.repaired, 1)
+  assert.equal(harness.lineageStores.modes.get('s1')?.mode, 'v2')
+  const exchanges = [...harness.lineageStores.exchanges.values()].filter(exchange => (
+    exchange.sessionId === 's1'
+  ))
+  assert.equal(exchanges.length, 2)
+  const legacyPromptLink = [...harness.lineageStores.links.values()].find(link => (
+    link.kind === 'branch1' && link.legacyId === 'legacy-b1'
+  ))
+  const legacyReplyLink = [...harness.lineageStores.links.values()].find(link => (
+    link.kind === 'branch2' && link.legacyId === 'legacy-b2'
+  ))
+  assert.ok(legacyPromptLink)
+  assert.ok(legacyReplyLink)
+  assert.equal(legacyPromptLink.exchangeId, legacyReplyLink.exchangeId)
+  const turn2Exchange = exchanges.find(exchange => exchange.id === legacyPromptLink.exchangeId)
+  const turn1Exchange = exchanges.find(exchange => exchange.id !== turn2Exchange.id)
+  assert.ok(turn1Exchange)
+  assert.equal(
+    turn2Exchange.parentReplyId,
+    turn1Exchange.activeReplyByPrompt[turn1Exchange.activePromptId],
+  )
+  const prompt = harness.lineageStores.prompts.get(legacyPromptLink.promptId)
+  const reply = harness.lineageStores.replies.get(legacyReplyLink.replyId)
+  assert.equal(prompt.source.messageId, 'u2')
+  assert.equal(reply.source.messageId, 'a2')
+
   const edited = await post(harness, 'edit', {
     sessionId: 's1', messageId: 'a2', text: 'edited second answer',
   })
   assert.equal(edited.status, 200)
-  assert.equal(harness.records.size, 2)
-  const turn1 = [...harness.records.values()].find(record => record.userMessageId === 'u1')
-  const turn2 = harness.records.get('s1:9')
-  assert.equal(turn2.version, 5)
-  assert.deepEqual(turn2.hiddenPairs, [])
-  assert.equal(turn2.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
-  assert.equal(turn2.branch1s[0].id, 'legacy-b1')
-  assert.equal(turn2.branch1s[0].branch2s[0].id, 'legacy-b2')
-  assert.equal(turn2.branch1s[0].branch2s.length, 2)
+  assert.equal(Object.values(edited.json.state.messages).some(message => (
+    message.role === 'assistant' && message.text === 'edited second answer'
+  )), true)
+  const editedReplies = [...harness.lineageStores.replies.values()].filter(candidate => (
+    candidate.exchangeId === turn2Exchange.id
+  ))
+  assert.equal(editedReplies.some(candidate => candidate.replyKind === 'edit'), true)
 })
 
 test('a legacy hidden exchange upgrades its hidden flag to the selected version pair', async () => {
@@ -4410,10 +4583,10 @@ test('native regenerate uses the official agent loop and saves the answer as a b
   assert.equal(record.userMessageId, 'u-native-1')
   assert.equal(record.assistantSeq, assistantEvent.seq)
   assert.equal(record.assistantMessageId, 'a-native-1')
-  assert.deepEqual(record.branch1s[0].branch2s.map(entry => entry.text), [
-    'second answer',
-    'native regenerated answer',
-  ])
+  assert.deepEqual(
+    record.branch1s[0].branch2s.map(entry => branchContentOf(harness, 'branch2', entry)?.text),
+    ['second answer', 'native regenerated answer'],
+  )
   assert.equal(record.branch1s[0].branch2s[1].kind, 'regenerate')
   const derived = session.deriveMessages()
   assert.equal(derived.some(message => message.id === 'a2' || message.id === 'u2'), false)
@@ -4562,11 +4735,12 @@ test('native regeneration does not re-materialize old descendants under the new 
   const turn2 = [...harness.records.values()].find(record => record.userMessageId === 'u-native-1')
   assert.ok(turn2)
   assert.equal(turn2.branch1s.length, 1)
-  assert.deepEqual(turn2.branch1s[0].branch2s.map(entry => entry.text), [
-    'second answer', 'edited second answer', 'native regenerated answer',
-  ])
+  assert.deepEqual(
+    turn2.branch1s[0].branch2s.map(entry => branchContentOf(harness, 'branch2', entry)?.text),
+    ['second answer', 'edited second answer', 'native regenerated answer'],
+  )
   const turn3 = [...harness.records.values()].find(record => (
-    record.branch1s.some(branch1 => branch1.text === 'third prompt')
+    record.branch1s.some(branch1 => branchContentOf(harness, 'branch1', branch1)?.text === 'third prompt')
   ))
   assert.ok(turn3)
   assert.equal(turn3.parentBranch2Id, turn2.branch1s[0].branch2s[0].id)
@@ -5096,9 +5270,9 @@ test('switching away and back restores the reply version’s own reasoning and t
   const regeneratedVersion = [...harness.records.values()]
     .filter(item => item.sessionId === 's1')
     .flatMap(item => item.branch1s.flatMap(branch1 => branch1.branch2s))
-    .find(branch2 => branch2.text === 'native regenerated answer')
+    .find(branch2 => branch2.messageId === nativeAssistantId)
   assert.ok(regeneratedVersion)
-  assert.equal(regeneratedVersion.content.some(block => (
+  assert.equal(branchContentOf(harness, 'branch2', regeneratedVersion).content.some(block => (
     block.type === 'reasoning' && block.text === 'native reasoning'
   )), true)
   const afterRegen = JSON.stringify(harness.sourceSession.deriveMessages())
@@ -5126,7 +5300,12 @@ test('repair-sessions repairs an already materialized branch that contains anoth
     .find(([, item]) => item.role === 'assistant' && item.text === 'native regenerated answer')?.[0]
   await post(harness, 'branch2', { sessionId: 's1', messageId: nativeAssistantId, index: 1 })
   const record = [...harness.records.values()]
-    .find(item => item.sessionId === 's1' && activeBranch1Of(item)?.text === 'first prompt')
+    .find(item => {
+      if (item.sessionId !== 's1') return false
+      const active = activeBranch1Of(item)
+      return active !== undefined
+        && branchContentOf(harness, 'branch1', active)?.text === 'first prompt'
+    })
   assert.ok(record)
   const idleCount = harness.sourceSession.events.length
   await getState(harness, 's1')
@@ -5148,7 +5327,12 @@ test('repair-sessions repairs an already materialized branch that contains anoth
   assert.equal(healedMessages.includes('leaked reasoning from another branch'), false)
   assert.equal(healedMessages.includes('think'), true)
   const healedRecord = [...harness.records.values()]
-    .find(item => item.sessionId === 's1' && activeBranch1Of(item)?.text === 'first prompt')
+    .find(item => {
+      if (item.sessionId !== 's1') return false
+      const active = activeBranch1Of(item)
+      return active !== undefined
+        && branchContentOf(harness, 'branch1', active)?.text === 'first prompt'
+    })
   assert.notEqual(healedRecord.assistantSeq, record.assistantSeq)
 })
 
@@ -5205,9 +5389,15 @@ test('a queued DSH busy-composer message attaches below the regenerated reply', 
   assert.equal(messages.some(message => message.role === 'assistant' && message.text === 'queued answer'), true)
   assert.equal(messages.some(message => message.role === 'assistant' && message.text === 'native regenerated answer'), true)
   const followUp = [...harness.records.values()]
-    .find(record => activeBranch1Of(record)?.text === 'queued follow-up')
+    .find(record => {
+      const active = activeBranch1Of(record)
+      return active !== undefined
+        && branchContentOf(harness, 'branch1', active)?.text === 'queued follow-up'
+    })
   const regenerated = [...harness.records.values()]
-    .find(record => record.branch1s.some(branch1 => branch1.text === 'second prompt'))
+    .find(record => record.branch1s.some(branch1 => (
+      branchContentOf(harness, 'branch1', branch1)?.text === 'second prompt'
+    )))
   assert.ok(followUp)
   assert.ok(regenerated)
   assert.equal(followUp.parentBranch2Id, activeBranch1Of(regenerated).activeBranch2Id)
@@ -7492,6 +7682,165 @@ test('state resumes branch-tree extension after compaction hides earlier surface
   assert.equal(records[2].parentBranch2Id, secondAnswerId)
 })
 
+test('state keeps turn ownership when compaction hides its prompt but leaves a steer message', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+
+  const session = harness.sourceSession
+  const turn = 3
+  session.append('turn/start', { turn })
+  session.append('step/start', { turn, step: 1 })
+  const originalPrompt = session.append('user/message', {
+    id: 'u-steer-original',
+    role: 'user',
+    content: [{ type: 'text', text: 'original prompt before interjection' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  session.append('assistant/message', {
+    turn,
+    step: 1,
+    message: {
+      id: 'a-steer-first',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'first answer before interjection' }],
+      source: { kind: 'model' },
+    },
+    stream: [],
+  }, { surfaceOp: 'append' })
+  session.append('step/end', { turn, step: 1 })
+  session.append('step/start', { turn, step: 2 })
+  session.append('user/message', {
+    id: 'u-steer-later',
+    role: 'user',
+    content: [{ type: 'text', text: 'steer prompt' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  session.append('assistant/message', {
+    turn,
+    step: 2,
+    message: {
+      id: 'a-steer-final',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'steer final answer' }],
+      source: { kind: 'model' },
+    },
+    stream: [],
+  }, { surfaceOp: 'append' })
+  session.append('step/end', { turn, step: 2 })
+  const end = session.append('turn/end', { turn, reason: { kind: 'completed' } })
+  harness.ctx.emit('session/event', session, end)
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if ([...harness.lineageStores.exchanges.values()].filter(exchange => (
+      exchange.sessionId === 's1'
+    )).length === 3) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+
+  session.append('user/message', {
+    id: 'u-compaction-checkpoint',
+    role: 'user',
+    content: [{ type: 'text', text: 'compacted summary' }],
+    source: { kind: 'compact-checkpoint' },
+  }, {
+    surfaceOp: { op: 'replace', startSeq: originalPrompt.seq, endSeq: originalPrompt.seq },
+    sourceEventSeqs: [originalPrompt.seq],
+  })
+  harness.warnings.length = 0
+  const state = await getState(harness, 's1')
+  assert.equal(state.status, 200, state.body)
+  assert.equal(state.json.busy, false)
+  assert.deepEqual(harness.warnings.filter(line => line.includes('could not refresh branch anchors')), [])
+  const messages = Object.values(state.json.messages)
+  const steer = messages.find(message => message.role === 'user' && message.text === 'steer prompt')
+  const answer = messages.find(message => (
+    message.role === 'assistant' && message.text === 'steer final answer'
+  ))
+  assert.ok(steer)
+  assert.ok(answer)
+  assert.equal(steer.canEdit, false)
+  assert.equal(steer.canHide, false)
+  assert.equal(steer.canDelete, false)
+  assert.equal(steer.canBranch, false)
+  assert.equal(answer.canEdit, false)
+  assert.equal(answer.canRegenerate, false)
+  assert.equal(answer.canContinue, false)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const third = tree.json.records.find(record => record.turn === 3)
+  assert.ok(third)
+  assert.equal(third.compressed, true)
+  assert.equal(third.selectable, true)
+
+  const blocked = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a-steer-final',
+    text: 'should not create another prompt root',
+  })
+  assert.equal(blocked.status, 409, blocked.body)
+  assert.equal(blocked.json.code, 'not-on-surface')
+
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'later surfaces remain editable',
+  })
+  assert.equal(edited.status, 200, edited.body)
+})
+
+test('tree disables switching when an active root prompt has been compacted away', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const session = harness.sourceSession
+  const firstPrompt = session.events.find(event => (
+    event.type === 'user/message' && event.data?.id === 'u1'
+  ))
+  assert.ok(firstPrompt)
+  session.append('user/message', {
+    id: 'u-root-compaction-checkpoint',
+    role: 'user',
+    content: [{ type: 'text', text: 'compacted root summary' }],
+    source: { kind: 'compact-checkpoint' },
+  }, {
+    surfaceOp: { op: 'replace', startSeq: firstPrompt.seq, endSeq: firstPrompt.seq },
+    sourceEventSeqs: [firstPrompt.seq],
+  })
+  harness.warnings.length = 0
+  const state = await getState(harness, 's1')
+  assert.equal(state.status, 200, state.body)
+  assert.deepEqual(harness.warnings.filter(line => line.includes('could not refresh branch anchors')), [])
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const first = tree.json.records.find(record => record.turn === 1)
+  const second = tree.json.records.find(record => record.turn === 2)
+  assert.ok(first)
+  assert.ok(second)
+  assert.equal(first.compressed, true)
+  assert.equal(first.selectable, false)
+  assert.equal(second.selectable, false)
+})
+
 test('tree annotations persist names and notes for prompt and reply versions', async () => {
   const harness = createHarness()
   await getState(harness, 's1')
@@ -7752,4 +8101,1683 @@ test('workspace repository lookup suggests nested repos and tolerates a workspac
   const none = await post(harness, 'workspace-repos', { sessionId: 's1' })
   assert.equal(none.status, 200)
   assert.deepEqual(none.json.repos, [])
+})
+
+test('ordinary turns are captured into the lineage store by raw event reference', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  const end1 = harness.sourceSession.events.find(item => item.type === 'turn/end' && item.data?.turn === 1)
+  const end2 = harness.sourceSession.events.find(item => item.type === 'turn/end' && item.data?.turn === 2)
+  harness.ctx.emit('session/event', harness.sourceSession, end1)
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1') !== undefined) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const first = harness.lineageStores.sessions.get('s1')
+  assert.ok(first)
+  assert.equal(first.headReplyId, 'lineage_s1_turn_1_reply')
+  assert.equal(first.nextSequence, 1)
+  assert.equal(first.cursorSeq, 7)
+
+  harness.ctx.emit('session/event', harness.sourceSession, end2)
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const second = harness.lineageStores.sessions.get('s1')
+  assert.equal(second.headReplyId, 'lineage_s1_turn_2_reply')
+  assert.equal(second.nextSequence, 2)
+  assert.equal(second.cursorSeq, 13)
+
+  const firstPrompt = harness.lineageStores.prompts.get('lineage_s1_turn_1_prompt')
+  const firstReply = harness.lineageStores.replies.get('lineage_s1_turn_1_reply')
+  const secondReply = harness.lineageStores.replies.get('lineage_s1_turn_2_reply')
+  assert.deepEqual(firstPrompt.source, { seq: 3, messageId: 'u1', turn: 1 })
+  assert.deepEqual(firstReply.source, { seq: 4, messageId: 'a1', turn: 1 })
+  assert.equal('text' in firstPrompt, false)
+  assert.equal('content' in firstReply, false)
+  const firstExchange = harness.lineageStores.exchanges.get('lineage_s1_turn_1_exchange')
+  const secondExchange = harness.lineageStores.exchanges.get('lineage_s1_turn_2_exchange')
+  assert.equal(firstExchange.parentReplyId, null)
+  assert.equal(secondExchange.parentReplyId, 'lineage_s1_turn_1_reply')
+  assert.equal(secondExchange.activePromptId, 'lineage_s1_turn_2_prompt')
+  assert.deepEqual(secondExchange.activeReplyByPrompt, {
+    'lineage_s1_turn_2_prompt': 'lineage_s1_turn_2_reply',
+  })
+  assert.equal(secondReply.exchangeId, 'lineage_s1_turn_2_exchange')
+})
+
+test('lineage captures a new edited reply version without copying content', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const state = await getState(harness, 's1')
+  assert.equal(state.status, 200)
+  const { lineageStores } = harness
+  const originalPromptId = 'lineage_s1_turn_2_prompt'
+  const originalReplyId = 'lineage_s1_turn_2_reply'
+  const originalReplies = [...lineageStores.replies.values()].filter(reply => (
+    reply.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(originalReplies.length, 1)
+  assert.equal(originalReplies[0].id, originalReplyId)
+  assert.equal(
+    [...lineageStores.links.values()].some(link => (
+      link.kind === 'branch1' && link.promptId === originalPromptId
+    )),
+    true,
+  )
+
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  const replies = [...lineageStores.replies.values()].filter(reply => (
+    reply.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(replies.length, 2)
+  const editedReply = replies.find(reply => reply.id !== originalReplyId)
+  assert.ok(editedReply)
+  assert.equal(editedReply.replyKind, 'edit')
+  assert.equal(editedReply.promptId, originalPromptId)
+  assert.equal('text' in editedReply, false)
+  assert.equal('content' in editedReply, false)
+  assert.equal(editedReply.source.messageId !== 'a2', true)
+  const exchange = lineageStores.exchanges.get('lineage_s1_turn_2_exchange')
+  assert.equal(exchange.activeReplyByPrompt[originalPromptId], editedReply.id)
+  assert.equal(lineageStores.sessions.get('s1').headReplyId, editedReply.id)
+})
+
+test('tree reads lineage content from raw events and keeps legacy branch ids actionable', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const initial = await getState(harness, 's1')
+  assert.equal(initial.status, 200)
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200)
+  const second = tree.json.records.find(record => (
+    record.branch1s.some(branch1 => branch1.fullText === 'second prompt')
+  ))
+  assert.ok(second)
+  assert.equal(second.active, true)
+  const original = second.branch1s[0].branch2s.find(branch2 => branch2.fullText === 'second answer')
+  const editedTree = second.branch1s[0].branch2s.find(branch2 => branch2.fullText === 'edited second answer')
+  assert.ok(original)
+  assert.ok(editedTree)
+  assert.equal(original.active, false)
+  assert.equal(editedTree.active, true)
+  assert.equal(tree.json.records.some(record => record.branch1s.some(branch1 => (
+    branch1.fullText === 'first prompt'
+  ))), true)
+
+  const switched = await post(harness, 'tree-select', {
+    sessionId: 's1',
+    branch2Id: original.id,
+  })
+  assert.equal(switched.status, 200)
+  const after = await post(harness, 'tree', { sessionId: 's1' })
+  const originalAfter = after.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.id === original.id)
+  assert.ok(originalAfter)
+  assert.equal(originalAfter.active, true)
+})
+
+test('repair-sessions explicitly maps the legacy branch tree into lineage references', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  assert.equal(harness.lineageStores.sessions.get('s1'), undefined)
+  const eventsBefore = harness.sourceSession.events.length
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200)
+  assert.equal(repaired.json.checked, 1)
+  assert.equal(repaired.json.repaired, 0)
+  assert.equal(repaired.json.lineageMapped, 1)
+  assert.equal(harness.sourceSession.events.length, eventsBefore)
+
+  const session = harness.lineageStores.sessions.get('s1')
+  assert.ok(session)
+  assert.ok(session.headReplyId)
+  assert.equal(session.nextSequence, 2)
+  const exchanges = [...harness.lineageStores.exchanges.values()]
+    .filter(exchange => exchange.sessionId === 's1')
+  const prompts = [...harness.lineageStores.prompts.values()]
+    .filter(prompt => prompt.sessionId === 's1')
+  const replies = [...harness.lineageStores.replies.values()]
+    .filter(reply => reply.sessionId === 's1')
+  assert.equal(exchanges.length, 2)
+  assert.equal(prompts.length, 2)
+  assert.equal(replies.length, 2)
+  assert.equal(prompts.some(prompt => 'text' in prompt || 'content' in prompt), false)
+  assert.equal(replies.some(reply => 'text' in reply || 'content' in reply), false)
+  assert.equal([...harness.lineageStores.links.values()].some(link => link.kind === 'branch1'), true)
+  assert.equal([...harness.lineageStores.links.values()].some(link => link.kind === 'branch2'), true)
+  const headReply = replies.find(reply => reply.id === session.headReplyId)
+  assert.ok(headReply)
+  assert.equal(headReply.source.messageId, 'a2')
+})
+
+test('repair-sessions falls back to content anchors for legacy versions with no raw event', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const record = [...harness.records.values()].find(candidate => (
+    candidate.sessionId === 's1' && candidate.branch1s.some(branch1 => branch1.messageId === 'u2')
+  ))
+  assert.ok(record)
+  const withOrphan = structuredClone(record)
+  withOrphan.branch1s.push({
+    id: 'branch1-anchor-fixture',
+    text: 'orphan question',
+    createdAt: Date.now(),
+    messageId: 'u-anchor-fixture',
+    activeBranch2Id: 'branch2-anchor-fixture',
+    branch2s: [{
+      id: 'branch2-anchor-fixture',
+      kind: 'edit',
+      text: 'orphan answer',
+      content: [{ type: 'text', text: 'orphan answer' }],
+      createdAt: Date.now(),
+      messageId: 'a-anchor-fixture',
+    }],
+  })
+  harness.records.set(record.id, parseExchangeRecord(withOrphan))
+  const eventsBefore = harness.sourceSession.events.length
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200)
+  assert.equal(repaired.json.lineageMapped, 1)
+
+  const anchors = harness.sourceSession.events.filter(event => (
+    event.type === LINEAGE_CONTENT_RECORD_TYPE
+  ))
+  assert.equal(anchors.length, 2)
+  assert.equal(harness.sourceSession.events.length, eventsBefore + 2)
+  const parsedAnchors = anchors.map(event => parseLineageContentAnchor(event.data))
+  assert.ok(parsedAnchors.some(anchor => anchor.role === 'user' && anchor.messageId === 'u-anchor-fixture'))
+  assert.ok(parsedAnchors.some(anchor => anchor.role === 'assistant' && anchor.messageId === 'a-anchor-fixture'))
+  assert.equal(anchors.every(event => event.ignorable === true && event.surfaceOp === undefined), true)
+
+  const prompt = [...harness.lineageStores.prompts.values()].find(item => (
+    item.sessionId === 's1' && item.source.messageId === 'u-anchor-fixture'
+  ))
+  const reply = [...harness.lineageStores.replies.values()].find(item => (
+    item.sessionId === 's1' && item.source.messageId === 'a-anchor-fixture'
+  ))
+  assert.ok(prompt)
+  assert.ok(reply)
+  assert.equal('text' in prompt, false)
+  assert.equal('content' in prompt, false)
+  assert.equal('text' in reply, false)
+  assert.equal('content' in reply, false)
+  const userAnchor = parsedAnchors.find(anchor => anchor.role === 'user' && anchor.messageId === 'u-anchor-fixture')
+  const assistantAnchor = parsedAnchors.find(anchor => anchor.role === 'assistant' && anchor.messageId === 'a-anchor-fixture')
+  assert.equal(prompt.source.seq, anchors.find(event => event.data.messageId === 'u-anchor-fixture').seq)
+  assert.equal(reply.source.seq, anchors.find(event => event.data.messageId === 'a-anchor-fixture').seq)
+  assert.equal(userAnchor.content.filter(block => block.type === 'text').map(block => block.text).join(''), 'orphan question')
+  assert.equal(assistantAnchor.content.filter(block => block.type === 'text').map(block => block.text).join(''), 'orphan answer')
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200)
+  const orphanPrompt = tree.json.records
+    .flatMap(item => item.branch1s)
+    .find(branch1 => branch1.fullText === 'orphan question')
+  assert.ok(orphanPrompt)
+  assert.equal(orphanPrompt.branch2s.some(branch2 => branch2.fullText === 'orphan answer'), true)
+})
+
+test('tree annotation and visibility changes are mirrored into lineage metadata', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  const before = await post(harness, 'tree', { sessionId: 's1' })
+  const secondRecord = before.json.records.find(record => (
+    record.branch1s.some(branch1 => branch1.fullText === 'second prompt')
+  ))
+  const branch1 = secondRecord.branch1s.find(item => item.fullText === 'second prompt')
+  const original = branch1.branch2s.find(item => item.fullText === 'second answer')
+  assert.ok(original)
+
+  const hidden = await post(harness, 'tree-visibility', {
+    sessionId: 's1',
+    branch2Id: original.id,
+    hidden: true,
+  })
+  assert.equal(hidden.status, 200)
+  const annotated = await post(harness, 'tree-annotate', {
+    sessionId: 's1',
+    branch1Id: branch1.id,
+    branch2Id: original.id,
+    name: 'kept reply',
+    note: 'hidden but retained',
+  })
+  assert.equal(annotated.status, 200)
+  const after = await post(harness, 'tree', { sessionId: 's1' })
+  const updated = after.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(item => item.branch2s)
+    .find(item => item.id === original.id)
+  assert.ok(updated)
+  assert.equal(updated.hidden, true)
+  assert.equal(updated.name, 'kept reply')
+  assert.equal(updated.note, 'hidden but retained')
+  const link = [...harness.lineageStores.links.values()].find(candidate => (
+    candidate.kind === 'branch2' && candidate.legacyId === original.id
+  ))
+  assert.ok(link)
+  const reply = harness.lineageStores.replies.get(link.replyId)
+  assert.equal(reply.hidden, true)
+  assert.equal(reply.name, 'kept reply')
+  assert.equal(reply.note, 'hidden but retained')
+})
+
+test('deleting a replied version removes its lineage node and keeps the surviving version', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited second answer',
+  })
+  assert.equal(edited.status, 200)
+  const before = await post(harness, 'tree', { sessionId: 's1' })
+  const secondRecord = before.json.records.find(record => (
+    record.branch1s.some(branch1 => branch1.fullText === 'second prompt')
+  ))
+  const branch1 = secondRecord.branch1s.find(item => item.fullText === 'second prompt')
+  const original = branch1.branch2s.find(item => item.fullText === 'second answer')
+  const editedReply = branch1.branch2s.find(item => item.fullText === 'edited second answer')
+  assert.ok(original)
+  assert.ok(editedReply)
+
+  const removed = await post(harness, 'tree-delete', {
+    sessionId: 's1',
+    branch2Id: original.id,
+    mode: 'only',
+  })
+  assert.equal(removed.status, 200)
+  const after = await post(harness, 'tree', { sessionId: 's1' })
+  const remaining = after.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(item => item.branch2s)
+  assert.equal(remaining.some(item => item.id === original.id), false)
+  assert.equal(remaining.some(item => item.id === editedReply.id), true)
+  const links = [...harness.lineageStores.links.values()]
+  assert.equal(links.some(link => link.kind === 'branch2' && link.legacyId === original.id), false)
+  assert.equal(links.some(link => link.kind === 'branch2' && link.legacyId === editedReply.id), true)
+  const replies = [...harness.lineageStores.replies.values()]
+    .filter(reply => reply.sessionId === 's1')
+  assert.equal(replies.some(reply => reply.replyKind === 'edit'), true)
+  assert.equal(replies.some(reply => reply.source.messageId === 'a2' && reply.replyKind === 'original'), false)
+})
+
+test('deleting a turn reattaches its child and removes the deleted lineage exchange', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const removed = await post(harness, 'delete', {
+    sessionId: 's1',
+    turn: 1,
+    mode: 'only',
+  })
+  assert.equal(removed.status, 200)
+  const lineageState = harness.lineageStores.sessions.get('s1')
+  const exchanges = [...harness.lineageStores.exchanges.values()]
+    .filter(exchange => exchange.sessionId === 's1')
+  const prompts = [...harness.lineageStores.prompts.values()]
+    .filter(prompt => prompt.sessionId === 's1')
+  const replies = [...harness.lineageStores.replies.values()]
+    .filter(reply => reply.sessionId === 's1')
+  assert.equal(exchanges.length, 1)
+  assert.equal(prompts.length, 1)
+  assert.equal(replies.length, 1)
+  assert.equal(prompts[0].source.messageId, 'u2')
+  assert.equal(replies[0].source.messageId, 'a2')
+  assert.equal(exchanges[0].parentReplyId, null)
+  assert.equal(lineageState.headReplyId, replies[0].id)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.json.records.length, 1)
+  assert.equal(tree.json.records[0].branch1s.some(branch1 => branch1.fullText === 'first prompt'), false)
+  assert.equal(tree.json.records[0].branch1s.some(branch1 => branch1.fullText === 'second prompt'), true)
+})
+
+test('deleting a turn rehomes surviving prompt versions into the reattached child', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u1',
+    text: 'edited first prompt',
+  })
+  assert.equal(edited.status, 200)
+  const editedPromptId = Object.entries(edited.json.state.messages).find(([, message]) => (
+    message.role === 'user' && message.text === 'edited first prompt'
+  ))?.[0]
+  assert.ok(editedPromptId)
+  const switched = await post(harness, 'branch1', {
+    sessionId: 's1',
+    messageId: editedPromptId,
+    index: 1,
+  })
+  assert.equal(switched.status, 200, switched.body)
+  const firstPrompt = Object.values(switched.json.state.messages).find(message => (
+    message.role === 'user' && message.text === 'first prompt'
+  ))
+  assert.ok(firstPrompt)
+
+  const removed = await post(harness, 'delete', {
+    sessionId: 's1',
+    turn: firstPrompt.turn,
+    mode: 'only',
+  })
+  assert.equal(removed.status, 200)
+  assert.equal(removed.json.merged, true)
+  assert.equal(removed.json.reparented, true)
+  const exchanges = [...harness.lineageStores.exchanges.values()]
+    .filter(exchange => exchange.sessionId === 's1')
+  const prompts = [...harness.lineageStores.prompts.values()]
+    .filter(prompt => prompt.sessionId === 's1')
+  assert.equal(exchanges.length, 1)
+  assert.equal(prompts.length, 2)
+  const survivingLink = [...harness.lineageStores.links.values()].find(link => (
+    link.kind === 'branch1'
+    && lineageBranchContent(harness, 'branch1', link.legacyId)?.text === 'edited first prompt'
+  ))
+  assert.ok(survivingLink)
+  const editedPrompt = prompts.find(prompt => prompt.id === survivingLink.promptId)
+  assert.ok(editedPrompt)
+  assert.equal(editedPrompt.exchangeId, exchanges[0].id)
+  assert.equal(survivingLink.exchangeId, exchanges[0].id)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.json.records.length, 1)
+  const texts = tree.json.records[0].branch1s.map(branch1 => branch1.fullText)
+  assert.equal(texts.includes('edited first prompt'), true)
+  assert.equal(texts.includes('second prompt'), true)
+})
+
+test('lineage captures a completed continuation as a new reply version', async () => {
+  const harness = createHarness({
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200, JSON.stringify(started.json))
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a2.text, 'second answer continued')
+  const replies = [...harness.lineageStores.replies.values()].filter(reply => (
+    reply.sessionId === 's1' && reply.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(replies.length, 2)
+  const continued = replies.find(reply => reply.replyKind === 'continue')
+  assert.ok(continued)
+  assert.equal(continued.source.messageId, 'a2')
+  const continuedSource = harness.sourceSession.events.find(event => event.seq === continued.source.seq)
+  assert.ok(continuedSource)
+  const continuedContent = continuedSource.type === 'assistant/message'
+    ? continuedSource.data.message.content
+    : parseLineageContentAnchor(continuedSource.data).content
+  assert.equal(continuedContent
+    .filter(block => block.type === 'text')
+    .map(block => block.text)
+    .join(''), 'second answer continued')
+  const original = replies.find(reply => reply.replyKind === 'original')
+  assert.ok(original)
+  assert.notEqual(original.source.messageId, 'a2')
+  assert.equal(harness.sourceSession.events.some(event => (
+    event.type === LINEAGE_CONTENT_RECORD_TYPE
+    && event.data?.role === 'assistant'
+    && event.data?.messageId === original.source.messageId
+  )), true)
+  const originalSource = harness.sourceSession.events.find(event => event.seq === original.source.seq)
+  assert.ok(originalSource)
+  const originalContent = originalSource.type === 'assistant/message'
+    ? originalSource.data.message.content
+    : parseLineageContentAnchor(originalSource.data).content
+  assert.equal(originalContent
+    .filter(block => block.type === 'text')
+    .map(block => block.text)
+    .join(''), 'second answer')
+  const exchange = harness.lineageStores.exchanges.get('lineage_s1_turn_2_exchange')
+  assert.equal(exchange.activeReplyByPrompt['lineage_s1_turn_2_prompt'], continued.id)
+  assert.equal(harness.lineageStores.sessions.get('s1').headReplyId, continued.id)
+})
+
+test('a legacy session keeps its branch bodies in the legacy table and creates no lineage', async () => {
+  const harness = createHarness()
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const view = await getState(harness, 's1')
+  assert.equal(view.status, 200)
+  assert.equal(harness.lineageStores.sessions.get('s1'), undefined)
+  assert.deepEqual(
+    [...harness.records.values()]
+      .filter(record => record.sessionId === 's1')
+      .map(record => record.branch1s.map(branch1 => branch1.text)),
+    [['first prompt'], ['second prompt']],
+  )
+  const records = [...harness.records.values()].filter(record => record.sessionId === 's1')
+  assert.equal(records.flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .some(branch2 => branch2.text === 'first answer'), true)
+  const messages = Object.values(view.json.messages)
+  assert.equal(messages.some(message => message.text === 'first prompt'), true)
+  assert.equal(messages.some(message => message.text === 'first answer'), true)
+
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited after compaction',
+  })
+  assert.equal(edited.status, 200)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .some(branch2 => branch2.fullText === 'edited after compaction'), true)
+})
+
+test('a v2 session edits through lineage and never writes the legacy exchange table', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const initial = await getState(harness, 's1')
+  assert.equal(initial.status, 200)
+  assert.equal(harness.records.has('s1:3'), false)
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  assert.ok(harness.lineageStores.sessions.get('s1'))
+
+  const before = await post(harness, 'tree', { sessionId: 's1' })
+  const originalId = before.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.fullText === 'second answer')?.id
+  assert.ok(originalId)
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited through lineage',
+  })
+  assert.equal(edited.status, 200)
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const replies = [...harness.lineageStores.replies.values()].filter(reply => (
+    reply.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(replies.some(reply => reply.replyKind === 'edit'), true)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200)
+  assert.equal(tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .some(branch2 => branch2.fullText === 'edited through lineage'), true)
+
+  const switched = await post(harness, 'tree-select', {
+    sessionId: 's1',
+    branch2Id: originalId,
+  })
+  assert.equal(switched.status, 200)
+  assert.equal(switched.json.state.messages.a2.text, 'second answer')
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+})
+
+test('a v2 session hides and switches versions without the legacy exchange row', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited before hiding',
+  })
+  assert.equal(edited.status, 200)
+  const hideTurn = Object.values(edited.json.state.messages)
+    .find(message => message.role === 'user' && message.text === 'second prompt')?.turn
+  assert.ok(Number.isInteger(hideTurn))
+  const hidden = await post(harness, 'visibility', {
+    sessionId: 's1',
+    turn: hideTurn,
+    hidden: true,
+  })
+  assert.equal(hidden.status, 200, hidden.body)
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const replies = [...harness.lineageStores.replies.values()].filter(reply => (
+    reply.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(replies.find(reply => reply.replyKind === 'edit')?.hidden, true)
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  const originalId = tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.fullText === 'second answer')?.id
+  assert.ok(originalId)
+  const restored = await post(harness, 'tree-select', {
+    sessionId: 's1',
+    branch2Id: originalId,
+  })
+  assert.equal(restored.status, 200)
+  assert.equal(restored.json.state.messages.a2.hidden, false)
+  assert.equal(restored.json.state.messages.a2.text, 'second answer')
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+})
+
+test('a v2 session stores annotations in lineage without a legacy exchange row', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  const target = tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s.map(branch2 => ({ branch1, branch2 })))
+    .find(entry => entry.branch2.fullText === 'second answer')
+  assert.ok(target)
+  const annotated = await post(harness, 'tree-annotate', {
+    sessionId: 's1',
+    branch1Id: target.branch1.id,
+    branch2Id: target.branch2.id,
+    name: 'second variant',
+    note: 'new logic note',
+  })
+  assert.equal(annotated.status, 200)
+  assert.equal(annotated.json.changed, true)
+  const linked = harness.lineageStores.links.get(`s1:branch2:${target.branch2.id}`)
+    ?? [...harness.lineageStores.links.values()].find(link => (
+      link.kind === 'branch2' && link.legacyId === target.branch2.id
+    ))
+  assert.ok(linked)
+  const reply = harness.lineageStores.replies.get(linked.replyId)
+  assert.equal(reply.name, 'second variant')
+  assert.equal(reply.note, 'new logic note')
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+})
+
+test('a v2 session deletes a reply version without creating a legacy exchange row', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited then deleted',
+  })
+  assert.equal(edited.status, 200)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  const editedReply = tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.fullText === 'edited then deleted')
+  assert.ok(editedReply)
+  const removed = await post(harness, 'tree-delete', {
+    sessionId: 's1',
+    branch2Id: editedReply.id,
+    mode: 'only',
+  })
+  assert.equal(removed.status, 200, removed.body)
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const replies = [...harness.lineageStores.replies.values()].filter(reply => (
+    reply.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(replies.length, 1)
+  assert.equal(replies[0].replyKind, 'original')
+  const after = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(after.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .some(branch2 => branch2.fullText === 'second answer'), true)
+})
+
+test('a v2 session continues a reply without creating a legacy exchange row', async () => {
+  const harness = createHarness({
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200, started.body)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a2.text, 'second answer continued')
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const replies = [...harness.lineageStores.replies.values()].filter(reply => (
+    reply.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(replies.length, 2)
+  assert.equal(replies.some(reply => reply.replyKind === 'continue'), true)
+  assert.equal(harness.sourceSession.events.some(event => (
+    event.type === LINEAGE_CONTENT_RECORD_TYPE
+  )), true)
+})
+
+test('a v2 session regenerates a reply without creating a legacy exchange row', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200, started.body)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  const messages = Object.values(finished.json.messages)
+  const prompt = messages.find(message => message.role === 'user' && message.text === 'second prompt')
+  assert.ok(prompt)
+  const reply = messages.find(message => (
+    message.role === 'assistant' && message.turn === prompt.turn
+  ))
+  assert.equal(reply?.text, 'regenerated answer')
+  assert.equal(reply?.branchKind, 'regenerate')
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const replies = [...harness.lineageStores.replies.values()].filter(reply => (
+    reply.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(replies.length, 2)
+  assert.equal(replies.some(reply => reply.replyKind === 'regenerate'), true)
+})
+
+test('a v2 session uses native regeneration without creating a legacy exchange row', async () => {
+  const harness = createHarness({ native: true })
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200, started.body)
+  assert.equal(started.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const replies = [...harness.lineageStores.replies.values()].filter(reply => (
+    reply.sessionId === 's1' && reply.kind === 'reply'
+  ))
+  assert.equal(replies.some(reply => reply.replyKind === 'regenerate'), true)
+  assert.equal([...harness.lineageStores.exchanges.values()].filter(exchange => (
+    exchange.sessionId === 's1'
+  )).length, 2)
+  assert.equal(Object.values(finished.json.messages).some(message => (
+    message.role === 'assistant' && message.branch2?.total === 2
+  )), true)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const regenerated = tree.json.records.find(record => (
+    record.branch1s.some(branch1 => branch1.branch2s.some(reply => reply.kind === 'regenerate'))
+  ))
+  assert.ok(regenerated)
+  assert.equal(regenerated.turn, 2)
+})
+
+test('tree drops legacy steer roots whose reply precedes their prompt in the same turn', async () => {
+  const harness = createHarness({
+    native: true,
+    nativeSteer: { text: 'interjection text', answer: 'interjected answer' },
+  })
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200, started.body)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+
+  const events = harness.sourceSession.events
+  const index = indexEvents(events)
+  const steer = events.find(event => (
+    event.type === 'user/message'
+    && event.data?.content?.some(block => block?.type === 'text' && block.text === 'interjection text')
+  ))
+  assert.ok(steer)
+  const steerTurn = index.turnOf.get(steer.seq)
+  const previousAssistant = events.filter(event => (
+    event.type === 'assistant/message'
+    && event.seq < steer.seq
+    && index.turnOf.get(event.seq) === steerTurn
+  )).at(-1)
+  assert.ok(previousAssistant)
+
+  const now = Date.now()
+  const exchangeId = 'lineage_s1_invalid_steer_root'
+  const promptId = `${exchangeId}_prompt`
+  const replyId = `${exchangeId}_reply`
+  const tables = harness.lineageStores
+  tables.exchanges.set(exchangeId, {
+    version: 1,
+    id: exchangeId,
+    sessionId: 's1',
+    sequence: 1000,
+    parentReplyId: null,
+    activePromptId: promptId,
+    activeReplyByPrompt: { [promptId]: replyId },
+    createdAt: now,
+    updatedAt: now,
+  })
+  tables.prompts.set(promptId, {
+    version: 1,
+    id: promptId,
+    sessionId: 's1',
+    kind: 'prompt',
+    exchangeId,
+    order: 0,
+    createdAt: now,
+    source: { seq: steer.seq, messageId: steer.data.id, turn: steerTurn },
+  })
+  tables.replies.set(replyId, {
+    version: 1,
+    id: replyId,
+    sessionId: 's1',
+    kind: 'reply',
+    exchangeId,
+    promptId,
+    order: 0,
+    replyKind: 'unfinished',
+    createdAt: now,
+    source: {
+      seq: previousAssistant.seq,
+      messageId: previousAssistant.data.message.id,
+      turn: steerTurn,
+    },
+    unfinished: true,
+  })
+
+  const tree = await post(harness, 'tree', { sessionId: 's1', share: true })
+  assert.equal(tree.status, 200, tree.body)
+  assert.equal(tree.json.records.some(record => record.id === exchangeId), false)
+  assert.equal(tree.json.roots.includes(exchangeId), false)
+  assert.equal(JSON.stringify(tree.json.historicalShareMessages ?? []).includes('interjection text'), false)
+  assert.equal(tree.json.records.some(record => record.branch1s.some(branch1 => (
+    branch1.branch2s.some(reply => reply.fullText?.includes('interjected answer'))
+  ))), true)
+  const exported = await post(harness, 'export-versions', {})
+  assert.equal(exported.status, 200, exported.body)
+  assert.equal(exported.json.exported.length, 2)
+  assert.equal(harness.createdSessions.length, 2)
+  for (const request of harness.createdSessions) {
+    const session = harness.sessions.get(request.sessionId)
+    const firstUser = session.events.find(event => event.type === 'user/message')
+    const firstUserText = Array.isArray(firstUser?.data?.content)
+      ? firstUser.data.content.filter(block => block?.type === 'text').map(block => block.text).join('')
+      : ''
+    assert.notEqual(firstUserText, 'interjection text')
+  }
+  assert.equal(tables.exchanges.has(exchangeId), true)
+})
+
+test('a v2 session keeps a native prompt edit as a branch version', async () => {
+  const harness = createHarness({ native: true })
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const started = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u2',
+    text: 'edited native prompt',
+    regenerate: true,
+  })
+  assert.equal(started.status, 200, started.body)
+  assert.equal(started.json.kind, 'branch1')
+  assert.equal(started.json.total, 2)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  const editedUser = Object.values(finished.json.messages).find(message => (
+    message.role === 'user' && message.text === 'edited native prompt'
+  ))
+  assert.ok(editedUser)
+  assert.equal(editedUser.branch1?.total, 2)
+  assert.equal([...harness.lineageStores.exchanges.values()].filter(exchange => (
+    exchange.sessionId === 's1'
+  )).length, 2)
+  assert.equal([...harness.lineageStores.prompts.values()].filter(prompt => (
+    prompt.sessionId === 's1'
+  )).length, 3)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const edited = tree.json.records.find(record => (
+    record.branch1s.some(branch1 => branch1.fullText === 'edited native prompt')
+  ))
+  assert.ok(edited)
+  assert.equal(edited.turn, 2)
+})
+
+test('a v2 continuation without overwrite puts the new version after the original', async () => {
+  const harness = createHarness({
+    productionBackend: true,
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const before = await getState(harness, 's1')
+  assert.deepEqual(before.json.messages.a1.branch2, { index: 1, total: 1 })
+  const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a1' })
+  assert.equal(started.status, 200, started.body)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a1.text, 'first answer continued')
+  assert.deepEqual(finished.json.messages.a1.branch2, { index: 2, total: 2 })
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const turn = tree.json.records.find(record => record.turn === 1)
+  assert.ok(turn)
+  assert.deepEqual(
+    turn.branch1s[0].branch2s.map(reply => reply.kind),
+    ['original', 'continue'],
+  )
+
+  const back = await post(harness, 'branch2', { sessionId: 's1', messageId: 'a1', index: 1 })
+  assert.equal(back.status, 200, back.body)
+  assert.equal(Object.values(back.json.state.messages).some(message => (
+    message.role === 'assistant' && message.text === 'first answer'
+  )), true)
+})
+
+test('a v2 model edit without overwrite inserts the new version after the edited one', async () => {
+  const harness = createHarness({ productionBackend: true })
+  await getState(harness, 's1')
+  const firstEdit = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a1',
+    text: 'first rewrite',
+  })
+  assert.equal(firstEdit.status, 200, firstEdit.body)
+  const firstMessageId = Object.entries(firstEdit.json.state.messages)
+    .find(([, message]) => message.role === 'assistant' && message.text === 'first rewrite')?.[0]
+  assert.ok(firstMessageId)
+  const back = await post(harness, 'branch2', {
+    sessionId: 's1',
+    messageId: firstMessageId,
+    index: 1,
+  })
+  assert.equal(back.status, 200, back.body)
+  const originalMessageId = Object.entries(back.json.state.messages)
+    .find(([, message]) => message.role === 'assistant' && message.text === 'first answer')?.[0]
+  assert.ok(originalMessageId)
+
+  const secondEdit = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: originalMessageId,
+    text: 'second rewrite',
+  })
+  assert.equal(secondEdit.status, 200, secondEdit.body)
+  assert.equal(secondEdit.json.index, 2)
+  assert.equal(secondEdit.json.total, 3)
+  const secondMessage = Object.values(secondEdit.json.state.messages)
+    .find(message => message.role === 'assistant' && message.text === 'second rewrite')
+  assert.ok(secondMessage)
+  assert.deepEqual(secondMessage.branch2, { index: 2, total: 3 })
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const turn = tree.json.records.find(record => record.turn === 1)
+  assert.ok(turn)
+  assert.deepEqual(
+    turn.branch1s[0].branch2s.map(reply => reply.kind),
+    ['original', 'edit', 'edit'],
+  )
+  assert.equal(turn.branch1s[0].branch2s[1].fullText, 'second rewrite')
+  assert.equal(turn.branch1s[0].branch2s[2].fullText, 'first rewrite')
+})
+
+test('host-emitted prompt-version replays do not create extra lineage exchanges', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u2',
+    text: 'host-emitted edited prompt',
+  })
+  assert.equal(edited.status, 200, edited.body)
+  const replayEnds = harness.sourceSession.events.filter(item => (
+    item.type === 'turn/end' && Number.isInteger(item.data?.turn) && item.data.turn > 2
+  ))
+  assert.equal(replayEnds.length > 0, true)
+  for (const end of replayEnds) {
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal([...harness.lineageStores.exchanges.values()].filter(exchange => (
+    exchange.sessionId === 's1'
+  )).length, 2)
+  assert.equal([...harness.lineageStores.prompts.values()].filter(prompt => (
+    prompt.sessionId === 's1'
+  )).length, 3)
+  const state = await getState(harness, 's1')
+  assert.equal(Object.values(state.json.messages).some(message => (
+    message.role === 'user'
+    && message.text === 'host-emitted edited prompt'
+    && message.branch1?.total === 2
+  )), true)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const turn = tree.json.records.find(record => record.branch1s?.some(branch1 => (
+    branch1.fullText === 'host-emitted edited prompt'
+  )))
+  assert.ok(turn)
+  assert.equal(turn.branch1s.length, 2)
+})
+
+test('a new session is tagged v2 and initializes its lineage from the surface', async () => {
+  const harness = createHarness({ productionBackend: true })
+  const view = await getState(harness, 's1')
+  assert.equal(view.status, 200)
+  assert.equal(harness.lineageStores.modes.get('s1')?.mode, 'v2')
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  assert.ok(harness.lineageStores.sessions.get('s1'))
+  assert.equal(Object.values(view.json.messages).some(message => message.text === 'first prompt'), true)
+})
+
+test('a new session is tagged v2 and captured from completed raw turns', async () => {
+  const harness = createHarness({ productionBackend: true })
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  assert.equal(harness.lineageStores.modes.get('s1')?.mode, 'v2')
+  assert.equal(harness.lineageStores.sessions.get('s1')?.nextSequence, 2)
+  assert.equal(harness.lineageStores.replies.get('lineage_s1_turn_2_reply')?.source.messageId, 'a2')
+})
+
+test('a production session ignores an old legacy tag and uses v2', async () => {
+  const harness = createHarness({ productionBackend: true })
+  harness.lineageStores.modes.set('s1', {
+    version: 1,
+    sessionId: 's1',
+    mode: 'legacy',
+    taggedAt: Date.now(),
+  })
+  const view = await getState(harness, 's1')
+  assert.equal(view.status, 200)
+  assert.equal(harness.lineageStores.modes.get('s1')?.mode, 'v2')
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  assert.ok(harness.lineageStores.sessions.get('s1'))
+})
+
+test('explicit repair migrates an old branch tree into a production v2 session', async () => {
+  const legacy = createHarness()
+  await getState(legacy, 's1')
+  const edited = await post(legacy, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'migrated extra answer',
+  })
+  assert.equal(edited.status, 200)
+  const oldRows = [...legacy.records.entries()].map(([key, record]) => [
+    key,
+    structuredClone(record),
+  ])
+
+  const harness = createHarness({
+    productionBackend: true,
+    events: structuredClone(legacy.sourceSession.events),
+  })
+  for (const [key, record] of oldRows) harness.records.set(key, record)
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, repaired.body)
+  assert.equal(repaired.json.lineageMapped, 1)
+  assert.equal(harness.lineageStores.modes.get('s1')?.mode, 'v2')
+  assert.ok(harness.lineageStores.modes.get('s1')?.legacyMigratedAt)
+  const compacted = [...harness.records.values()].filter(record => record.sessionId === 's1')
+  assert.equal(compacted.length > 0, true)
+  assert.equal(compacted.flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .some(branch2 => branch2.text !== '' || branch2.content !== undefined), false)
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  assert.equal(tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .some(branch2 => branch2.fullText === 'migrated extra answer'), true)
+
+  const again = await post(harness, 'repair-sessions', {})
+  assert.equal(again.status, 200, again.body)
+  assert.equal(again.json.checked, 0)
+})
+
+test('explicit repair migrates production v4 branch records', async () => {
+  const legacy = createHarness()
+  await getState(legacy, 's1')
+  const edited = await post(legacy, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'v4 migrated extra answer',
+  })
+  assert.equal(edited.status, 200)
+  const oldRows = [...legacy.records.entries()].map(([key, record]) => {
+    const downgraded = structuredClone(record)
+    downgraded.version = 4
+    delete downgraded.hiddenPairs
+    return [key, downgraded]
+  })
+
+  const harness = createHarness({
+    productionBackend: true,
+    events: structuredClone(legacy.sourceSession.events),
+  })
+  for (const [key, record] of oldRows) harness.records.set(key, record)
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, repaired.body)
+  assert.equal(repaired.json.lineageMapped, 1)
+  assert.equal(harness.lineageStores.modes.get('s1')?.mode, 'v2')
+  assert.ok(harness.lineageStores.modes.get('s1')?.legacyMigratedAt)
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  assert.equal(tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .some(branch2 => branch2.fullText === 'v4 migrated extra answer'), true)
+})
+
+test('explicit repair migrates a production v1 exchange', async () => {
+  const harness = createHarness({ productionBackend: true })
+  const legacy = {
+    version: 1,
+    id: 's1:9',
+    sessionId: 's1',
+    turn: 2,
+    createdAt: 10,
+    updatedAt: 10,
+    userSeq: 9,
+    userMessageId: 'u2',
+    assistantSeq: 10,
+    assistantMessageId: 'a2',
+    activeBranch1Id: 'legacy-b1',
+    branch1s: [{
+      id: 'legacy-b1',
+      text: 'v1 second prompt',
+      createdAt: 10,
+      activeBranch2Id: 'legacy-b2',
+      branch2s: [{ id: 'legacy-b2', kind: 'original', text: 'v1 second answer', createdAt: 10 }],
+    }],
+  }
+  harness.records.set(legacy.id, legacy)
+
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, repaired.body)
+  assert.equal(repaired.json.lineageMapped, 1)
+  assert.equal(harness.lineageStores.modes.get('s1')?.mode, 'v2')
+  assert.ok(harness.lineageStores.modes.get('s1')?.legacyMigratedAt)
+  assert.ok(harness.lineageStores.sessions.get('s1'))
+  assert.equal([...harness.lineageStores.links.values()].some(link => (
+    link.kind === 'branch1' && link.legacyId === 'legacy-b1'
+  )), true)
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const branches = tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+  assert.equal(branches.some(branch2 => branch2.fullText === 'second answer'), true)
+})
+
+test('explicit repair keeps legacy prompt versions that share one reply', async () => {
+  const legacy = createHarness()
+  await getState(legacy, 's1')
+  const oldRows = [...legacy.records.entries()].map(([key, record]) => [
+    key,
+    structuredClone(record),
+  ])
+  const original = oldRows.find(([, record]) => record.userSeq === 9)?.[1]
+  assert.ok(original)
+  assert.notEqual(original.parentBranch2Id, null)
+  const duplicate = structuredClone(original)
+  duplicate.id = 's1:109'
+  duplicate.userSeq = 109
+  duplicate.userMessageId = 'u-dup'
+  duplicate.createdAt = original.createdAt + 1000
+  duplicate.updatedAt = duplicate.createdAt
+  duplicate.parentBranch2Id = null
+  duplicate.activeBranch1Id = 'dup-branch1'
+  duplicate.branch1s = [{
+    id: 'dup-branch1',
+    text: 'duplicate second prompt',
+    createdAt: duplicate.createdAt,
+    messageId: 'u-dup',
+    activeBranch2Id: 'dup-branch2',
+    branch2s: [{
+      id: 'dup-branch2',
+      kind: 'copy',
+      text: 'second answer',
+      content: [{ type: 'text', text: 'second answer' }],
+      createdAt: duplicate.createdAt,
+      messageId: 'a2',
+    }],
+  }]
+  duplicate.hiddenPairs = []
+
+  const harness = createHarness({
+    productionBackend: true,
+    events: structuredClone(legacy.sourceSession.events),
+  })
+  for (const [key, record] of oldRows) {
+    if (record.userSeq !== 9) harness.records.set(key, record)
+  }
+  harness.records.set(duplicate.id, parseExchangeRecord(duplicate))
+  for (const [key, record] of oldRows) {
+    if (record.userSeq === 9) harness.records.set(key, record)
+  }
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, repaired.body)
+  assert.equal(repaired.json.lineageMapped, 1)
+  assert.equal(repaired.json.skipped, 0)
+
+  const exchanges = [...harness.lineageStores.exchanges.values()].filter(exchange => (
+    exchange.sessionId === 's1'
+  ))
+  const prompts = [...harness.lineageStores.prompts.values()].filter(prompt => (
+    prompt.sessionId === 's1'
+  ))
+  const replies = [...harness.lineageStores.replies.values()].filter(reply => (
+    reply.sessionId === 's1'
+  ))
+  assert.equal(exchanges.length, 2)
+  assert.equal(prompts.length, 3)
+  assert.equal(replies.length, 3)
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const second = tree.json.records.find(record => (
+    record.branch1s.some(branch1 => branch1.fullText === 'duplicate second prompt')
+  ))
+  assert.ok(second)
+  assert.equal(second.branch1s.length, 2)
+  assert.equal(second.branch1s.some(branch1 => branch1.fullText === 'second prompt'), true)
+  assert.notEqual(second.parentBranch2Id, null)
+})
+
+test('repair-sessions ignores deleted legacy sessions without stored logs', async () => {
+  const harness = createHarness({
+    productionBackend: true,
+    sessionPersistence: {
+      async stat(id) {
+        return id === 's1' ? { header: makeHeader('s1') } : undefined
+      },
+    },
+  })
+  harness.records.set('ghost:1', { id: 'ghost:1', sessionId: 'ghost' })
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, repaired.body)
+  assert.equal(repaired.json.checked, 0)
+  assert.equal(repaired.json.skipped, 0)
+  assert.equal(repaired.json.lineageMapped, 0)
+})
+
+test('explicit repair hands an old tree to v2 without later legacy-table writes', async () => {
+  const harness = createHarness()
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'old-tree edited answer',
+  })
+  assert.equal(edited.status, 200)
+  const repaired = await post(harness, 'repair-sessions', {})
+  assert.equal(repaired.status, 200, repaired.body)
+  assert.equal(repaired.json.lineageMapped, 1)
+  assert.equal(harness.lineageStores.modes.get('s1')?.mode, 'v2')
+  const legacyRecords = [...harness.records.values()].filter(record => record.sessionId === 's1')
+  assert.equal(legacyRecords.length, 2)
+  assert.equal(legacyRecords.flatMap(record => record.branch1s).some(branch1 => branch1.text !== ''), false)
+  assert.equal(legacyRecords.flatMap(record => record.branch1s).some(branch1 => (
+    Array.isArray(branch1.attachments)
+  )), false)
+  assert.equal(legacyRecords
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .some(branch2 => branch2.text !== '' || branch2.content !== undefined), false)
+  const legacySnapshot = JSON.stringify([...harness.records.entries()])
+
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  const target = tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.fullText === 'second answer')
+  assert.ok(target)
+  const switched = await post(harness, 'tree-select', {
+    sessionId: 's1',
+    branch2Id: target.id,
+  })
+  assert.equal(switched.status, 200, switched.body)
+  assert.equal(JSON.stringify([...harness.records.entries()]), legacySnapshot)
+})
+
+test('a v2 session edits a user prompt without creating a legacy exchange row', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'u2',
+    text: 'edited second prompt through lineage',
+  })
+  assert.equal(edited.status, 200, edited.body)
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  assert.equal(Object.values(edited.json.state.messages).some(message => (
+    message.role === 'user' && message.text === 'edited second prompt through lineage'
+  )), true)
+  const prompts = [...harness.lineageStores.prompts.values()].filter(prompt => (
+    prompt.exchangeId === 'lineage_s1_turn_2_exchange'
+  ))
+  assert.equal(prompts.length, 2)
+})
+
+test('a v2 session switches reply versions through the branch2 action', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'edited for the branch2 action',
+  })
+  assert.equal(edited.status, 200, edited.body)
+  const editedMessages = Object.values(edited.json.state.messages)
+  const prompt = editedMessages.find(message => (
+    message.role === 'user' && message.text === 'second prompt'
+  ))
+  assert.ok(prompt)
+  const assistantId = Object.entries(edited.json.state.messages).find(([, message]) => (
+    message.role === 'assistant' && message.turn === prompt.turn
+  ))?.[0]
+  assert.ok(assistantId)
+  const original = await post(harness, 'branch2', {
+    sessionId: 's1',
+    messageId: assistantId,
+    index: 1,
+  })
+  assert.equal(original.status, 200, original.body)
+  assert.equal(Object.values(original.json.state.messages).some(message => (
+    message.role === 'assistant' && message.text === 'second answer'
+  )), true)
+  const originalAssistantId = Object.entries(original.json.state.messages).find(([, message]) => (
+    message.role === 'assistant' && message.text === 'second answer'
+  ))?.[0]
+  assert.ok(originalAssistantId)
+  const editedBack = await post(harness, 'branch2', {
+    sessionId: 's1',
+    messageId: originalAssistantId,
+    index: 2,
+  })
+  assert.equal(editedBack.status, 200, editedBack.body)
+  assert.equal(Object.values(editedBack.json.state.messages).some(message => (
+    message.role === 'assistant' && message.text === 'edited for the branch2 action'
+  )), true)
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+})
+
+test('manual export includes versions stored only in the v2 lineage', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  await getState(harness, 's1')
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a2',
+    text: 'v2 exported answer',
+  })
+  assert.equal(edited.status, 200, edited.body)
+  const answer = await post(harness, 'export-versions', {})
+  assert.equal(answer.status, 200, answer.body)
+  assert.equal(answer.json.exported.length, 2)
+  assert.equal(answer.json.skipped, 0)
+  assert.equal(harness.createdSessions.length, 2)
+  for (const request of harness.createdSessions) {
+    const session = harness.sessions.get(request.sessionId)
+    assert.equal(session.events.some(event => event.type.startsWith('plugin:dsh-chatlike/')), false)
+  }
+})
+
+test('a v2 session hides a tree version without a legacy exchange row', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  for (const turn of [1, 2]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 2) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  const target = tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.fullText === 'second answer')
+  assert.ok(target)
+  const hidden = await post(harness, 'tree-visibility', {
+    sessionId: 's1',
+    branch2Id: target.id,
+    hidden: true,
+  })
+  assert.equal(hidden.status, 200, hidden.body)
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const linked = [...harness.lineageStores.links.values()].find(link => (
+    link.kind === 'branch2' && link.legacyId === target.id
+  ))
+  assert.ok(linked)
+  assert.equal(harness.lineageStores.replies.get(linked.replyId)?.hidden, true)
+})
+
+test('a v2 session stores Git references without a legacy exchange row', { skip: !hasGit }, async (t) => {
+  const repo = await createGitRefRepo(t)
+  const harness = createHarness()
+  tagBranchV2(harness)
+  await getState(harness, 's1')
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  const target = tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.fullText === 'first answer')
+  assert.ok(target)
+  const linked = await post(harness, 'git-refs', {
+    sessionId: 's1',
+    branch2Id: target.id,
+    refs: [{ repo: repo.repo, commit: repo.first, name: 'v2 ref' }],
+  })
+  assert.equal(linked.status, 200, linked.body)
+  assert.equal(linked.json.changed, true)
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const link = [...harness.lineageStores.links.values()].find(item => (
+    item.kind === 'branch2' && item.legacyId === target.id
+  ))
+  assert.ok(link)
+  const reply = harness.lineageStores.replies.get(link.replyId)
+  assert.equal(reply.gitRefs.length, 1)
+  assert.equal(reply.gitRefs[0].commit, repo.first)
+})
+
+test('a v2 session edits an assistant image version without a legacy exchange row', async () => {
+  const harness = createHarness()
+  tagBranchV2(harness)
+  const attachments = harness.ctx.get('attachments')
+  let admissions = 0
+  attachments.admitPromptContent = async (parts) => {
+    admissions += 1
+    return parts.map((part, index) => ({
+      type: 'image',
+      attachment: {
+        attachmentId: `v2-image-${admissions}-${index}`,
+        mediaType: part.mediaType,
+        bytes: 3,
+        width: 1,
+        height: 1,
+        ...(part.name === undefined ? {} : { name: part.name }),
+      },
+    }))
+  }
+  await getState(harness, 's1')
+  const admitted = [{
+    type: 'image',
+    mediaType: 'image/png',
+    data: 'AQID',
+    name: 'v2-diagram.png',
+  }]
+  const added = await post(harness, 'edit', {
+    sessionId: 's1',
+    messageId: 'a1',
+    text: 'v2 with a picture',
+    images: admitted,
+  })
+  assert.equal(added.status, 200, added.body)
+  const assistantIdOf = messages => Object.entries(messages)
+    .find(([, message]) => message.role === 'assistant')?.[0]
+  const addedAssistant = added.json.state.messages[assistantIdOf(added.json.state.messages)]
+  assert.deepEqual(addedAssistant.content, [
+    { type: 'reasoning', text: 'think' },
+    { type: 'text', text: 'v2 with a picture' },
+    {
+      type: 'image',
+      attachment: {
+        attachmentId: 'v2-image-1-0',
+        mediaType: 'image/png',
+        bytes: 3,
+        width: 1,
+        height: 1,
+        name: 'v2-diagram.png',
+      },
+    },
+  ])
+  assert.equal([...harness.records.values()].some(record => record.sessionId === 's1'), false)
+  const lineage = lineageBranchContent(harness, 'branch2', addedAssistant.branch2Id)
+  assert.deepEqual(lineage.content, addedAssistant.content)
+  const original = await post(harness, 'branch2', {
+    sessionId: 's1',
+    messageId: assistantIdOf(added.json.state.messages),
+    index: 1,
+  })
+  assert.equal(original.status, 200, original.body)
+  assert.equal(Object.values(original.json.state.messages)
+    .find(message => message.role === 'assistant')?.content
+    .some(block => block.type === 'image'), false)
+  const restored = await post(harness, 'branch2', {
+    sessionId: 's1',
+    messageId: assistantIdOf(original.json.state.messages),
+    index: 2,
+  })
+  assert.equal(restored.status, 200, restored.body)
+  assert.deepEqual(Object.values(restored.json.state.messages)
+    .find(message => message.role === 'assistant')?.content, addedAssistant.content)
 })

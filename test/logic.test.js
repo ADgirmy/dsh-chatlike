@@ -24,6 +24,7 @@ import {
   goalProtectedTurnsAtTurnEnds,
   hiddenPairsOf,
   hiddenTurns,
+  historicalShareMessages,
   humanPromptOfTurn,
   indexEvents,
   isActivePairHidden,
@@ -1170,4 +1171,82 @@ test('leaf version paths enumerate every complete branch combination exactly onc
   )
   assert.deepEqual(paths.map(path => path.at(-1).branch2MessageId), ['m-a1', 'm-a6', 'm-a5', 'm-a3'])
   assert.equal(leafVersionPaths([{ id: 'one', parentBranch2Id: null, branch1s: [] }]).length, 0)
+})
+
+test('historical share messages follow the selected path of detached roots', () => {
+  const rootPrompt = {
+    id: 'p1',
+    messageId: 'u1',
+    text: 'old prompt',
+    activeBranch2Id: 'a1',
+    attachments: [{ type: 'image', attachment: { attachmentId: 'img-1', name: 'old.png' } }],
+    branch2s: [
+      {
+        id: 'a1',
+        kind: 'original',
+        messageId: 'm1',
+        text: 'old answer',
+        usage: { totalTokens: 42 },
+        content: [{ type: 'text', text: 'old answer' }],
+      },
+      { id: 'a2', kind: 'edit', messageId: 'm2', text: 'unused branch' },
+    ],
+  }
+  const root = {
+    id: 'r1',
+    turn: 1,
+    userMessageId: 'u1',
+    parentBranch2Id: null,
+    activeBranch1Id: 'p1',
+    branch1s: [rootPrompt],
+  }
+  const childPrompt = {
+    id: 'p2',
+    messageId: 'u2',
+    text: 'old follow up',
+    activeBranch2Id: 'a3',
+    branch2s: [{ id: 'a3', kind: 'unfinished', messageId: 'm3', text: 'old follow up answer' }],
+  }
+  const child = {
+    id: 'r2',
+    turn: 2,
+    userMessageId: 'u2',
+    parentBranch2Id: 'a1',
+    activeBranch1Id: 'p2',
+    branch1s: [childPrompt],
+  }
+  const activePrompt = {
+    id: 'p3',
+    messageId: 'u3',
+    text: 'current prompt',
+    activeBranch2Id: 'a4',
+    branch2s: [{ id: 'a4', kind: 'original', messageId: 'm4', text: 'current answer' }],
+  }
+  const active = {
+    id: 'r3',
+    turn: 3,
+    userMessageId: 'u3',
+    parentBranch2Id: null,
+    activeBranch1Id: 'p3',
+    branch1s: [activePrompt],
+  }
+
+  const messages = historicalShareMessages([root, child, active], new Set(['u3']))
+  assert.equal(messages.length, 2)
+  assert.equal(messages[0].shareId, 'history:r1:r1:p1:a1')
+  assert.equal(messages[0].question, 'old prompt')
+  assert.equal(messages[0].questionAttachments.length, 1)
+  assert.equal(messages[0].answerText, 'old answer')
+  assert.equal(messages[0].answerMessageId, 'm1')
+  assert.deepEqual(messages[0].answerContent, [{ type: 'text', text: 'old answer' }])
+  assert.deepEqual(messages[0].usage, { totalTokens: 42 })
+  assert.equal(messages[1].answerText, 'old follow up answer')
+  assert.equal(messages[1].unfinished, true)
+  assert.equal(messages.some(message => message.answerText === 'unused branch'), false)
+  assert.deepEqual(historicalShareMessages([root, child], new Set()), [])
+  const childActive = historicalShareMessages([root, child, active], new Set(['u2']))
+  assert.equal(childActive.some(message => message.answerText === 'old answer'), false)
+  assert.equal(childActive.some(message => message.answerText === 'old follow up answer'), false)
+  assert.equal(childActive.some(message => message.answerText === 'current answer'), true)
+  assert.deepEqual(historicalShareMessages([root, child, active], new Set(['u2', 'u3'])), [])
 })
