@@ -5,19 +5,21 @@
 ## 中文
 
 
-### Unreleased — 2026-12-23
+### 2.0.1 — 2026-12-23
 
-- **修复分享图片包含滚动条的问题。** 分享图片渲染表格、图表等可滚动内容时，不再把横向或纵向滚动条绘制进图片。
-- **Goal 轮次现在可以像普通轮次一样操作。** 对话和分支树中的 Goal 轮次支持编辑、重新生成、隐藏/恢复、续写、版本切换和删除（包括树的多选批量操作）。Goal 状态与轮次计数保留在原始日志中，不会因这些操作回退；历史 Goal 提问在重放时标记为 `dsh-chatlike:goal-replay`，原始 Goal 事件保留，DSH goal fold 不会报错。
+- **全面支持了goal轮次的操作。** 得益于新存储架构，现在操作goal轮次不会有任何影响了。
+- **修复分享图片中表格会出现滚动条的问题。** 现在分享图片的表格中不会出现滚动条。
 
 
 
 ### 2.0.0 — 2026-12-23
 
-- **⚠️重构了 Chatlike 底层分支存储结构。⚠️** 现在Chatlike的分支存储将直接依赖 DSH 的原始会话日志，不再读取 Surface 或独立储存，增强了对话信息都稳定性，优化储存空间。旧会话须手动点击插件详情页“修复损坏的会话”进行新结构迁移，否则无法使用。
+- **⚠️重构了 Chatlike 底层分支存储结构。⚠️** 现在 Chatlike 的分支存储将直接依赖 DSH 的原始会话日志，不再读取 Surface 或独立储存，增强了对话信息都稳定性，优化储存空间。
+
+⚠️旧会话须手动点击插件详情页“修复损坏的会话”进行新结构迁移，否则无法使用。后续更新不再承诺兼容2.0.0之前的版本。⚠️
+
 - **优化树历史消息的显示。** 树的历史消息（已被压缩、不在 surface 中的消息）现在会与当前树显示在同一结构中，不再用分隔线单独分区，只以灰色显示。
 - **修复进入生成中会话时的异常滚动判定。** 当存在会话流时进入会话，不再从之前的位置播放长距离滚动；贴底后的流式输出仍保持平滑跟随。
-- **优化分享多选列表的定位。** 点击“多选消息”展开列表时，列表会默认滚动到当前分享消息的勾选框并尽量居中，长列表里更容易找到正在分享的消息。
 - **优化了生成结束时的卡顿。** 现在生成结束时不必要的开销减少。
 
 
@@ -182,17 +184,19 @@
 
 ## English
 
-### Unreleased — 2026-12-23
+### 2.0.1 — 2026-12-23
 
-- **Fixed scrollbars appearing in shared images.** Tables, charts, and other scrollable content no longer render horizontal or vertical scrollbars into the exported image.
-- **Goal turns can now be operated on like ordinary turns.** Goal rounds in Chat and the branch tree support editing, regeneration, hiding/showing, continuation, switching, and deletion (including tree multi-select batch operations). Goal state and round counters remain in the raw log and are not rolled back by these operations; replayed historical Goal prompts are marked `dsh-chatlike:goal-replay` while original Goal events remain, so DSH's goal fold does not reject the log.
+- **Goal turns are now fully operable.** Thanks to the new storage architecture, operations on Goal turns no longer have any side effects.
+- **Fixed scrollbars appearing in tables in shared images.** Tables in exported share images no longer show scrollbars.
 
 ### 2.0.0 — 2026-12-23
 
-- **⚠️ Rebuilt Chatlike's underlying branch storage. ⚠️** Chatlike's branch storage now relies directly on DSH's raw session logs, no longer reading the surface or a separate content store, improving conversation-data stability and reducing storage usage. Older sessions must be migrated manually by clicking **Repair damaged sessions** on the plugin details page; otherwise they cannot be used.
+- **⚠️ Rebuilt Chatlike's underlying branch storage. ⚠️** Chatlike's branch storage now relies directly on DSH's raw session logs, no longer reading the surface or a separate content store, improving conversation-data stability and reducing storage usage.
+
+⚠️ Older sessions must be migrated manually by clicking **Repair damaged sessions** on the plugin details page; otherwise they cannot be used. Subsequent updates no longer promise compatibility with versions before 2.0.0. ⚠️
+
 - **Improved the display of historical tree messages.** Historical messages in the tree (messages compacted out of the surface) now appear in the same tree structure, with no separate divider section and only gray styling.
 - **Fixed abnormal scrolling when entering a generating session.** Entering a session with an active stream no longer plays a long scroll from a previous position; streaming output continues to follow the bottom smoothly after landing.
-- **Improved positioning in the Share multi-select list.** When **Select messages** expands the list, it now scrolls to and centers the checkbox of the message being shared, making that message easier to find in long lists.
 - **Reduced stutter when generation finishes.** Unnecessary work at the end of generation is now reduced.
 
 ### 1.4.10 — 2026-12-22
