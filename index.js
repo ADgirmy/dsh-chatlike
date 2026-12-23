@@ -4306,18 +4306,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       // merge the new user bubble into that old context (and make it vanish),
       // so every prompt replay keeps the fresh UUID assigned by
       // buildReplayWrites. The active branch1 records that new id below.
-      const sourcePrompt = bySeq.get(userSeq)
-      if (sourcePrompt?.type === 'user/message' && sourcePrompt.data?.source?.kind === 'goal'
-        && promptWrite.data?.source?.kind === 'goal') {
-        // DSH's goal fold validates every goal-sourced prompt in the whole log
-        // and only accepts the next sequential round. A historical goal round
-        // copied to a new branch must not be admitted as a new round; retain
-        // its provenance fields but mark the copy as replay history.
-        promptWrite.data = {
-          ...promptWrite.data,
-          source: { ...promptWrite.data.source, kind: GOAL_REPLAY_SOURCE_KIND },
-        }
-      }
       replacePromptWrite(promptWrite, branch1)
       if (virtual) {
         if (branch2.text.trim() === '') continue
@@ -8110,9 +8098,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * is updated before one replay of the common prefix. Detached history
    * islands (for example, rounds before a compaction) stay read-only.
    */
-  async function selectTreePath(body) {
+  async function selectTreePath(body, options = {}) {
     const sessionId = requireSessionId(body.sessionId)
     const branch2Id = requireBodyString(body.branch2Id, 'branch2Id')
+    const goalAction = options?.goalAction === 'delete' ? 'delete' : 'branch'
     await ensureReady()
     return withSessionLock(sessionId, async () => {
       assertNoGeneration(sessionId)
@@ -8157,14 +8146,14 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         }
       }
       const goalLocked = branchTreeGoalLockedIds(entries.map(entry => entry.record), events, index, messages)
-      const lockedStep = path.find(step => goalLocked.has(step.branch2.id))
-      if (lockedStep !== undefined) {
+      for (const step of path) {
+        if (!goalLocked.has(step.branch2.id)) continue
         assertGoalActionAllowed({
           goalLocked: true,
-          messageId: lockedStep.branch1.messageId,
+          messageId: step.branch1.messageId ?? step.entry.record.userMessageId,
           role: 'user',
-          turn: lockedStep.entry.record.turn,
-        }, 'branch')
+          turn: step.entry.record.turn,
+        }, goalAction)
       }
       const root = path[0].entry.record
       const prompt = messages.find(item => (
@@ -8174,7 +8163,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         throw new HttpError(409, 'not-on-surface',
           'This branch belongs to a detached history fragment and cannot be selected.')
       }
-      if (prompt?.goalLocked === true) assertGoalActionAllowed(prompt, 'branch')
+      if (prompt?.goalLocked === true) assertGoalActionAllowed(prompt, goalAction)
       const now = Date.now()
       let changed = false
       const updates = []
@@ -8542,7 +8531,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     if (mode !== 'only' && mode !== 'subtree') {
       throw new HttpError(400, 'invalid', 'mode must be "only" or "subtree"')
     }
-    const selected = await selectTreePath({ sessionId, branch2Id })
+    const selected = await selectTreePath({ sessionId, branch2Id }, { goalAction: 'delete' })
     if (!Number.isInteger(selected?.turn)) {
       throw new HttpError(409, 'not-available', 'The selected reply has no turn on the conversation surface.')
     }
@@ -8884,10 +8873,10 @@ function branchTreeRecords(
 }
 
 /**
- * A branch switch replays any part of the tree, so every reply on the path
- * must respect the same goal protection as the visible message actions. The
- * active surface already carries goalLocked; off-path replies are classified
- * from their original leaf snapshot (the saved message id never changes).
+ * Classify Goal-related branches so the tree view carries the same provenance
+ * marker as visible message actions. The active surface already carries
+ * goalLocked; off-path replies are classified from their original leaf snapshot
+ * (the saved message id never changes).
  */
 function branchTreeGoalLockedIds(records, events, index, activeMessages) {
   const locked = new Set()

@@ -2850,7 +2850,7 @@ test('branch1 switches update the user prompt and the active branch2 list', asyn
   assert.equal(activeReply.content[1].text, 'first answer')
 })
 
-test('goal rounds are read-only while neighboring ordinary turns remain operable', async () => {
+test('goal turns expose ordinary actions and branch replays stay marked as history', async () => {
   const events = fixtureEvents()
   const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
   prompt.data = {
@@ -2870,33 +2870,18 @@ test('goal rounds are read-only while neighboring ordinary turns remain operable
   assert.equal(initial.json.messages.a1.canEdit, true)
   for (const id of ['u2', 'a2']) {
     const message = initial.json.messages[id]
-    assert.equal(message.canEdit, false)
-    assert.equal(message.canHide, false)
-    assert.equal(message.canDelete, false)
+    assert.equal(message.canEdit, true)
+    assert.equal(message.canHide, true)
+    assert.equal(message.canDelete, true)
   }
-  assert.equal(initial.json.messages.a2.canRegenerate, false)
+  assert.equal(initial.json.messages.a2.canRegenerate, true)
+  assert.equal(initial.json.messages.a2.canContinue, true)
   assert.equal(harness.records.size, 2)
   const turn1 = harness.records.get('s1:3')
   const goalRecord = [...harness.records.values()].find(record => record.userMessageId === 'u2')
   assert.ok(goalRecord)
   assert.equal(goalRecord.parentBranch2Id, turn1.branch1s[0].activeBranch2Id)
   assert.equal(goalRecord.branch1s[0].text.startsWith('<goal_round>'), true)
-
-  const beforeEvents = harness.sourceSession.events.length
-  const attempts = [
-    ['edit', { sessionId: 's1', messageId: 'u2', text: 'cannot rewrite the goal round prompt' }],
-    ['regenerate', { sessionId: 's1', messageId: 'a2' }],
-    ['visibility', { sessionId: 's1', turn: 2, hidden: true }],
-    ['delete', { sessionId: 's1', turn: 2 }],
-    ['branch1', { sessionId: 's1', messageId: 'u2', index: 1 }],
-    ['branch2', { sessionId: 's1', messageId: 'a2', index: 1 }],
-  ]
-  for (const [kind, body] of attempts) {
-    const result = await post(harness, kind, body)
-    assert.equal(result.status, 409, `${kind} must reject a goal message`)
-    assert.equal(result.json.code, 'goal-locked')
-  }
-  assert.equal(harness.sourceSession.events.length, beforeEvents)
 
   // A neighbor before the goal stays editable and switchable. Restoring the
   // old path replays the goal round as marked replay history so DSH's goal
@@ -2918,7 +2903,7 @@ test('goal rounds are read-only while neighboring ordinary turns remain operable
   const restoredGoalId = restoredGoalEntry[0]
   const restoredGoal = restoredGoalEntry[1]
   assert.equal(restoredGoal.goalLocked, true)
-  assert.equal(restoredGoal.canEdit, false)
+  assert.equal(restoredGoal.canEdit, true)
   assert.equal(restoredMessages.some(message => message.role === 'assistant' && message.text === 'second answer'), true)
   const replayedGoal = [...harness.sourceSession.events].reverse()
     .find(item => item.type === 'user/message' && item.data.source?.kind === 'dsh-chatlike:goal-replay')
@@ -2926,15 +2911,17 @@ test('goal rounds are read-only while neighboring ordinary turns remain operable
   assert.equal(replayedGoal.data.source.goalId, 'goal-test')
   assert.equal(replayedGoal.data.source.revision, 1)
   assert.equal(replayedGoal.data.source.round, 1)
-  const forbiddenReplayEdit = await post(harness, 'edit', {
-    sessionId: 's1', messageId: restoredGoalId, text: 'still read-only after replay',
+  const replayEdit = await post(harness, 'edit', {
+    sessionId: 's1', messageId: restoredGoalId, text: 'edited goal prompt after replay',
+    regenerate: false,
   })
-  assert.equal(forbiddenReplayEdit.status, 409, JSON.stringify(forbiddenReplayEdit.json))
-  assert.equal(forbiddenReplayEdit.json.code, 'goal-locked')
+  assert.equal(replayEdit.status, 200, JSON.stringify(replayEdit.json))
+  assert.equal(Object.values(replayEdit.json.state.messages)
+    .some(message => message.role === 'user' && message.text === 'edited goal prompt after replay'), true)
   assert.equal(harness.records.size, 2)
 
-  // The policy is an interface, not a hard-coded denial: a future policy can
-  // opt a specific capability in while the default stays read-only.
+  // The default allows every action, but the policy interface can still
+  // restrict capabilities for callers that need it.
   harness.runtime.goalMessagePolicy = {
     version: 1,
     id: 'future-edit-test',
@@ -2947,11 +2934,13 @@ test('goal rounds are read-only while neighboring ordinary turns remain operable
   assert.equal(policyGoalAssistant.canEdit, true)
   assert.equal(policyGoalAssistant.canRegenerate, false)
   assert.equal(policyGoalAssistant.canContinue, false)
+  assert.equal(policyGoalAssistant.canDelete, false)
   assert.equal(policyGoalAssistant.goalLocked, true)
+
 })
 
-test('a goal-protected reply cannot be continued', async () => {
-  const events = fixtureEvents()
+test('goal turns can be deleted without removing their durable goal events', async () => {
+  const events = fixtureEventsWithTail()
   const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
   prompt.data = {
     ...prompt.data,
@@ -2959,16 +2948,119 @@ test('a goal-protected reply cannot be continued', async () => {
     content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
   }
   const harness = createHarness({ events })
+  const initial = await getState(harness, 's1')
+  assert.equal(initial.json.messages.u2.canDelete, true)
+  assert.equal(initial.json.messages.a2.canDelete, true)
+  const goalSourceCount = () => harness.sourceSession.events.filter(item => (
+    item.type === 'user/message' && item.data.source?.kind === 'goal'
+  )).length
+  const goalsBefore = goalSourceCount()
+  const beforeEvents = harness.sourceSession.events.length
+  const deleted = await post(harness, 'delete', { sessionId: 's1', turn: 2 })
+  assert.equal(deleted.status, 200, deleted.body)
+  assert.equal(deleted.json.ok, true)
+  assert.equal(Object.values(deleted.json.state.messages)
+    .some(message => typeof message.text === 'string' && message.text.startsWith('<goal_round>')), false)
+  assert.equal(Object.values(deleted.json.state.messages)
+    .some(message => message.text === 'third prompt'), true)
+  assert.equal(Object.values(deleted.json.state.messages)
+    .some(message => message.text === 'third answer'), true)
+  assert.equal(goalSourceCount(), goalsBefore)
+  assert.ok(harness.sourceSession.events.length > beforeEvents)
+})
+
+test('a goal-protected reply can be continued without adding a goal round', async () => {
+  const events = fixtureEvents()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+    content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
+  }
+  const harness = createHarness({
+    events,
+    llm: () => (async function* chunks() {
+      yield { type: 'text-delta', index: 0, text: ' continued' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })(),
+  })
+  const goalSourceCount = () => harness.sourceSession.events.filter(item => (
+    item.type === 'user/message' && item.data.source?.kind === 'goal'
+  )).length
   const before = await getState(harness, 's1')
   assert.equal(before.json.messages.a2.goalLocked, true)
-  assert.equal(before.json.messages.a2.canRegenerate, false)
-  assert.equal(before.json.messages.a2.canContinue, false)
+  assert.equal(before.json.messages.a2.canRegenerate, true)
+  assert.equal(before.json.messages.a2.canContinue, true)
   const started = await post(harness, 'continue', { sessionId: 's1', messageId: 'a2' })
-  assert.equal(started.status, 409)
-  assert.equal(started.json.code, 'goal-locked')
+  assert.equal(started.status, 200, JSON.stringify(started.json))
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages.a2.text, 'second answer continued')
+  assert.equal(goalSourceCount(), 1)
   const record = harness.records.get('s1:9')
-  assert.equal(record.branch1s[0].branch2s.length, 1)
-  assert.equal(harness.llmCalls.length, 0)
+  assert.equal(record.branch1s[0].branch2s.length, 2)
+  assert.equal(harness.llmCalls.length, 1)
+})
+
+test('goal turns support editing, regenerating, and visibility changes without adding a goal round', async () => {
+  const make = (options = {}) => {
+    const events = fixtureEventsWithTail()
+    const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+    prompt.data = {
+      ...prompt.data,
+      source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+      content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
+    }
+    return createHarness({ ...options, events })
+  }
+  const goalSourceCount = harness => harness.sourceSession.events.filter(item => (
+    item.type === 'user/message' && item.data.source?.kind === 'goal'
+  )).length
+  const cases = [
+    {
+      name: 'goal prompt edit with native regeneration',
+      options: { native: true },
+      action: 'edit',
+      body: {
+        sessionId: 's1', messageId: 'u2', text: 'edited goal prompt', regenerate: true,
+      },
+      wait: true,
+    },
+    {
+      name: 'goal visibility',
+      options: {},
+      action: 'visibility',
+      body: { sessionId: 's1', turn: 2, hidden: true },
+      wait: false,
+    },
+    {
+      name: 'direct goal regeneration',
+      options: {},
+      action: 'regenerate',
+      body: { sessionId: 's1', messageId: 'a2' },
+      wait: true,
+    },
+    {
+      name: 'native goal regeneration',
+      options: { native: true },
+      action: 'regenerate',
+      body: { sessionId: 's1', messageId: 'a2' },
+      wait: true,
+    },
+  ]
+  for (const item of cases) {
+    const harness = make(item.options)
+    await getState(harness, 's1')
+    assert.equal(goalSourceCount(harness), 1)
+    const result = await post(harness, item.action, item.body)
+    assert.equal(result.status, 200, `${item.name}: ${JSON.stringify(result.json)}`)
+    if (item.wait) {
+      const finished = await waitForGeneration(harness, 's1')
+      assert.equal(finished.json.generation.pending, false, item.name)
+      assert.equal(finished.json.generation.error, undefined, item.name)
+    }
+    assert.equal(goalSourceCount(harness), 1, `${item.name} must not add a goal round`)
+  }
 })
 
 test('ordinary continuation after a goal round forwards the goal prompt as plain text', async () => {
@@ -3008,27 +3100,36 @@ test('ordinary continuation after a goal round forwards the goal prompt as plain
   assert.deepEqual(goalMessage.source, { kind: 'user' })
 })
 
-test('a human turn with a goal-mutating tool call is recorded but read-only', async () => {
-  const events = fixtureEvents()
-  events.push(event(13, 'tool/call', {
-    turn: 2, step: 1, callId: 'goal-update-1', name: 'update_goal', arguments: '{}',
-  }, { surfaceOp: 'append' }))
+test('a human turn with a goal-mutating tool call allows edits and deletion', async () => {
+  const makeEvents = () => {
+    const items = fixtureEvents()
+    items.push(event(13, 'tool/call', {
+      turn: 2, step: 1, callId: 'goal-update-1', name: 'update_goal', arguments: '{}',
+    }, { surfaceOp: 'append' }))
+    return items
+  }
+  const events = makeEvents()
   const harness = createHarness({ events })
   const state = await getState(harness, 's1')
   assert.equal(state.json.messages.u1.goalLocked, false)
   assert.equal(state.json.messages.u1.canEdit, true)
   assert.equal(state.json.messages.u2.goalLocked, true)
   assert.equal(state.json.messages.a2.goalLocked, true)
-  assert.equal(state.json.messages.a2.canEdit, false)
-  assert.equal(state.json.messages.a2.canRegenerate, false)
+  assert.equal(state.json.messages.a2.canEdit, true)
+  assert.equal(state.json.messages.a2.canRegenerate, true)
   const edit = await post(harness, 'edit', {
-    sessionId: 's1', messageId: 'a2', text: 'cannot edit a goal-operation turn',
+    sessionId: 's1', messageId: 'a2', text: 'edited goal-operation answer',
   })
-  assert.equal(edit.status, 409)
-  assert.equal(edit.json.code, 'goal-locked')
-  const deleteTurn = await post(harness, 'delete', { sessionId: 's1', turn: 2 })
-  assert.equal(deleteTurn.status, 409)
-  assert.equal(deleteTurn.json.code, 'goal-locked')
+  assert.equal(edit.status, 200, edit.body)
+  assert.equal(Object.values(edit.json.state.messages)
+    .some(message => message.text === 'edited goal-operation answer'), true)
+  const deleteHarness = createHarness({ events: makeEvents() })
+  await getState(deleteHarness, 's1')
+  const deleteTurn = await post(deleteHarness, 'delete', { sessionId: 's1', turn: 2 })
+  assert.equal(deleteTurn.status, 200, deleteTurn.body)
+  assert.equal(deleteTurn.json.ok, true)
+  assert.equal(Object.values(deleteTurn.json.state.messages)
+    .some(message => message.text === 'second prompt'), false)
 })
 
 test('branch1 switching swaps the whole descendant path of a turn', async () => {
@@ -3201,7 +3302,7 @@ test('the tree can hide, restore, and delete reply versions through the shared s
     .some(message => message.role === 'user' && message.text === 'second prompt'), false)
 })
 
-test('tree actions reject a goal-protected reply anywhere along the selected path', async () => {
+test('tree actions allow switching, hiding, and deleting goal-related replies', async () => {
   const events = fixtureEvents()
   const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
   prompt.data = {
@@ -3217,24 +3318,32 @@ test('tree actions reject a goal-protected reply anywhere along the selected pat
   const ordinaryReply = replies.find(branch2 => branch2.text === 'first answer')
   assert.equal(protectedReply.goalLocked, true)
   assert.equal(ordinaryReply.goalLocked, false)
-  const before = harness.sourceSession.events.length
   const switched = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: protectedReply.id })
-  assert.equal(switched.status, 409)
-  assert.equal(switched.json.code, 'goal-locked')
+  assert.equal(switched.status, 200, switched.body)
+  assert.equal(switched.json.ok, true)
   const hidden = await post(harness, 'tree-visibility', {
     sessionId: 's1', branch2Id: protectedReply.id, hidden: true,
   })
-  assert.equal(hidden.status, 409)
-  assert.equal(hidden.json.code, 'goal-locked')
+  assert.equal(hidden.status, 200, hidden.body)
+  assert.equal(hidden.json.ok, true)
+  const shown = await post(harness, 'tree-visibility', {
+    sessionId: 's1', branch2Id: protectedReply.id, hidden: false,
+  })
+  assert.equal(shown.status, 200, shown.body)
+  assert.equal(shown.json.ok, true)
   const deleted = await post(harness, 'tree-delete', {
     sessionId: 's1', branch2Id: protectedReply.id, mode: 'only',
   })
-  assert.equal(deleted.status, 409)
-  assert.equal(deleted.json.code, 'goal-locked')
-  assert.equal(harness.sourceSession.events.length, before)
+  assert.equal(deleted.status, 200, deleted.body)
+  assert.equal(deleted.json.ok, true)
+  assert.equal(Object.values(deleted.json.state.messages)
+    .some(message => message.text === 'second answer'), false)
+  assert.equal(harness.sourceSession.events.some(item => (
+    item.type === 'user/message' && item.data.source?.kind === 'goal'
+  )), true)
 })
 
-test('tree keeps goal protection for a version whose goal turn is no longer visible', async () => {
+test('tree keeps goal provenance for a version whose goal turn is no longer visible', async () => {
   const events = fixtureEvents()
   const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
   prompt.data = {
@@ -4809,6 +4918,37 @@ test('a refused native prompt rolls back the target and its descendants', async 
   assert.equal(toOriginal.status, 200)
   assert.equal(toOriginal.json.state.messages[targetId].text, 'second answer')
   assert.equal(Object.values(toOriginal.json.state.messages).some(message => message.text === 'third prompt'), true)
+})
+
+test('a refused native goal regeneration rollback keeps a single goal round', async () => {
+  const events = fixtureEventsWithTail()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+    content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
+  }
+  const harness = createHarness({
+    native: true,
+    nativePromptFailure: true,
+    events,
+  })
+  await getState(harness, 's1')
+  const goalSourceCount = () => harness.sourceSession.events.filter(item => (
+    item.type === 'user/message' && item.data.source?.kind === 'goal'
+  )).length
+  assert.equal(goalSourceCount(), 1)
+  const result = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(result.status, 200, result.body)
+  assert.equal(result.json.native, true)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error.code, 'regenerate-failed')
+  assert.equal(goalSourceCount(), 1)
+  const restored = Object.values(finished.json.messages)
+    .find(message => message.role === 'user' && message.text.startsWith('<goal_round>'))
+  assert.ok(restored)
+  assert.equal(restored.goalLocked, true)
 })
 
 test('a failed native turn is preserved as an unfinished version instead of rolling back', async () => {
@@ -7085,7 +7225,14 @@ test('repair-sessions rewrites a stored corrupt log only when the manual route r
 })
 
 test('manual export creates every leaf version as a clean ordinary Session', async () => {
-  const harness = createHarness({ events: fixtureEventsWithTail() })
+  const events = fixtureEventsWithTail()
+  const prompt = events.find(item => item.type === 'user/message' && item.data.id === 'u2')
+  prompt.data = {
+    ...prompt.data,
+    source: { kind: 'goal', goalId: 'goal-test', revision: 1, round: 1 },
+    content: [{ type: 'text', text: '<goal_round>\nObjective: "finish the test"\nRound: 1/8' }],
+  }
+  const harness = createHarness({ events })
   await getState(harness, 's1')
   await post(harness, 'edit', { sessionId: 's1', messageId: 'a1', text: 'edited first answer' })
   const leafCount = leafVersionPaths([...harness.records.values()]).length
@@ -7106,7 +7253,13 @@ test('manual export creates every leaf version as a clean ordinary Session', asy
     const exportedEvents = session.events
     assert.equal(exportedEvents.some(event => event.type.startsWith('plugin:dsh-chatlike/')), false)
     assert.equal(exportedEvents.some(event => event.surfaceOp?.op === 'replace'), false)
+    assert.equal(exportedEvents.some(event => (
+      event.type === 'user/message' && event.data?.source?.kind === 'goal'
+    )), false)
   }
+  assert.equal(exportedSessions.some(session => session.events.some(event => (
+    event.type === 'user/message' && event.data?.source?.kind === 'dsh-chatlike:goal-replay'
+  ))), true)
   assert.deepEqual(
     exportedSessions
       .map(session => session.events

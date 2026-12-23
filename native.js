@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto'
 import {
+  GOAL_REPLAY_SOURCE_KIND,
   PLUGIN_ID,
   foldSurfaceNodes,
   indexEvents,
@@ -84,6 +85,17 @@ function replaySource(source, operationId, originalSeq) {
     branchReplayId: operationId,
     branchReplayOriginalSeq: originalSeq,
   }
+}
+
+/**
+ * Replay history must never look like a newly admitted goal round. DSH's goal
+ * fold validates every `source.kind === "goal"` prompt in the log, so a copied
+ * historical round keeps its provenance fields but is marked as replay data.
+ */
+function replayUserSource(source, operationId, originalSeq) {
+  const replayed = replaySource(source, operationId, originalSeq)
+  if (replayed.kind === 'goal') replayed.kind = GOAL_REPLAY_SOURCE_KIND
+  return replayed
 }
 
 /**
@@ -332,7 +344,7 @@ export function buildReplayWrites({
           id: randomUUID(),
           role: 'user',
           content: data.content,
-          source: replaySource(data.source, operationId, event.seq),
+          source: replayUserSource(data.source, operationId, event.seq),
         },
         replayOf: event.seq,
       })

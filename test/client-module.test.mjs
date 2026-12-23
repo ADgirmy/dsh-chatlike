@@ -392,7 +392,10 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('edit.mode.editing'))
   assert.ok(enKeys.includes('error.editingLocked'))
   assert.ok(enKeys.includes('error.goalLocked'))
-  assert.ok(zh['error.goalLocked'].includes('只读'))
+  assert.ok(zh['error.goalLocked'].includes('当前 Goal 策略不允许'))
+  assert.ok(enKeys.includes('delete.goalNote'))
+  assert.ok(zh['delete.goalNote'].includes('不会回退'))
+  assert.ok(en['delete.goalNote'].includes('not rolled back'))
   assert.ok(source.includes("'goal-locked': 'error.goalLocked'"))
   assert.ok(enKeys.includes('edit.mode.send'))
   assert.ok(enKeys.includes('edit.mode.attachmentsFailed'))
@@ -709,7 +712,7 @@ test('the branch tree model connects reply versions to child turns and marks the
   const lockedModel = branchTreeModel(lockedTree)
   assert.deepEqual(
     Array.from(branchTreeBatchNodes(lockedModel, ['a2', 'a1']), node => node.branch2.id),
-    ['a1'],
+    ['a1', 'a2'],
   )
   const visibilityNodes = [
     { branch2: { id: 'v1', hidden: false } },
@@ -1359,6 +1362,87 @@ test('branch tree grays compacted records and disables their branch actions', ()
   assert.equal(secondButtonWithText('tree.hideVersion').props.disabled, false)
 })
 
+test('branch tree shows ordinary actions for a goal-related branch', () => {
+  let loaded
+  const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const snapshot = {
+    writable: true,
+    busy: false,
+    roots: ['r1'],
+    totals: { exchanges: 1, branch1s: 1, branch2s: 1 },
+    records: [{
+      id: 'r1', turn: 1, active: true, parentBranch2Id: null, compressed: false, selectable: true,
+      branch1s: [{
+        id: 'p1', text: 'goal prompt', active: true, activeBranch2Id: 'a1', attachmentCount: 0,
+        branch2s: [{
+          id: 'a1', kind: 'original', active: true, hidden: false, text: 'goal answer',
+          messageId: 'm1', unfinished: false, goalLocked: true, tokens: null,
+        }],
+      }],
+    }],
+  }
+  const liveState = { writable: true, busy: false, generation: null }
+  const hookValues = [
+    snapshot, false, null, 'a1', new Set(), null, null, null, liveState,
+    new Set(), new Set(),
+    {
+      query: '', turnFrom: '', turnTo: '', dateFrom: '', dateTo: '',
+      role: 'all', attachments: false, shape: 'all', current: false, statuses: [],
+    },
+    { chatModeOnly: false },
+    'content', false, new Set(),
+  ]
+  let hookIndex = 0
+  const react = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState() { return [hookValues[hookIndex++], () => {}] },
+    useEffect() {},
+    useLayoutEffect() {},
+    useRef(value) { return { current: value } },
+  }
+  const plugin = loaded.factory(() => react)
+  const registrations = []
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+  const component = registrations.find(item => item.key === 'conversation.view').value.component
+  const rendered = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  assert.equal(hookIndex, hookValues.length)
+  const nodes = []
+  const visit = value => {
+    if (Array.isArray(value)) { for (const item of value) visit(item); return }
+    if (value === null || typeof value !== 'object') return
+    nodes.push(value)
+    visit(value.children)
+  }
+  visit(rendered)
+  const buttonWithText = text => nodes.find(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes(text))
+  const deleteButton = buttonWithText('tree.deleteVersion')
+  assert.ok(deleteButton)
+  assert.equal(deleteButton.props.disabled, false)
+  const hideButton = buttonWithText('tree.hideVersion')
+  assert.ok(hideButton)
+  assert.equal(hideButton.props.disabled, false)
+  const openButton = buttonWithText('tree.openInChat')
+  assert.ok(openButton)
+  assert.equal(buttonWithText('tree.switch'), undefined)
+  assert.ok(JSON.stringify(rendered).includes('tree.goalLocked'))
+  assert.equal(JSON.stringify(rendered).includes('error.goalLocked'), false)
+})
+
 test('branch tree multi-select batches skip already hidden or visible versions and delete in tree order', async () => {
   let loaded
   const snapshot = {
@@ -1666,8 +1750,14 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
 
   injected.setEditing('session-x', null)
   snapshot.messages.u1.goalLocked = true
-  snapshot.messages.u1.canEdit = false
   snapshot.messages.a1.goalLocked = true
+  const enabledGoalAssistant = buttons(assistantActions, { messageId: 'a1', editing: injected.editing })
+  assert.equal(byLabel(enabledGoalAssistant, 'action.edit').disabled, false)
+  assert.equal(byLabel(enabledGoalAssistant, 'action.regenerate').disabled, false)
+  assert.equal(byLabel(enabledGoalAssistant, 'action.deleteTurn').disabled, false)
+  const enabledGoalUser = buttons(userActions, { messageId: 'u1', editing: injected.editing })
+  assert.equal(byLabel(enabledGoalUser, 'action.edit').disabled, false)
+  snapshot.messages.u1.canEdit = false
   snapshot.messages.a1.canEdit = false
   snapshot.messages.a1.canRegenerate = false
   snapshot.messages.a1.canHide = false
@@ -1681,6 +1771,9 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   const goalUser = buttons(userActions, { messageId: 'u1', editing: injected.editing })
   assert.equal(byLabel(goalUser, 'action.edit').disabled, true)
   assert.equal(byLabel(goalUser, 'action.edit').description, 'error.goalLocked')
+  snapshot.messages.a1.canDelete = true
+  const deletableGoal = buttons(assistantActions, { messageId: 'a1', editing: injected.editing })
+  assert.equal(byLabel(deletableGoal, 'action.deleteTurn').disabled, false)
 })
 
 test('routine successful actions do not raise a notice', async () => {

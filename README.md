@@ -106,7 +106,7 @@ dsh plugin --profile web remove dsh-chatlike
 - 切换版本会追加真实 DSH 回合重放选中路径，因此会话日志会变长；这不是压缩操作。
 - 可在 Chatlike 详情页点击「拆分所有分支会话」，将分支对话拆成多个独立会话，原会话不变。
 - 不要在分支操作进行中重启、热重载或禁用插件；重要对话建议先在副本或新会话中试用。
-- `/goal` 自动轮次会进入版本树但保持只读，以保证 DSH 的目标轮次重放规则。
+- `/goal` 自动轮次及 Goal 工具调用轮次会进入版本树，并和其他轮次一样支持编辑、重新生成、隐藏/恢复、续写、切换和删除。Goal 状态与轮次计数不会因这些操作回退；历史 Goal 提问在重放时标记为 `dsh-chatlike:goal-replay`，原始 Goal 事件保留，DSH goal fold 不会报错。
 - Chatlike 依赖部分 DSH 内部接口，升级后可能需要适配；完整行为和已知限制见[详细行为参考](docs/REFERENCE.md)。
 
 更新日志见 [CHANGELOG.md](CHANGELOG.md)；欢迎在 [GitHub Issues](https://github.com/ADgirmy/dsh-chatlike/issues) 反馈问题。许可：[MIT](LICENSE)。
@@ -219,7 +219,7 @@ Change these on the **Plugins → Installed plugins → Chatlike** detail page, 
 - Switching versions appends real DSH turns to replay the selected path, so the session log grows; this is not a compaction operation.
 - You can click **Split all branch conversations** on the Chatlike detail page to split a branched conversation into multiple independent conversations; the original conversation remains unchanged.
 - Do not restart, hot-reload, or disable the plugin while a branch operation is in progress; for important conversations, try it first in a copy or a new conversation.
-- `/goal` automatic turns enter the version tree but remain read-only to ensure DSH's goal-round replay rules.
+- `/goal` automatic rounds and Goal tool-call turns enter the version tree and, like any other turn, support editing, regeneration, hiding/showing, continuation, switching, and deletion. Goal state and round counters are not rolled back by these operations; replayed historical Goal prompts are marked `dsh-chatlike:goal-replay` while original Goal events remain, so DSH's goal fold does not reject the log.
 - Chatlike relies on some DSH internal interfaces and may need adaptation after upgrades; see the [detailed behavior reference](docs/REFERENCE.md) for full behavior and known limitations.
 
 See [CHANGELOG.md](CHANGELOG.md) for the changelog; feedback is welcome at [GitHub Issues](https://github.com/ADgirmy/dsh-chatlike/issues). License: [MIT](LICENSE).

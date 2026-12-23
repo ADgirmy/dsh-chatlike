@@ -8,6 +8,7 @@
 ### Unreleased — 2026-12-23
 
 - **修复分享图片包含滚动条的问题。** 分享图片渲染表格、图表等可滚动内容时，不再把横向或纵向滚动条绘制进图片。
+- **Goal 轮次现在可以像普通轮次一样操作。** 对话和分支树中的 Goal 轮次支持编辑、重新生成、隐藏/恢复、续写、版本切换和删除（包括树的多选批量操作）。Goal 状态与轮次计数保留在原始日志中，不会因这些操作回退；历史 Goal 提问在重放时标记为 `dsh-chatlike:goal-replay`，原始 Goal 事件保留，DSH goal fold 不会报错。
 
 
 
@@ -184,6 +185,7 @@
 ### Unreleased — 2026-12-23
 
 - **Fixed scrollbars appearing in shared images.** Tables, charts, and other scrollable content no longer render horizontal or vertical scrollbars into the exported image.
+- **Goal turns can now be operated on like ordinary turns.** Goal rounds in Chat and the branch tree support editing, regeneration, hiding/showing, continuation, switching, and deletion (including tree multi-select batch operations). Goal state and round counters remain in the raw log and are not rolled back by these operations; replayed historical Goal prompts are marked `dsh-chatlike:goal-replay` while original Goal events remain, so DSH's goal fold does not reject the log.
 
 ### 2.0.0 — 2026-12-23
 

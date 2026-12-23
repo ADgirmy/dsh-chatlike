@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
+  GOAL_REPLAY_SOURCE_KIND,
   OPERATION_RECORD_TYPE,
   OPERATION_VERSION,
   VARIANT_RECORD_TYPE,
@@ -32,6 +33,7 @@ const { foldSurface, validateSessionLog } = await load('dsh-session-store/lib/in
 const { SESSION_FORMAT_VERSION, KNOWN_SESSION_EVENT_TYPES } = await load('dsh-session/lib/index.js')
 const { restoreReleasedV4Artifact } = await load('dsh-session-format-v3-to-v4/lib/index.js')
 const { deriveTurnTokenUsage } = await load('dsh-token-meter/lib/types/client.js')
+const { foldGoal } = await load('dsh-goal/lib/index.js')
 
 function event(seq, type, data, extra = {}) {
   return { seq, time: seq, type, data, ...extra }
@@ -886,6 +888,130 @@ testContract('the DSH session surface accepts an assistant image content block',
     },
   })
   validateSessionLog(header('assistant-image-contract'), events, undefined, undefined, [])
+})
+
+testContract('a Chatlike delete carrier leaves the DSH goal fold and rounds intact', () => {
+  const goalEvents = [
+    {
+      seq: 0,
+      time: 0,
+      type: 'goal/change',
+      data: {
+        kind: 'goal/change',
+        version: 1,
+        operation: 'create',
+        goal: {
+          id: 'goal-contract',
+          revision: 1,
+          objective: 'finish the goal contract',
+          phase: 'active',
+          maxGoalRounds: 8,
+        },
+        roundsStarted: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    },
+    {
+      seq: 1,
+      time: 1,
+      type: 'user/message',
+      data: {
+        id: 'goal-round-contract',
+        role: 'user',
+        source: {
+          kind: 'goal',
+          goalId: 'goal-contract',
+          revision: 1,
+          round: 1,
+        },
+        content: [{ type: 'text', text: '<goal_round>Round: 1/8' }],
+      },
+      surfaceOp: 'append',
+    },
+  ]
+  const before = foldGoal(goalEvents)
+  assert.equal(before.roundsStarted, 1)
+  const after = foldGoal([
+    ...goalEvents,
+    {
+      seq: 2,
+      time: 2,
+      type: 'user/message',
+      data: deleteTurnsCarrier([2], 'delete-goal-round'),
+      surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 },
+    },
+  ])
+  assert.deepEqual(after, before)
+})
+
+testContract('a copied goal prompt stays replay data in the DSH goal fold', () => {
+  const events = fixture()
+  const goalPrompt = events.find(item => item.seq === 9)
+  goalPrompt.data = {
+    ...goalPrompt.data,
+    source: {
+      kind: 'goal',
+      goalId: 'goal-contract',
+      revision: 1,
+      round: 1,
+    },
+    content: [{ type: 'text', text: '<goal_round>Round: 1/8' }],
+  }
+  const snapshot = findLeafSnapshot(events, 'a2')
+  assert.ok(snapshot)
+  const writes = buildCleanConversationWrites({
+    events,
+    snapshot,
+    startSeq: 0,
+    baseTurn: 1,
+    operationId: 'goal-replay-contract',
+  })
+  const copied = writes.find(write => (
+    write.type === 'user/message' && write.replayOf === goalPrompt.seq
+  ))
+  assert.ok(copied)
+  assert.equal(copied.data.source.kind, GOAL_REPLAY_SOURCE_KIND)
+  const goalEvents = [
+    {
+      seq: 0,
+      time: 0,
+      type: 'goal/change',
+      data: {
+        kind: 'goal/change',
+        version: 1,
+        operation: 'create',
+        goal: {
+          id: 'goal-contract',
+          revision: 1,
+          objective: 'finish the goal contract',
+          phase: 'active',
+          maxGoalRounds: 8,
+        },
+        roundsStarted: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    },
+    {
+      ...goalPrompt,
+      seq: 1,
+      time: 1,
+    },
+  ]
+  const before = foldGoal(goalEvents)
+  assert.equal(before.roundsStarted, 1)
+  const after = foldGoal([
+    ...goalEvents,
+    {
+      seq: 2,
+      time: 2,
+      type: 'user/message',
+      data: copied.data,
+      surfaceOp: 'append',
+    },
+  ])
+  assert.deepEqual(after, before)
 })
 
 function testContract(name, fn) {

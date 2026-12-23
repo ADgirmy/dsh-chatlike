@@ -671,6 +671,7 @@ window.__ModuleLoader__.load({
       'delete.option.selected': 'Delete selected messages only',
       'delete.option.selectedAndDependents': 'Delete selected messages and all dependent messages',
       'delete.warning': 'This cannot be undone.',
+      'delete.goalNote': 'Deleting this Goal-related turn removes only its branch reference and display. Goal state and round counters in the log are not rolled back.',
       'delete.deleting': 'Deleting...',
       'delete.unflushed': 'The current version was removed from this view, but DSH could not confirm its deletion was saved to disk. It may return after a reload or restart.',
       'dialog.cancel': 'Cancel',
@@ -693,7 +694,7 @@ window.__ModuleLoader__.load({
       'error.busy': 'The session is generating or compacting. Try again when it is idle.',
       'error.pending': 'Another action is already running for this session.',
       'error.editingLocked': 'Exit edit mode before editing, regenerating, deleting, hiding, or switching versions.',
-      'error.goalLocked': 'This message is part of the goal path and is read-only.',
+      'error.goalLocked': 'This Goal-related action is disabled by the current goal policy.',
       'error.stale': 'This message is no longer in the current context.',
       'error.unavailable': 'This turn cannot be changed right now.',
       'error.empty': 'The message body cannot be empty.',
@@ -888,7 +889,7 @@ window.__ModuleLoader__.load({
       'tree.openInChat': 'Open in Chat',
       'tree.openInChatFailed': 'Could not open the Chat view.',
       'tree.openInTreeFailed': 'Could not open the Tree view.',
-      'tree.goalLocked': 'Goal protected',
+      'tree.goalLocked': 'Goal turn',
       'tree.actionFailed': 'Could not complete this action.',
       'tree.readOnly': 'This conversation is read-only.',
       'tree.detached': 'History fragment — read-only',
@@ -902,7 +903,7 @@ window.__ModuleLoader__.load({
       'tree.searchCurrent': 'Current branch only',
       'tree.searchHidden': 'Hidden versions',
       'tree.searchUnfinished': 'Unfinished',
-      'tree.searchGoal': 'Goal protected',
+      'tree.searchGoal': 'Goal turns',
       'tree.searchResults': '{count} matching messages',
       'tree.searchNoResults': 'No matching messages.',
       'tree.searchClear': 'Clear',
@@ -1078,6 +1079,7 @@ window.__ModuleLoader__.load({
       'delete.option.selected': '仅删除选中的消息',
       'delete.option.selectedAndDependents': '删除选中的消息及所有后续依赖消息',
       'delete.warning': '删除后无法撤销。',
+      'delete.goalNote': '删除此 Goal 相关轮次只会移除分支引用和当前展示，不会回退日志中的 Goal 状态与轮次计数。',
       'delete.deleting': '删除中…',
       'delete.unflushed': '当前版本已从当前视图移除，但无法确认已写入磁盘；刷新页面或重启后可能恢复。',
       'dialog.cancel': '取消',
@@ -1100,7 +1102,7 @@ window.__ModuleLoader__.load({
       'error.busy': '会话正在生成或压缩中，请稍后再试。',
       'error.pending': '这个会话已有操作正在进行，请稍候。',
       'error.editingLocked': '请先退出编辑模式，再编辑、重新生成、删除、隐藏或切换版本。',
-      'error.goalLocked': '这条消息位于目标相关的对话路径中，当前为只读，不能编辑或切换版本。',
+      'error.goalLocked': '当前 Goal 策略不允许执行此操作。',
       'error.stale': '这条消息已经不在当前上下文中。',
       'error.unavailable': '当前无法操作这一轮消息。',
       'error.empty': '消息正文不能为空。',
@@ -1295,7 +1297,7 @@ window.__ModuleLoader__.load({
       'tree.openInChat': '在对话中查看',
       'tree.openInChatFailed': '无法打开对话视图。',
       'tree.openInTreeFailed': '无法打开分支树。',
-      'tree.goalLocked': 'Goal 保护',
+      'tree.goalLocked': 'Goal 轮次',
       'tree.actionFailed': '无法完成此操作。',
       'tree.readOnly': '此会话当前为只读，暂时无法切换版本。',
       'tree.detached': '历史片段，仅可预览',
@@ -1309,7 +1311,7 @@ window.__ModuleLoader__.load({
       'tree.searchCurrent': '只看当前分支',
       'tree.searchHidden': '隐藏版本',
       'tree.searchUnfinished': '未完成',
-      'tree.searchGoal': 'Goal 保护',
+      'tree.searchGoal': 'Goal 轮次',
       'tree.searchResults': '{count} 条匹配消息',
       'tree.searchNoResults': '没有匹配的消息。',
       'tree.searchClear': '清除',
@@ -10541,6 +10543,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           sessionId,
           turn: info.turn,
           hasChildren: info.hasChildren === true,
+          ...(goalLocked ? { goalNote: t('delete.goalNote') } : {}),
           reload: () => controller.load(true),
           submit: (mode) => controller.deleteTurn(info.turn, mode),
         })
@@ -13212,6 +13215,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   onClick: () => { if (!busy) dialog.set(null) },
                 }, '×')),
             ),
+          active.goalNote === undefined
+            ? null
+            : h('p', { className: 'dshcl-tree-delete-note' }, active.goalNote),
           simpleDelete || active.treeNote === undefined
             ? null
             : h('p', { className: 'dshcl-tree-delete-note' }, active.treeNote),
@@ -13830,7 +13836,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           for (const branch2 of branch1.branch2s ?? []) {
             const node = model.byBranch2?.get(branch2.id)
             const actionable = wanted.has(branch2.id) && node !== undefined
-              && node.reachable === true && node.branch2.goalLocked !== true
+              && node.reachable === true
             if (actionable && (!skipDescendants || selectedAncestor !== true)) selected.push(node)
             const child = model.childByBranch2?.get(branch2.id)
             if (child !== undefined) visit(child, selectedAncestor === true || actionable)
@@ -14891,8 +14897,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const batchHide = branchTreeVisibilityTargets(selectedNodes, true)
       const batchShow = branchTreeVisibilityTargets(selectedNodes, false)
       const hasBatchSelectable = [...model.byBranch2.values()].some(node =>
-        node.reachable === true && node.branch2.goalLocked !== true
-        && node.record.compressed !== true)
+        node.reachable === true && node.record.compressed !== true)
       const multiSelectDisabled = !chatlikeUiVisible || loading || switching !== null
         || (!multiSelect && (mutationBlocked || !hasBatchSelectable))
       const pickNode = (branch2Id) => {
@@ -14910,8 +14915,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const toggleBatchSelection = (branch2Id) => {
         if (!chatlikeUiVisible || !multiSelect || loading || mutationBlocked || switching !== null) return
         const node = model.byBranch2.get(branch2Id)
-        if (node === undefined || node.reachable !== true || node.branch2.goalLocked === true
-          || node.record.compressed === true) return
+        if (node === undefined || node.reachable !== true || node.record.compressed === true) return
         setSelectedIds(current => {
           const next = new Set(current)
           if (next.has(branch2Id)) next.delete(branch2Id)
@@ -14978,7 +14982,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const selectAria = t('tree.selectAria', { prompt: promptIndex, reply: replyIndex + 1 })
         const batchNode = model.byBranch2.get(branch2.id)
         const batchCheckDisabled = batchNode === undefined || batchNode.reachable !== true
-          || branch2.goalLocked === true || record.compressed === true
+          || record.compressed === true
           || !chatlikeUiVisible || loading || mutationBlocked || switching !== null
         return h(React.Fragment, { key: branch2.id },
           h('div', {
@@ -15173,8 +15177,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const switchSelected = async () => {
         if (selected === null || selected.branch2.active === true || mutationBlocked || switching !== null) return
-        if (selected.reachable !== true || selected.branch2.goalLocked === true
-          || selectedCompressed || !selectedSelectable) return
+        if (selected.reachable !== true || selectedCompressed || !selectedSelectable) return
         const branch2Id = selected.branch2.id
         setSwitching(`${branch2Id}:switch`)
         setActionError(null)
@@ -15204,8 +15207,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const toggleSelectedVisibility = async () => {
         if (selected === null || mutationBlocked || switching !== null) return
-        if (selected.reachable !== true || selected.branch2.goalLocked === true
-          || selectedCompressed) return
+        if (selected.reachable !== true || selectedCompressed) return
         const branch2Id = selected.branch2.id
         const hidden = selected.branch2.hidden !== true
         setSwitching(`${branch2Id}:visibility`)
@@ -15229,8 +15231,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       const deleteSelected = () => {
         if (selected === null || mutationBlocked || switching !== null) return
-        if (selected.reachable !== true || selected.branch2.goalLocked === true
-          || selectedCompressed || !selectedSelectable) return
+        if (selected.reachable !== true || selectedCompressed || !selectedSelectable) return
         if (dialog === undefined || dialog === null || typeof dialog.set !== 'function') {
           setActionError(t('tree.actionFailed'))
           return
@@ -15242,6 +15243,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           sessionId,
           hasChildren: model.childByBranch2.has(selected.branch2.id),
           treeNote: t('tree.deleteNote'),
+          ...(selected.branch2.goalLocked === true ? { goalNote: t('delete.goalNote') } : {}),
           submit: async (mode) => {
             const result = await requestJson('/tree-delete', {
               method: 'POST',
@@ -15518,9 +15520,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         actionError === null || multiSelect ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'alert' }, actionError),
         status === null || multiSelect ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'status' }, status),
         h('div', { className: 'dshcl-tree-detail-action' },
-          selected.branch2.goalLocked === true
-            ? h('span', { className: 'dshcl-tree-tag' }, t('error.goalLocked'))
-            : selected.reachable !== true
+          selected.reachable !== true
               ? h('span', { className: 'dshcl-tree-tag' }, t('tree.detached'))
               : tree.writable !== true
                 ? h('span', { className: 'dshcl-tree-tag' }, t('tree.readOnly'))

@@ -4,12 +4,14 @@
  * A policy is a small synchronous object:
  *   { version: 1, id: string, capabilities(context) -> { edit?, regenerate?, hide?, delete?, branch? } }
  * `context` receives { messageId, role, turn, goalLocked }.
- * Missing capabilities default to false. The installed version deliberately
- * ships a read-only policy: DSH's goal fold strict-replays the whole log and
- * rejects branch replays that copy goal-sourced turns. A future version can
- * supply a more capable implementation through `runtime.goalMessagePolicy` or
- * the optional `chatlikeGoalMessagePolicy` context service without changing
- * the projection or the host's goal-turn detection.
+ * Missing capabilities default to false. The installed default allows every
+ * action. Goal state itself is never edited: historical goal-sourced prompts
+ * copied to another branch are marked as replay history, and native prompt
+ * paths re-admit ordinary user messages, so DSH's strict goal fold never sees
+ * an extra admitted round. Raw goal/change and goal-sourced events stay in the
+ * log. A custom policy can still restrict actions through
+ * `runtime.goalMessagePolicy` or the optional `chatlikeGoalMessagePolicy`
+ * context service without changing the projection or goal-turn detection.
  */
 export const GOAL_MESSAGE_POLICY_VERSION = 1
 export const GOAL_MESSAGE_CAPABILITY_NAMES = Object.freeze([
@@ -18,16 +20,19 @@ export const GOAL_MESSAGE_CAPABILITY_NAMES = Object.freeze([
 export const GOAL_MESSAGE_CAPABILITIES_NONE = Object.freeze({
   edit: false, regenerate: false, hide: false, delete: false, branch: false,
 })
+export const GOAL_MESSAGE_CAPABILITIES_ALL = Object.freeze({
+  edit: true, regenerate: true, hide: true, delete: true, branch: true,
+})
 export const DEFAULT_GOAL_MESSAGE_POLICY = Object.freeze({
   version: GOAL_MESSAGE_POLICY_VERSION,
-  id: 'goal-messages-read-only',
+  id: 'goal-messages-all',
   reasonCode: 'goal-locked',
   reasonKey: 'error.goalLocked',
-  reasonMessage: 'Goal-related messages are read-only.',
-  capabilities() { return GOAL_MESSAGE_CAPABILITIES_NONE },
+  reasonMessage: 'Goal-related actions are restricted by the current goal policy.',
+  capabilities() { return GOAL_MESSAGE_CAPABILITIES_ALL },
 })
 
-/** Normalize a candidate policy; invalid or absent policies stay read-only. */
+/** Normalize a candidate policy; invalid or absent policies use the allow-all default. */
 export function normalizeGoalMessagePolicy(policy) {
   if (policy === undefined || policy === null) return DEFAULT_GOAL_MESSAGE_POLICY
   if (typeof policy !== 'object' || policy.version !== GOAL_MESSAGE_POLICY_VERSION
@@ -68,5 +73,5 @@ export function goalMessageReasonKey(policy) {
 
 export function goalMessageReasonMessage(policy) {
   if (typeof policy?.reasonMessage === 'string' && policy.reasonMessage !== '') return policy.reasonMessage
-  return 'Goal-related messages are read-only.'
+  return 'Goal-related actions are restricted by the current goal policy.'
 }
