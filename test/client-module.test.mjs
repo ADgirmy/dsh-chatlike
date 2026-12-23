@@ -344,6 +344,8 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes("className: 'dshcl-share-native-answer'"))
   assert.ok(source.includes('dangerouslySetInnerHTML: { __html: message.nativeAnswerHtml }'))
   assert.ok(source.includes('.dshcl-share-card .dshcl-share-answer :not(pre)>code{overflow-wrap:normal;word-break:normal}'))
+  assert.ok(source.includes('.dshcl-share-card,.dshcl-share-card *{scrollbar-width:none!important;-ms-overflow-style:none!important}'))
+  assert.ok(source.includes('.dshcl-share-card::-webkit-scrollbar,.dshcl-share-card *::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}'))
   assert.ok(source.includes('skipFonts: false'))
   assert.equal(source.includes('skipFonts: true'), false)
   assert.ok(source.includes('shareTurnDetailsWithUsage('))

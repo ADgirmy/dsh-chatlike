@@ -5,6 +5,12 @@
 ## 中文
 
 
+### Unreleased — 2026-12-23
+
+- **修复分享图片包含滚动条的问题。** 分享图片渲染表格、图表等可滚动内容时，不再把横向或纵向滚动条绘制进图片。
+
+
+
 ### 2.0.0 — 2026-12-23
 
 - **⚠️重构了 Chatlike 底层分支存储结构。⚠️** 现在Chatlike的分支存储将直接依赖 DSH 的原始会话日志，不再读取 Surface 或独立储存，增强了对话信息都稳定性，优化储存空间。旧会话须手动点击插件详情页“修复损坏的会话”进行新结构迁移，否则无法使用。
@@ -174,6 +180,10 @@
 ---
 
 ## English
+
+### Unreleased — 2026-12-23
+
+- **Fixed scrollbars appearing in shared images.** Tables, charts, and other scrollable content no longer render horizontal or vertical scrollbars into the exported image.
 
 ### 2.0.0 — 2026-12-23
 

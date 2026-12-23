@@ -1505,6 +1505,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 @keyframes dshcl-share-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.dshcl-share-loading-spinner{animation:none}}
 .dshcl-share-card{box-sizing:border-box;display:flex;flex:none;flex-direction:column;gap:20px;width:760px;min-width:760px;padding:28px 24px 24px;border:1px solid var(--dsw-alias-border-l1);border-radius:18px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-soft);font-family:var(--dsw-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.dshcl-share-card,.dshcl-share-card *{scrollbar-width:none!important;-ms-overflow-style:none!important}
+.dshcl-share-card::-webkit-scrollbar,.dshcl-share-card *::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
 .dshcl-share-message{display:flex;flex-direction:column;gap:16px;min-width:0}
 .dshcl-share-message + .dshcl-share-message{padding-top:16px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .dshcl-share-context{display:flex;flex-direction:column;gap:3px;min-width:0;padding-bottom:14px;border-bottom:.5px solid var(--dsw-alias-border-l2)}
