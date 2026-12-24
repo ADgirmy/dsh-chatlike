@@ -2457,6 +2457,8 @@ test('editing a user prompt can immediately regenerate through the native agent 
   assert.equal(finished.json.messages['u-native-1'].text, 'edited first prompt')
   assert.deepEqual(finished.json.messages['u-native-1'].branch1, { index: 2, total: 2 })
   assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.equal(finished.json.messages['a-native-1'].promptMessageId, 'u-native-1')
+  assert.deepEqual(finished.json.messages['a-native-1'].branch1, { index: 2, total: 2 })
   assert.deepEqual(finished.json.messages['a-native-1'].branch2, { index: 1, total: 1 })
   assert.deepEqual(finished.json.hiddenTurns, [2, 3])
   assert.equal(finished.json.supersededTurns.includes(1), true)

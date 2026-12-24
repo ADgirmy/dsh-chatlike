@@ -1,6 +1,6 @@
 {
   "name": "dsh-chatlike",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "author": "adgirmy",
   "license": "MIT",
   "homepage": "https://github.com/ADgirmy/dsh-chatlike#readme",
@@ -74,6 +74,7 @@
     "@deepseek-ai/schemastery": "~3.20.1"
   },
   "devDependencies": {
+    "@shikijs/langs": "^4.4.3",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-document": "3.35.2",
     "@tiptap/extension-image": "3.35.2",
@@ -85,6 +86,7 @@
     "esbuild": "0.28.2",
     "html-to-image": "1.11.13",
     "katex": "0.18.10",
+    "shiki": "^4.4.3",
     "tiptap-footnotes": "4.0.1"
   }
 }

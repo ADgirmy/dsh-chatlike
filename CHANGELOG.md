@@ -5,6 +5,13 @@
 ## 中文
 
 
+### 2.0.2 — 2026-12-24
+
+- **富文本编辑器支持代码块内 Shiki 渲染。** 现在编辑器也会同步 DSH 的代码块 Shiki 渲染了。
+- **修复终止消息会导致按钮卡住的问题。** 现在终止消息不再会使按钮处于等待状态。
+
+
+
 ### 2.0.1 — 2026-12-23
 
 - **全面支持了goal轮次的操作。** 得益于新存储架构，现在操作goal轮次不会有任何影响了。
@@ -183,6 +190,11 @@
 ---
 
 ## English
+
+### 2.0.2 — 2026-12-24
+
+- **Rich-text editor now supports Shiki highlighting in code blocks.** The editor now renders code blocks with the same Shiki highlighting as DSH.
+- **Fixed buttons getting stuck after a message is stopped.** Stopping a message no longer leaves message actions waiting for generation to finish.
 
 ### 2.0.1 — 2026-12-23
 

@@ -3575,14 +3575,15 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const maintainTree = writable && !busy && !pendingGeneration
       && pendingNativeOperations(log.events, sessionId).length === 0
     if (branchMode === 'v2') {
-      table = await getHydratedExchangeTable({
-        sessionId,
-        events: log.events,
-      })
-      entriesTable = table
       if (maintainTree) {
         try {
           await withSessionLock(sessionId, async () => {
+            // Read the relation store only after the lock so a concurrent
+            // lineage capture from the just-finished turn is visible here.
+            table = await getHydratedExchangeTable({
+              sessionId,
+              events: log.events,
+            })
             await ensureTreeLocked({
               sessionId,
               table,
@@ -3595,6 +3596,13 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           logWarn(ctx, `[${PLUGIN_ID}] could not refresh branch anchors during state: ${errorText(error)}`)
         }
       }
+      if (table === undefined) {
+        table = await getHydratedExchangeTable({
+          sessionId,
+          events: log.events,
+        })
+      }
+      entriesTable = table
     } else {
       const baseTable = writable ? await getExchangeTable() : undefined
       entriesTable = baseTable
@@ -3642,6 +3650,13 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     }
     const messageMap = {}
     const seenTurns = new Set()
+    const pendingNativeByPromptMessageId = new Map()
+    for (const operation of pendingNativeOperations(log.events, sessionId)) {
+      const promptEvent = findPromptEvent(log.events, operation?.plan?.promptRequestId)
+      if (promptEvent !== undefined && typeof promptEvent.data?.id === 'string') {
+        pendingNativeByPromptMessageId.set(promptEvent.data.id, operation)
+      }
+    }
 
     const branchEntries = entriesTable === undefined
       ? []
@@ -3689,6 +3704,22 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
 
       const branch1 = exchange === undefined ? undefined : activeBranch1Of(exchange)
       const branch2 = branch1 === undefined ? undefined : activeBranch2Of(branch1)
+      const pendingNative = exchange === undefined
+        ? pendingNativeByPromptMessageId.get(prompt.messageId)
+        : undefined
+      const pendingNativePrevious = pendingNative?.plan?.previousExchange
+      const pendingNativeBranch1 = pendingNativePrevious !== undefined
+        && pendingNativePrevious.sessionId === sessionId
+        ? activeBranch1Of(pendingNativePrevious)
+        : undefined
+      const branch1Info = exchange !== undefined && branch1 !== undefined
+        ? { index: branch1IndexOf(exchange) + 1, total: exchange.branch1s.length }
+        : pendingNativeBranch1 !== undefined
+          ? {
+              index: branch1IndexOf(pendingNativePrevious) + 1,
+              total: pendingNativePrevious.branch1s.length,
+            }
+          : undefined
       const promptAttachments = branch1 !== undefined && Array.isArray(branch1.attachments)
         ? branch1.attachments
         : (Array.isArray(promptContent)
@@ -3734,9 +3765,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         hidden,
         hasChildren: branch2 !== undefined && childBranch2Ids.has(branch2.id),
         nonTextBlocks: nonTextCount(promptContent),
-        ...(exchange !== undefined && branch1 !== undefined
-          ? { branch1: { index: branch1IndexOf(exchange) + 1, total: exchange.branch1s.length } }
-          : {}),
+        ...(branch1Info === undefined ? {} : { branch1: branch1Info }),
         ...(exchange !== undefined && branch1 !== undefined && branch2 !== undefined
           ? { branch2: { index: branch2IndexOf(branch1) + 1, total: branch1.branch2s.length } }
           : {}),
@@ -3754,6 +3783,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         messageMap[primary.messageId] = {
           role: 'assistant',
           turn,
+          promptMessageId: prompt.messageId,
           createdAt: branch2?.createdAt ?? primary.event?.time,
           nativeText: assistantText,
           text: branch2?.text ?? assistantText,
@@ -3770,6 +3800,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
           answerVersionCount,
           unfinished,
           branchKind: branch2?.kind ?? 'original',
+          ...(branch1Info === undefined ? {} : { branch1: branch1Info }),
           ...(branch2?.usage === undefined ? {} : { usage: structuredClone(branch2.usage) }),
           hidden,
           hasChildren: branch2 !== undefined && childBranch2Ids.has(branch2.id),

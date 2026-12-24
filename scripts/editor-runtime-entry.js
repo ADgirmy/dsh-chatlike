@@ -12,6 +12,7 @@ import { TaskList } from '@tiptap/extension-task-list'
 import { TaskItem } from '@tiptap/extension-task-item'
 import { Mathematics } from '@tiptap/extension-mathematics'
 import { Footnote, FootnoteReference, Footnotes } from 'tiptap-footnotes'
+import { DshCodeHighlight } from './editor-syntax-highlight.js'
 
 // DSH stores the Markdown fence language in data-dshcl-lang. Tiptap's stock
 // CodeBlock parses a language-* class only and must not drop this attribute on
@@ -526,5 +527,5 @@ export {
   Table, TableCell, TableHeader, TableRow, TaskItem, TaskList,
   DshRawMarkdown, DshSourceMarkdown, createNodeFromContent, getHTMLFromFragment, getMarkRange,
   DshDocument, DshFootnotes, DshFootnote, DshFootnoteReference,
-  DshFootnoteBackrefs, DshFootnoteEditing,
+  DshFootnoteBackrefs, DshFootnoteEditing, DshCodeHighlight,
 }

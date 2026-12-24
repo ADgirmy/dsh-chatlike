@@ -870,7 +870,7 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.equal(source.includes('dshcl-tree-subtitle'), false)
   assert.equal(source.includes("'tree.subtitle'"), false)
   assert.ok(source.includes('.dshcl-tree-detail{align-self:start;box-sizing:border-box;min-width:0;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;'))
-  assert.ok(source.includes('.dshcl-tree-forest{width:auto;min-width:0;max-width:100%}'))
+  assert.ok(source.includes('.dshcl-tree-forest{width:max-content;min-width:100%}'))
   assert.ok(source.includes('.dshcl-tree-history{filter:grayscale(1);opacity:.6}'))
   assert.equal(source.includes('dshcl-tree-history-divider'), false)
   assert.equal(source.includes("'tree.otherRoots'"), false)
@@ -1680,6 +1680,28 @@ test('hiding a version no longer disables edit, regenerate, or unfinished retry 
   assert.notEqual(byLabel(assistantButtons, 'action.regenerate').disabled, true)
   assert.notEqual(byLabel(assistantButtons, 'action.viewInTree'), undefined)
   assert.equal(byLabel(buttons(userActions, { messageId: 'u1' }), 'action.viewInTree'), undefined)
+  snapshot.messages.u1.branch1 = { index: 2, total: 3 }
+  snapshot.messages.a1.branch1 = { index: 2, total: 3 }
+  snapshot.messages.a1.promptMessageId = 'u1'
+  const collectNodes = value => {
+    if (Array.isArray(value)) return value.flatMap(collectNodes)
+    if (value === null || value === undefined || typeof value !== 'object') return []
+    return [value, ...collectNodes(value.children)]
+  }
+  const assistantTreeNodes = collectNodes(
+    renderRegisteredComponent(assistantActions, { ...props, messageId: 'a1' }),
+  )
+  assert.equal(assistantTreeNodes.some(node => typeof node.props?.onSwitch === 'function'), false)
+  const userTreeNodes = collectNodes(
+    renderRegisteredComponent(userActions, { ...props, messageId: 'u1' }),
+  )
+  assert.ok(userTreeNodes.some(node => (
+    node.props?.info?.index === 2 && node.props?.info?.total === 3
+    && typeof node.props?.onSwitch === 'function'
+  )))
+  delete snapshot.messages.u1.branch1
+  delete snapshot.messages.a1.branch1
+  delete snapshot.messages.a1.promptMessageId
   const quickPreferences = plugin.__chatlikeEditor.uiPreferences
   const originalQuickPreferences = quickPreferences.get()
   quickPreferences.set({ ...originalQuickPreferences, enabledQuickButtons: ['viewInTree'] })
@@ -2785,6 +2807,86 @@ test('a native stream end checks generation settlement without waiting for the r
   controller.dispose()
 })
 
+test('a stopped native regeneration still releases its pending state through the event watch', async () => {
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const registrations = []
+  const initial = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [], generation: null,
+    messages: {
+      a2: { role: 'assistant', turn: 2, text: 'old answer', canRegenerate: true },
+    },
+  }
+  const pending = {
+    ok: true, writable: true, busy: true, hiddenTurns: [], supersededTurns: [],
+    generation: { pending: true, mode: 'native', targetMessageId: 'a2' },
+    messages: initial.messages,
+  }
+  const stopped = {
+    ok: true, writable: true, busy: false, hiddenTurns: [], supersededTurns: [],
+    generation: {
+      pending: false, mode: 'native', targetMessageId: 'a2',
+      error: { code: 'aborted', message: 'The native regeneration was cancelled.' },
+    },
+    messages: initial.messages,
+  }
+  const json = value => ({ ok: true, status: 200, async json() { return value } })
+  let stateRequests = 0
+  sandbox.fetch = async (url, init) => {
+    if (url === '/dsh-chatlike/state?sessionId=session-x') {
+      stateRequests += 1
+      return json(stateRequests === 1 ? initial : stopped)
+    }
+    if (url === '/dsh-chatlike/regenerate' && init?.method === 'POST') {
+      return json({ ok: true, pending: true, targetMessageId: 'a2', state: pending })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  let subscriber
+  const eventSource = {
+    subscribe(listener) {
+      subscriber = listener
+      return () => { subscriber = undefined }
+    },
+    getSnapshot() {
+      return { change: { entries: [{ event: { type: 'turn/end' } }] } }
+    },
+  }
+  plugin.apply({
+    effect(fn) { fn(); return () => {} },
+    locale: { register: () => () => {} },
+    get(service) {
+      return service === 'sessions' ? { binding: () => ({ eventSource }) } : undefined
+    },
+    slots: {
+      inject(key, callback) { registrations.push({ key, value: callback() }) },
+      register(options, component) { return { options, component } },
+    },
+  })
+  const controller = registrations[0].value.options.inject('session-x').controller
+  await controller.load()
+  const regeneration = controller.regenerate('a2')
+  for (let attempt = 0; attempt < 100 && controller.get().generation?.pending !== true; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  assert.equal(controller.get().pending.kind, 'regenerate')
+  assert.equal(typeof subscriber, 'function')
+  subscriber()
+  const result = await regeneration
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'aborted')
+  assert.equal(controller.get().generation.pending, false)
+  assert.equal(controller.get().generation.ready, undefined)
+  assert.equal(controller.get().pending, null)
+  controller.dispose()
+})
+
 test('a ready native branch unlocks the regeneration wait without waiting for the final settlement scan', async () => {
   let loaded
   const sandbox = {
@@ -3134,6 +3236,7 @@ test('an edit-triggered regeneration keeps the early fade until the new path rev
   await editing
   assert.equal(controller.get().pending, null)
   assert.equal(controller.get().generation.pending, true)
+  assert.equal(controller.get().branchSwitchPending, false)
   for (let attempt = 0; attempt < 100 && fadeStates.length < 3; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 5))
   }
@@ -6996,6 +7099,16 @@ test('footnote Tiptap nodes keep numeric ids as strings when parsing HTML', () =
   assert.equal(typeof referenceId, 'string')
 })
 
+test('the editor runtime exports DSH-style Shiki code highlighting', () => {
+  const context = { window: { __ModuleLoader__: { load() {} } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, context, { filename: 'client.js' })
+  const runtime = context.__DshChatlikeTiptap
+  assert.equal(typeof runtime.DshCodeHighlight, 'object')
+  assert.equal(runtime.DshCodeHighlight.name, 'dshCodeHighlight')
+  assert.equal(source.includes('--shiki-'), true)
+  assert.equal(source.includes('css-variables'), true)
+})
+
 test('footnote insertion helper guards invalid selections and picks a unique label', () => {
   let loaded
   vm.runInNewContext(source, {
@@ -7894,6 +8007,7 @@ test('the assistant pencil opens the in-place editor state and locks other messa
   assert.equal(source.includes('markdownToEditorHtml(candidate, undefined, { rawUnsupported: true })'), false)
   assert.equal(source.includes('markdownToEditorHtml(draftRef.current, undefined, { rawUnsupported: true })'), true)
   assert.equal(source.includes('TiptapRuntime.DshRawMarkdown'), true)
+  assert.equal((source.match(/TiptapRuntime\.DshCodeHighlight/g) ?? []).length, 2)
   assert.equal((source.match(/TiptapRuntime\.DshRawMarkdown/g) ?? []).length, 2)
   assert.equal((source.match(/TiptapRuntime\.DshFootnoteBackrefs/g) ?? []).length, 2)
   assert.equal((source.match(/TiptapRuntime\.DshFootnoteEditing/g) ?? []).length, 1)
@@ -10356,9 +10470,9 @@ test('completion avoids remounting message actions and redundant visibility scan
   assert.ok(source.includes(
     '[data-conversation-session][data-dshcl-actions-running="1"] .dshcl-actions',
   ))
-  assert.ok(source.includes(
+  assert.equal(source.includes(
     '[data-conversation-session][data-dshcl-actions-running="1"] .dshcl-branch-group',
-  ))
+  ), false)
   assert.ok(source.includes("root.setAttribute?.('data-dshcl-actions-running', '1')"))
   assert.ok(source.includes("root.removeAttribute?.('data-dshcl-actions-running')"))
   assert.equal(source.includes('messageActionsRunning'), false)
