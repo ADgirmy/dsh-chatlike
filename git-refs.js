@@ -6,7 +6,6 @@ import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_OUTPUT_BYTES = 1024 * 1024
 
 export class GitReferenceError extends Error {
@@ -35,16 +34,11 @@ function runGit(args) {
       encoding: 'utf8',
       env: gitEnvironment(),
       maxBuffer: GIT_MAX_OUTPUT_BYTES,
-      timeout: GIT_TIMEOUT_MS,
       windowsHide: true,
     }, (error, stdout, stderr) => {
       if (error) {
         if (error.code === 'ENOENT') {
           reject(new GitReferenceError('unavailable', 'Git is not available on this host.'))
-          return
-        }
-        if (error.killed) {
-          reject(new GitReferenceError('timeout', 'Git did not answer in time.'))
           return
         }
         const detail = String(stderr || error.message || '')

@@ -595,6 +595,16 @@ window.__ModuleLoader__.load({
       },
       footnotes: 'Footnotes',
     }
+    let nativeUiPrimitives
+    function getUiPrimitives() {
+      if (nativeUiPrimitives !== undefined) return nativeUiPrimitives
+      try {
+        nativeUiPrimitives = require('@deepseek-ai/dsh-client-ui-primitives/client') ?? null
+      } catch {
+        nativeUiPrimitives = null
+      }
+      return nativeUiPrimitives
+    }
     let nativeMarkdownSupport
     function getNativeMarkdownSupport() {
       if (nativeMarkdownSupport !== undefined) return nativeMarkdownSupport
@@ -873,7 +883,6 @@ window.__ModuleLoader__.load({
       'error.attachmentFailed': 'The edited message attachments could not be prepared for regeneration.',
       'error.unfinishedNotPreserved': 'The unfinished attempt could not be saved as a branch version (the branch may have changed during generation).',
       'error.branchUpdateFailed': 'The new reply remains on the conversation surface, but its branch version could not be recorded. Refresh the conversation to retry.',
-      'error.nativeTimeoutKept': 'The native turn did not reach a terminal outcome in time. It remains on the conversation surface; refresh after it stops to materialize its branch version.',
       'error.treeInconsistent': 'The visible branch tree does not match the saved paths. Refresh the conversation and try again. If it still cannot recover, click Repair damaged sessions on the plugin details page.',
       'composer.branchBusy': 'Updating branches or running direct regeneration. Wait for this operation to finish.',
       'composer.continueBusy': 'Continuing the message; this may take a while.',
@@ -928,6 +937,60 @@ window.__ModuleLoader__.load({
       'settings.group.general': 'General settings',
       'settings.group.animation': 'Animation',
       'settings.group.experimental': 'Experimental features',
+      'deepseekImport.title': 'Import DeepSeek chats',
+      'deepseekImport.description': 'Import chats from a DeepSeek website export ZIP. Choose the conversations to import, and every message-branch version is preserved.',
+      'deepseekImport.action': 'Import',
+      'deepseekImport.defaultWorkspace': 'Workspace',
+      'deepseekImport.dialog.title': 'Import DeepSeek chats',
+      'deepseekImport.dialog.drop': 'Drop a ZIP file here, or click to choose',
+      'deepseekImport.dialog.dropHint': 'deepseek_data-*.zip, exported from the DeepSeek website',
+      'deepseekImport.dialog.file': 'Export file',
+      'deepseekImport.dialog.changeFile': 'Change',
+      'deepseekImport.dialog.workspace': 'Import into',
+      'deepseekImport.dialog.chooseWorkspace': 'Choose workspace',
+      'deepseekImport.dialog.oneTimeNote': 'The import runs once. Later chats on the DeepSeek website are not synced automatically.',
+      'deepseekImport.dialog.limitNote': 'After parsing the ZIP you can choose conversations to import; one import can include up to {count}. Importing the same export again can create duplicate sessions.',
+      'deepseekImport.dialog.cancel': 'Cancel',
+      'deepseekImport.dialog.close': 'Close',
+      'deepseekImport.dialog.import': 'Import',
+      'deepseekImport.dialog.importing': 'Importing…',
+      'deepseekImport.dialog.importingCount': 'Importing {done}/{total}',
+      'deepseekImport.dialog.uploading': 'Uploading {percent}%',
+      'deepseekImport.dialog.parsing': 'Reading conversation titles…',
+      'deepseekImport.dialog.next': 'Next',
+      'deepseekImport.dialog.back': 'Back',
+      'deepseekImport.dialog.chooseTitle': 'Choose conversations to import',
+      'deepseekImport.dialog.chooseHint': 'Only checked conversations will be imported. The export contains {total} conversations.',
+      'deepseekImport.dialog.selectedCount': 'Selected {count}',
+      'deepseekImport.dialog.selectedOfLimit': 'Selected {count} of {limit}',
+      'deepseekImport.dialog.searchPlaceholder': 'Search conversation titles',
+      'deepseekImport.dialog.searchEmpty': 'No conversations match this search.',
+      'deepseekImport.dialog.selectAll': 'Select all',
+      'deepseekImport.dialog.selectNewest': 'Select newest {count}',
+      'deepseekImport.dialog.selectResults': 'Select results',
+      'deepseekImport.dialog.selectNewestResults': 'Select newest {count} results',
+      'deepseekImport.dialog.clearSelection': 'Clear',
+      'deepseekImport.dialog.importSelected': 'Import selected ({count})',
+      'deepseekImport.dialog.untitled': 'Untitled conversation',
+      'deepseekImport.dialog.done': 'Done',
+      'deepseekImport.result.imported.one': 'Imported {count} session into {name}.',
+      'deepseekImport.result.imported.other': 'Imported {count} sessions into {name}.',
+      'deepseekImport.result.omitted.one': '{count} older conversation exceeded the import limit and was not imported.',
+      'deepseekImport.result.omitted.other': '{count} older conversations exceeded the import limit and were not imported.',
+      'deepseekImport.result.skipped.one': '{count} conversation could not be imported.',
+      'deepseekImport.result.skipped.other': '{count} conversations could not be imported.',
+      'deepseekImport.error.too-large': 'The file is too large: the limit is {limit}.',
+      'deepseekImport.error.unreadable-archive': 'The file is not a readable ZIP archive.',
+      'deepseekImport.error.missing-manifest': 'This is not a DeepSeek export: manifest.json is missing.',
+      'deepseekImport.error.missing-index': 'This is not a DeepSeek export: chat_session_index.json is missing or unreadable.',
+      'deepseekImport.error.unsupported-version': 'This export format version is not supported.',
+      'deepseekImport.error.no-conversations': 'The export contains no conversations that can be imported.',
+      'deepseekImport.error.workspace-not-found': 'The chosen workspace no longer exists. Choose another one.',
+      'deepseekImport.error.busy': 'Another import is running. Try again later.',
+      'deepseekImport.error.staging-failed': 'Could not save the import archive to disk. Check the free disk space and try again.',
+      'deepseekImport.error.upload-failed': 'Upload failed: {message}',
+      'deepseekImport.error.request-failed': 'The import request failed: {message}',
+      'deepseekImport.error.unknown': 'Import failed: {message}',
       'settings.assistantImageInsertionEnabled.title': 'Allow inserting images in model messages',
       'settings.assistantImageInsertionEnabled.description': 'Warning: this feature is not fully supported by DSH and may corrupt messages. When enabled, the model message editor additionally shows an Add images button.',
       'settings.assistantImageInsertionEnabled.error': 'Could not save this setting. Try again.',
@@ -1039,11 +1102,12 @@ window.__ModuleLoader__.load({
       'tree.deleteNote': 'Tree deletion follows the same rules as deletion in Chat. If this version is not active, it will be selected first.',
       'tree.openInChat': 'Open in Chat',
       'tree.openInChatFailed': 'Could not open the Chat view.',
+      'tree.locateInChat': 'Locate in Chat',
       'tree.openInTreeFailed': 'Could not open the Tree view.',
       'tree.goalLocked': 'Goal turn',
       'tree.actionFailed': 'Could not complete this action.',
       'tree.readOnly': 'This conversation is read-only.',
-      'tree.detached': 'History fragment — read-only',
+      'tree.detached': 'History fragment',
       'tree.noText': '(No text preview)',
       'tree.selectAria': 'Select reply {reply} of prompt {prompt}',
       'tree.textMore': 'Expand',
@@ -1281,7 +1345,6 @@ window.__ModuleLoader__.load({
       'error.attachmentFailed': '无法为重新生成准备编辑后的消息附件。',
       'error.unfinishedNotPreserved': '这次未完成尝试未能保存为分支版本（生成期间分支可能发生了变化）。',
       'error.branchUpdateFailed': '新回答仍留在对话表面，但未能记录为分支版本；刷新对话后会再次尝试补齐。',
-      'error.nativeTimeoutKept': '原生回合未在等待时间内结束；它会保留在对话表面，待停止后刷新以补建分支版本。',
       'error.treeInconsistent': '当前显示的分支路径与保存的分支树不一致，请刷新对话后重试；如果仍无法恢复，请在插件详情页点击“修复损坏的会话”。',
       'composer.branchBusy': '正在更新分支或直接重生成，请稍候。',
       'composer.continueBusy': '正在续写消息，可能需要等待一段时间',
@@ -1336,6 +1399,60 @@ window.__ModuleLoader__.load({
       'settings.group.general': '通用设置',
       'settings.group.animation': '动画',
       'settings.group.experimental': '实验性功能',
+      'deepseekImport.title': '导入 DeepSeek 会话',
+      'deepseekImport.description': '从 DeepSeek 官网导出的 ZIP 文件导入聊天记录，解析后可勾选要导入的会话，并完整保留所有消息分支版本。',
+      'deepseekImport.action': '导入',
+      'deepseekImport.defaultWorkspace': '工作区',
+      'deepseekImport.dialog.title': '导入 DeepSeek 会话',
+      'deepseekImport.dialog.drop': '将 ZIP 文件拖到此处，或点击选择',
+      'deepseekImport.dialog.dropHint': 'DeepSeek 官网导出的 deepseek_data-*.zip',
+      'deepseekImport.dialog.file': '导出文件',
+      'deepseekImport.dialog.changeFile': '重新选择',
+      'deepseekImport.dialog.workspace': '导入到',
+      'deepseekImport.dialog.chooseWorkspace': '选择工作区',
+      'deepseekImport.dialog.oneTimeNote': '导入是一次性的，之后在 DeepSeek 官网的对话不会自动同步。',
+      'deepseekImport.dialog.limitNote': '解析 ZIP 后可勾选要导入的会话；每次最多导入 {count} 个，重复导入同一文件可能产生重复会话。',
+      'deepseekImport.dialog.cancel': '取消',
+      'deepseekImport.dialog.close': '关闭',
+      'deepseekImport.dialog.import': '导入',
+      'deepseekImport.dialog.importing': '正在导入…',
+      'deepseekImport.dialog.importingCount': '正在导入 {done}/{total}',
+      'deepseekImport.dialog.uploading': '正在上传 {percent}%',
+      'deepseekImport.dialog.parsing': '正在解析会话标题…',
+      'deepseekImport.dialog.next': '下一步',
+      'deepseekImport.dialog.back': '上一步',
+      'deepseekImport.dialog.chooseTitle': '选择要导入的会话',
+      'deepseekImport.dialog.chooseHint': '只导入勾选的会话。导出文件中共有 {total} 个会话。',
+      'deepseekImport.dialog.selectedCount': '已选择 {count} 个',
+      'deepseekImport.dialog.selectedOfLimit': '已选择 {count}/{limit} 个',
+      'deepseekImport.dialog.searchPlaceholder': '搜索会话标题',
+      'deepseekImport.dialog.searchEmpty': '没有匹配的会话。',
+      'deepseekImport.dialog.selectAll': '全选',
+      'deepseekImport.dialog.selectNewest': '选择最近 {count} 个',
+      'deepseekImport.dialog.selectResults': '全选结果',
+      'deepseekImport.dialog.selectNewestResults': '选择最近 {count} 个结果',
+      'deepseekImport.dialog.clearSelection': '全不选',
+      'deepseekImport.dialog.importSelected': '导入所选（{count}）',
+      'deepseekImport.dialog.untitled': '未命名会话',
+      'deepseekImport.dialog.done': '完成',
+      'deepseekImport.result.imported.one': '已导入 {count} 个会话到“{name}”。',
+      'deepseekImport.result.imported.other': '已导入 {count} 个会话到“{name}”。',
+      'deepseekImport.result.omitted.one': '{count} 个较早的会话超出导入上限，未导入。',
+      'deepseekImport.result.omitted.other': '{count} 个较早的会话超出导入上限，未导入。',
+      'deepseekImport.result.skipped.one': '{count} 个会话无法导入。',
+      'deepseekImport.result.skipped.other': '{count} 个会话无法导入。',
+      'deepseekImport.error.too-large': '文件过大：最多 {limit}。',
+      'deepseekImport.error.unreadable-archive': '该文件不是可读取的 ZIP 压缩包',
+      'deepseekImport.error.missing-manifest': '这不是 DeepSeek 导出数据：缺少 manifest.json。',
+      'deepseekImport.error.missing-index': '这不是 DeepSeek 导出数据：缺少 chat_session_index.json，或该文件无法读取。',
+      'deepseekImport.error.unsupported-version': '不支持该导出格式版本。',
+      'deepseekImport.error.no-conversations': '导出数据中没有可导入的会话。',
+      'deepseekImport.error.workspace-not-found': '所选工作区已不存在，请重新选择。',
+      'deepseekImport.error.busy': '已有一个导入正在进行，请稍后再试。',
+      'deepseekImport.error.staging-failed': '无法保存导入文件，请检查磁盘空间后重试。',
+      'deepseekImport.error.upload-failed': '上传失败：{message}',
+      'deepseekImport.error.request-failed': '导入请求失败：{message}',
+      'deepseekImport.error.unknown': '导入失败：{message}',
       'settings.assistantImageInsertionEnabled.title': '允许模型消息中插入图片',
       'settings.assistantImageInsertionEnabled.description': '警告：此功能并不完全被 DSH 支持，可能损坏消息。开启后模型消息编辑器会额外显示“添加图片”按钮。',
       'settings.assistantImageInsertionEnabled.error': '无法保存这个设置，请重试。',
@@ -1447,11 +1564,12 @@ window.__ModuleLoader__.load({
       'tree.deleteNote': '树内删除与对话内删除规则相同；如果此版本不是当前版本，会先切换到它。',
       'tree.openInChat': '在对话中查看',
       'tree.openInChatFailed': '无法打开对话视图。',
+      'tree.locateInChat': '在对话中定位',
       'tree.openInTreeFailed': '无法打开分支树。',
       'tree.goalLocked': 'Goal 轮次',
       'tree.actionFailed': '无法完成此操作。',
       'tree.readOnly': '此会话当前为只读，暂时无法切换版本。',
-      'tree.detached': '历史片段，仅可预览',
+      'tree.detached': '历史片段',
       'tree.noText': '（没有文本预览）',
       'tree.selectAria': '选择提问 {prompt} 的回答 {reply}',
       'tree.textMore': '展开',
@@ -1534,7 +1652,7 @@ html[data-dshcl-ui-visible="0"] .dshcl-backdrop,html[data-dshcl-ui-visible="0"] 
 [data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}
 .dshcl-actions{display:inline-flex;align-items:center;gap:8px}
 .dshcl-branch-group{display:inline-flex;align-items:center;order:-1}
- [data-conversation-session][data-dshcl-actions-running="1"] .dshcl-actions{display:none!important}
+[data-conversation-session][data-dshcl-actions-running="1"] .dshcl-actions{display:none!important}
 .dshcl-tooltip{display:inline-flex;align-items:safe center;gap:8px;position:fixed;z-index:100;width:max-content;box-sizing:border-box;max-width:min(50vw,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:3px 7px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);color:var(--dsw-alias-tooltip-label);font-size:13px;line-height:20px;white-space:pre-line;overflow-wrap:break-word;pointer-events:none;animation:dshcl-tooltip-in 150ms var(--ds-ease-in-out,ease)}
 .dshcl-tooltip[data-portal="1"]{z-index:1100}
 .dshcl-tooltip[data-side="bottom"]{transform:translateX(-50%)}
@@ -1850,7 +1968,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 /* A remote image in the continuation preview uses DSH's image surface treatment. */
 .dshcl-preview-image{display:block;width:auto;max-width:100%;height:auto;margin:16px 0;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-base);object-fit:contain}
 /* Branch tree: a resident conversation view that owns its scrollport like DSH's Stats view. */
-.dshcl-tree-view{isolation:isolate;display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-height:0;padding-bottom:calc(var(--dsh-composer-height,152px) + 8px);overflow:hidden;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
+.dshcl-tree-view{isolation:isolate;z-index:1;display:flex;flex-direction:column;flex:1 1 0;box-sizing:border-box;min-height:0;margin-block:1px calc(-1 * var(--dsh-composer-height,152px));overflow:hidden;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}
 .dshcl-tree-header{display:flex;flex:none;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 24px 14px}
 .dshcl-tree-heading{position:relative;flex:1 1 462px;min-width:0;max-width:748px}
 .dshcl-tree-title-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;min-width:0}
@@ -1864,7 +1982,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-multi-count{display:inline-flex;align-items:center;height:28px;padding:0 4px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
 .dshcl-tree-batch-note{flex:1 0 100%;margin-top:2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;text-align:right;overflow-wrap:anywhere}
 .dshcl-tree-batch-note-error{color:var(--dsw-alias-state-error-primary)}
-.dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px 24px;overscroll-behavior-y:none}
+.dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px calc(var(--dsh-composer-height,152px) + 32px);overscroll-behavior-y:none}
 .dshcl-tree-count{max-width:none;margin:0;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .dshcl-tree-search{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap;margin:8px 0 0}
 .dshcl-tree-search-input{flex:1 1 260px;min-width:160px;height:30px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
@@ -1979,7 +2097,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-tree-status-error{color:var(--dsw-alias-state-error-primary)}
 .dshcl-tree-retry{display:flex;justify-content:center;margin-top:10px}
 .dshcl-tree-locate-outline{position:fixed;z-index:1000;box-sizing:border-box;border:2px solid var(--dsw-alias-state-business-primary);border-radius:12px;pointer-events:none}
-@media (max-width:820px){.dshcl-tree-header{flex-wrap:wrap;padding:16px 16px 10px}.dshcl-tree-scroll{display:block;overflow-y:auto;padding:0 16px 20px}.dshcl-tree-layout{display:block;min-height:0}.dshcl-tree-tree-pane{height:auto;overflow-y:visible;overflow-x:auto}.dshcl-tree-detail{height:auto;max-height:none;margin-top:14px;overflow:visible}}
+@media (max-width:820px){.dshcl-tree-header{flex-wrap:wrap;padding:16px 16px 10px}.dshcl-tree-scroll{display:block;overflow-y:auto;padding:0 16px calc(var(--dsh-composer-height,152px) + 28px)}.dshcl-tree-layout{display:block;min-height:0}.dshcl-tree-tree-pane{height:auto;overflow-y:visible;overflow-x:auto}.dshcl-tree-detail{height:auto;max-height:none;margin-top:14px;overflow:visible}}
 /* Visual editing makes DSH's own Markdown DOM editable instead of replacing it. */
 .dshcl-tree-detail-tabs{display:flex;align-items:center;gap:4px;margin:0 0 12px;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .dshcl-tree-detail-tab{height:30px;padding:0 8px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1;cursor:pointer}
@@ -2021,6 +2139,89 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 .dshcl-dialog.dshcl-gitrefs-dialog{width:min(680px,100%);max-height:min(88vh,860px)}
 .dshcl-gitrefs-dialog-content{display:flex;flex-direction:column;min-width:0}
 .dshcl-inline-editor [data-footnotes]>h2.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.dshcl-imp-action{display:inline-flex;align-items:center;justify-content:center;flex:none;height:36px;min-width:58px;padding:0 14px;border:none;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;white-space:nowrap;cursor:pointer}
+@media (hover:hover){.dshcl-imp-action:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dshcl-imp-action:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.dshcl-imp-dialog.dshcl-imp-dialog{width:min(420px,100%)}
+.dshcl-imp-form{display:flex;flex-direction:column;gap:16px}
+.dshcl-imp-source{display:flex;align-items:center;gap:12px;box-sizing:border-box;width:100%;min-height:108px;padding:12px 16px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-lg);background:transparent;color:var(--dsw-alias-label-primary);font:inherit}
+.dshcl-imp-stack{flex-direction:column;justify-content:center;gap:2px;padding-block:18px;text-align:center}
+.dshcl-imp-drop{border:1px dashed var(--dsw-alias-border-l3);cursor:pointer}
+@media (hover:hover){.dshcl-imp-drop:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dshcl-imp-drop:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.dshcl-imp-source.dshcl-imp-dragging{border:1px dashed var(--dsw-alias-brand-primary-new-colorprimary-new-color);background:color-mix(in srgb,var(--dsw-alias-brand-primary-new-colorprimary-new-color) 8%,transparent)}
+.dshcl-imp-replaceable{position:relative;border-width:1px;border-style:dashed}
+.dshcl-imp-file-selection{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%;min-width:0}
+.dshcl-imp-concealed{visibility:hidden}
+.dshcl-imp-replacement-hint{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:18px 16px;border-radius:inherit}
+.dshcl-imp-stack-icon{flex:none;margin-bottom:4px;color:var(--dsw-alias-label-secondary)}
+.dshcl-imp-dragging .dshcl-imp-stack-icon{color:var(--dsw-alias-state-business-primary)}
+.dshcl-imp-stack-title{font-size:14px;line-height:22px}
+.dshcl-imp-stack-hint{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.dshcl-imp-file-icon{flex:none}
+.dshcl-imp-file-text{display:flex;flex:1;flex-direction:column;min-width:0}
+.dshcl-imp-file-name{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;line-height:22px}
+.dshcl-imp-file-size{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.dshcl-imp-change-file{flex:none;white-space:nowrap}
+.dshcl-imp-hidden-input{display:none}
+.dshcl-imp-field{position:relative;display:flex;flex-direction:column;gap:6px;min-width:0}
+.dshcl-imp-label{color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+.dshcl-imp-workspace-button{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:36px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-button-elevated-fill);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;text-align:left;cursor:pointer}
+.dshcl-imp-workspace-button>svg{flex:none}
+@media (hover:hover){.dshcl-imp-workspace-button:hover{background:var(--dsw-alias-button-floating-hover)}}
+.dshcl-imp-workspace-button:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
+.dshcl-imp-workspace-title{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dshcl-imp-workspace-chevron{color:var(--dsw-alias-label-secondary)}
+.dshcl-imp-note{display:flex;align-items:flex-start;gap:4px;margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dshcl-imp-note-icon{flex:none;margin-top:3px}
+.dshcl-imp-note-lines{display:flex;flex-direction:column;min-width:0}
+.dshcl-imp-error{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.dshcl-imp-progress-block{display:flex;flex-direction:column;gap:8px}
+.dshcl-imp-progress-text{color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-variant-numeric:tabular-nums}
+.dshcl-imp-progress{position:relative;overflow:hidden;width:100%;height:4px;border-radius:999px;background:var(--dsw-alias-border-l3)}
+.dshcl-imp-progress-fill{display:block;height:100%;border-radius:999px;background:var(--dsw-alias-state-business-primary);transition:inline-size .2s ease-out}
+.dshcl-imp-progress-run{position:absolute;inset:0;transform-origin:left;background:var(--dsw-alias-state-business-primary);animation:dshcl-imp-run 2.1s cubic-bezier(.65,.815,.735,.395) infinite}
+.dshcl-imp-progress-run-late{animation:dshcl-imp-run-late 2.1s cubic-bezier(.165,.84,.44,1) 1.15s infinite both}
+@keyframes dshcl-imp-run{from{transform:translateX(-35%) scaleX(.35)}60%,to{transform:translateX(100%) scaleX(.9)}}
+@keyframes dshcl-imp-run-late{from{transform:translateX(-200%) scaleX(2)}60%,to{transform:translateX(107%) scaleX(.08)}}
+@media (prefers-reduced-motion:reduce){.dshcl-imp-progress-fill{transition:none}.dshcl-imp-progress-run{transform:translateX(30%) scaleX(.4);animation:none}.dshcl-imp-progress-run-late{display:none}}
+.dshcl-imp-done{display:flex;align-items:flex-start;gap:10px}
+.dshcl-imp-done-icon{flex:none;margin-top:2px;color:var(--dsw-alias-state-success-primary)}
+.dshcl-imp-summary{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.dshcl-imp-summary p{margin:0}
+.dshcl-imp-summary-failed{font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}
+.dshcl-imp-summary-note{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);text-wrap:pretty}
+.dshcl-imp-summary>:is(.dshcl-imp-summary-failed,.dshcl-imp-summary-note)+:is(.dshcl-imp-summary-failed,.dshcl-imp-summary-note){margin-top:-2px}
+.dshcl-imp-workspace-backdrop{position:fixed;inset:0;z-index:10050}
+.dshcl-imp-workspace-menu{position:fixed;z-index:10051;display:flex;flex-direction:column;gap:2px;box-sizing:border-box;max-height:min(320px,calc(100vh - 24px));overflow:auto;padding:6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent)}
+.dshcl-imp-workspace-option{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 10px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;font:inherit;font-size:14px;line-height:22px;text-align:left;cursor:pointer}
+.dshcl-imp-workspace-option>span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dshcl-imp-workspace-option[data-selected="1"]{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-imp-workspace-option:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
+.dshcl-imp-workspace-option:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshcl-imp-workspace-menu-inline{position:absolute;top:40px;left:0;right:0;z-index:20;max-height:240px}
+.dshcl-imp-picked{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform)}
+.dshcl-imp-choose{display:flex;flex-direction:column;gap:8px;min-width:0}
+.dshcl-imp-choose-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;min-width:0}
+.dshcl-imp-choose-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dshcl-imp-choose-hint{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dshcl-imp-choose-count{color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-variant-numeric:tabular-nums}
+.dshcl-imp-choose-actions{display:flex;align-items:center;gap:4px;flex:none}
+.dshcl-imp-link{display:inline-flex;align-items:center;justify-content:center;min-height:24px;padding:0 6px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer}
+.dshcl-imp-link:disabled{color:var(--dsw-alias-label-tertiary);cursor:default;background:transparent}
+@media (hover:hover){.dshcl-imp-link:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dshcl-imp-link:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.dshcl-imp-search{display:flex;min-width:0}
+.dshcl-imp-search-input{box-sizing:border-box;width:100%;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px}
+.dshcl-imp-search-input::placeholder{color:var(--dsw-alias-label-tertiary)}
+.dshcl-imp-search-input:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
+.dshcl-imp-choose-list{display:flex;flex-direction:column;gap:2px;box-sizing:border-box;max-height:min(300px,50vh);overflow:auto;padding:4px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md)}
+.dshcl-imp-choose-empty{padding:18px 8px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;text-align:center}
+.dshcl-imp-session-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0;padding:6px 8px;border-radius:var(--dsw-radius-sm)}
+@media (hover:hover){.dshcl-imp-session-row:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dshcl-imp-session-checkbox.dshcl-imp-session-checkbox{display:flex;align-items:flex-start;flex:1;min-width:0;gap:8px}
+.dshcl-imp-session-checkbox>span:last-child{min-width:0;overflow-wrap:anywhere}
+.dshcl-imp-session-date{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:20px;white-space:nowrap;font-variant-numeric:tabular-nums}
 `
 
     // ---------------------------------------------------------------------
@@ -3401,7 +3602,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       'model-unavailable': 'error.regenerateFailed',
       aborted: 'error.regenerateAborted',
       'target-gone': 'error.generationLost',
-      'idle-timeout': 'error.generationLost',
       'generation-lost': 'error.generationLost',
       'tree-inconsistent': 'error.treeInconsistent',
       'recovery-pending': 'error.recoveryPending',
@@ -3464,6 +3664,22 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       newline: { id: 'fixed.newline', keys: ['Shift+Enter'], bindings: [{ code: 'Enter', modifiers: ['shift'] }] },
     }
     const fixedShortcuts = createStore(DEFAULT_FIXED_SHORTCUTS)
+    // Targeted read-only history previews. Entries are keyed by session so a
+    // tree locate never changes the active branch or model surface.
+    const historyPreviewStore = createStore({})
+
+    function setHistoryPreview(sessionId, preview) {
+      const current = historyPreviewStore.get()
+      historyPreviewStore.set({ ...current, [sessionId]: preview })
+    }
+
+    function clearHistoryPreview(sessionId) {
+      const current = historyPreviewStore.get()
+      if (current[sessionId] === undefined) return
+      const next = { ...current }
+      delete next[sessionId]
+      historyPreviewStore.set(next)
+    }
 
     function useNoopProjection() {
       return undefined
@@ -3531,8 +3747,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         warnings.push(t('error.unfinishedNotPreserved'))
       } else if (generation?.preserveWarning === 'branch-update-failed') {
         warnings.push(t('error.branchUpdateFailed'))
-      } else if (generation?.preserveWarning === 'native-outcome-timeout') {
-        warnings.push(t('error.nativeTimeoutKept'))
       }
       const warningText = warnings.join(' ')
       if (error?.code === 'aborted') return warningText
@@ -3698,6 +3912,241 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         throw error
       }
       return data
+    }
+
+    const DEEPSEEK_IMPORT_ZIP_TYPES = new Set(['application/zip', 'application/x-zip-compressed'])
+    const DEEPSEEK_IMPORT_FAILURE_REASONS = new Set([
+      'too-large', 'unreadable-archive', 'missing-manifest', 'missing-index', 'unsupported-version',
+      'no-conversations', 'workspace-not-found', 'busy', 'staging-failed', 'request-failed', 'unknown',
+    ])
+
+    function isDeepseekImportZip(file) {
+      return file !== null && file !== undefined
+        && (DEEPSEEK_IMPORT_ZIP_TYPES.has(file.type) || (typeof file.name === 'string' && file.name.toLowerCase().endsWith('.zip')))
+    }
+
+    function deepseekImportResultOf(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+      if (typeof value.workspaceId !== 'string' || typeof value.workspacePath !== 'string'
+        || !Array.isArray(value.sessionIds) || !value.sessionIds.every(id => typeof id === 'string')
+        || typeof value.conversationCount !== 'number' || typeof value.omittedByLimit !== 'number'
+        || !Array.isArray(value.skipped) || !value.skipped.every(skip => (
+          skip !== null && typeof skip === 'object' && !Array.isArray(skip)
+          && typeof skip.conversationId === 'string'
+          && (skip.title === null || typeof skip.title === 'string')
+          && typeof skip.reason === 'string'
+        ))) return undefined
+      return value
+    }
+
+    function deepseekImportErrorValueOf(error) {
+      if (error === null || typeof error !== 'object' || Array.isArray(error)
+        || !DEEPSEEK_IMPORT_FAILURE_REASONS.has(error.reason)
+        || typeof error.message !== 'string') return undefined
+      return {
+        reason: error.reason,
+        message: error.message,
+        ...(Number.isFinite(error.limit) ? { limit: error.limit } : {}),
+      }
+    }
+
+    function deepseekImportResponseOf(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+      if (value.ok === true) {
+        const result = deepseekImportResultOf(value.value)
+        return result === undefined ? undefined : { ok: true, value: result }
+      }
+      if (value.ok === false) {
+        const error = deepseekImportErrorValueOf(value.error)
+        return error === undefined ? undefined : { ok: false, error }
+      }
+      return undefined
+    }
+
+    function deepseekImportCatalogOf(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+      if (!Array.isArray(value.sessions) || !value.sessions.every(session => (
+        session !== null && typeof session === 'object' && !Array.isArray(session)
+        && typeof session.id === 'string'
+        && (session.title === null || typeof session.title === 'string')
+        && Number.isFinite(session.updatedAt)
+      ))) return undefined
+      if (!Number.isFinite(value.total) || !Number.isFinite(value.maxSessions)) return undefined
+      return { sessions: value.sessions, total: value.total, maxSessions: value.maxSessions }
+    }
+
+    function deepseekImportLineOf(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+      if (value.type === 'progress') {
+        return Number.isFinite(value.done) && Number.isFinite(value.total)
+          ? { type: 'progress', done: value.done, total: value.total }
+          : undefined
+      }
+      if (value.type === 'outcome') {
+        const outcome = deepseekImportResponseOf(value.outcome)
+        return outcome === undefined ? undefined : { type: 'outcome', outcome }
+      }
+      return undefined
+    }
+
+    function createDeepseekImportAnswerCollector(onProgress) {
+      let parsed = 0
+      let outcome
+      let invalid = false
+      return {
+        take(text) {
+          for (let end = text.indexOf('\n', parsed); end >= 0; end = text.indexOf('\n', parsed)) {
+            const payload = text.slice(parsed, end)
+            parsed = end + 1
+            let value
+            try {
+              value = JSON.parse(payload)
+            } catch {
+              invalid = true
+              return true
+            }
+            const line = deepseekImportLineOf(value)
+            if (line === undefined) {
+              invalid = true
+              return true
+            }
+            if (line.type === 'progress') {
+              onProgress({ phase: 'importing', done: line.done, total: line.total })
+            } else {
+              outcome = line.outcome
+            }
+          }
+          return false
+        },
+        finish() {
+          if (invalid) return { transport: 'the server answered with invalid JSON' }
+          if (outcome !== undefined) return outcome
+          return { transport: 'the server ended the answer without a result' }
+        },
+      }
+    }
+
+    function uploadDeepseekPreview(file, onProgress, signal) {
+      return new Promise((resolve) => {
+        if (signal?.aborted) {
+          resolve({ ok: false, reason: 'upload-failed', message: 'The upload was cancelled.' })
+          return
+        }
+        const xhr = new XMLHttpRequest()
+        let settled = false
+        const settle = (result) => {
+          if (settled) return
+          settled = true
+          resolve(result)
+        }
+        xhr.open('POST', `${API}/deepseek-import-inspect`)
+        xhr.setRequestHeader('content-type', 'application/octet-stream')
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && event.total > 0) {
+            onProgress({ phase: 'uploading', fraction: event.loaded / event.total })
+          }
+        }
+        xhr.upload.onload = () => { onProgress({ phase: 'parsing' }) }
+        xhr.onload = () => {
+          if (settled) return
+          if (xhr.status !== 200) {
+            settle({ ok: false, reason: 'upload-failed', message: `HTTP ${xhr.status}: ${xhr.responseText}` })
+            return
+          }
+          let data
+          try {
+            data = JSON.parse(xhr.responseText)
+          } catch {
+            settle({ ok: false, reason: 'upload-failed', message: 'The server answered with invalid JSON' })
+            return
+          }
+          if (data?.ok === true) {
+            const catalog = deepseekImportCatalogOf(data)
+            settle(catalog === undefined
+              ? { ok: false, reason: 'upload-failed', message: 'The server answered with invalid JSON' }
+              : { ok: true, ...catalog })
+            return
+          }
+          if (data?.ok === false) {
+            const error = deepseekImportErrorValueOf(data.error)
+            settle(error === undefined
+              ? { ok: false, reason: 'upload-failed', message: 'The server answered with invalid JSON' }
+              : { ok: false, ...error })
+            return
+          }
+          settle({ ok: false, reason: 'upload-failed', message: 'The server answered with invalid JSON' })
+        }
+        xhr.onerror = () => { settle({ ok: false, reason: 'upload-failed', message: 'The upload connection failed' }) }
+        xhr.onabort = () => { settle({ ok: false, reason: 'upload-failed', message: 'The upload was cancelled' }) }
+        signal?.addEventListener('abort', () => { xhr.abort() }, { once: true })
+        xhr.send(file)
+      })
+    }
+
+    function uploadDeepseekArchive(file, workspaceId, selectedIndexes, onProgress, signal) {
+      return new Promise((resolve) => {
+        if (signal?.aborted) {
+          resolve({ transport: 'the upload was cancelled' })
+          return
+        }
+        const xhr = new XMLHttpRequest()
+        const answer = createDeepseekImportAnswerCollector(onProgress)
+        let settled = false
+        const settle = (result) => {
+          if (settled) return
+          settled = true
+          resolve(result)
+        }
+        const take = () => {
+          if (settled) return
+          if (answer.take(xhr.responseText)) {
+            settle({ transport: 'the server answered with invalid JSON' })
+            xhr.abort()
+          }
+        }
+        const params = new URLSearchParams({ workspaceId })
+        if (Array.isArray(selectedIndexes)) params.set('selected', selectedIndexes.join(','))
+        xhr.open('POST', `${API}/deepseek-import?${params.toString()}`)
+        xhr.setRequestHeader('content-type', 'application/octet-stream')
+        xhr.onprogress = () => { if (xhr.status === 200) take() }
+        xhr.onload = () => {
+          if (settled) return
+          if (xhr.status !== 200) {
+            settle({ transport: `HTTP ${xhr.status}: ${xhr.responseText}` })
+            return
+          }
+          take()
+          settle(answer.finish())
+        }
+        xhr.onerror = () => { settle({ transport: 'the upload connection failed' }) }
+        xhr.onabort = () => { settle({ transport: 'the upload was cancelled' }) }
+        signal?.addEventListener('abort', () => { xhr.abort() }, { once: true })
+        xhr.send(file)
+      })
+    }
+
+    async function fetchDeepseekImportLimits() {
+      const answer = await requestJson('/deepseek-import-limits')
+      return {
+        maxUploadBytes: Number.isFinite(answer.maxUploadBytes) ? answer.maxUploadBytes : null,
+        maxSessions: Number.isFinite(answer.maxSessions) ? answer.maxSessions : null,
+      }
+    }
+
+    function deepseekUploadOutcome(answer) {
+      if (answer?.transport !== undefined) {
+        return { ok: false, reason: 'upload-failed', message: answer.transport }
+      }
+      if (answer?.ok === true) return { ok: true, result: answer.value }
+      if (answer?.ok === false && answer.error !== undefined) {
+        return {
+          ok: false,
+          reason: answer.error.reason,
+          message: answer.error.message,
+          ...(Number.isFinite(answer.error.limit) ? { limit: answer.error.limit } : {}),
+        }
+      }
+      return { ok: false, reason: 'unknown', message: 'The import returned no result.' }
     }
 
     function pendingError() {
@@ -6610,6 +7059,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       async function applyMutation(path, payload, pending, options = {}) {
         assertCanMutate()
+        clearHistoryPreview(sessionId)
         const previousBranchSwitchPending = snapshot.branchSwitchPending
         const previousBranchSwitchKeepTurns = snapshot.branchSwitchKeepTurns
         let markedBranchSwitch = false
@@ -11431,16 +11881,31 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       'tool/call', 'tool/result',
     ])
     const historyPrependFilters = new WeakMap()
+    // Raw prepended pages are kept so switching between the current branch
+    // filter and a read-only target-branch preview can reproject pages that
+    // DSH already loaded without refetching them.
+    const historyPageCaches = new WeakMap()
+    const historyInternalReplaces = new WeakSet()
+
+    function historyTurnSet(value) {
+      if (value === null || value === undefined) return null
+      if (typeof value !== 'object' || typeof value[Symbol.iterator] !== 'function') return null
+      return new Set(value)
+    }
 
     /**
      * Drop every event belonging to a Chatlike-hidden turn from one older
      * Session page before DSH's Conversation assembler publishes it. DSH's
      * history pages are cut at turn/start, so the page-local brackets are
-     * enough to attribute every turn-less message. Pagination cursors and the
-     * page's hasMore flag stay unchanged; only old-branch turns disappear.
+     * enough to attribute every turn-less message. When `visible` is given it
+     * is a preview allowlist instead: target-branch turns stay, other turns
+     * disappear, and turn-less session events stay for DSH assembly.
      */
-    function filterHistoryEventEntries(entries, hidden) {
-      if (!Array.isArray(entries) || hidden === null || hidden === undefined || hidden.size === 0) return entries
+    function filterHistoryEventEntries(entries, hidden, visible) {
+      if (!Array.isArray(entries)) return entries
+      const hiddenSet = hidden instanceof Set ? hidden : new Set(hidden ?? [])
+      const visibleSet = historyTurnSet(visible)
+      if (visibleSet === null && hiddenSet.size === 0) return entries
       const filtered = []
       let currentTurn
       for (const entry of entries) {
@@ -11459,41 +11924,260 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           currentTurn = undefined
         }
         const turn = explicitTurn ?? (type === 'turn/end' ? bracketTurn : currentTurn)
-        if (typeof turn === 'number' && hidden.has(turn)) continue
+        if (visibleSet === null) {
+          if (typeof turn === 'number' && hiddenSet.has(turn)) continue
+        } else if (typeof turn === 'number' && !visibleSet.has(turn)) {
+          continue
+        }
         filtered.push(entry)
       }
       return filtered.length === entries.length ? entries : filtered
     }
 
-    function installHistoryPrependFilter(source, hidden) {
+    function sameHistoryTurnSet(left, right) {
+      if (left.size !== right.size) return false
+      for (const turn of left) {
+        if (!right.has(turn)) return false
+      }
+      return true
+    }
+
+    function sameHistoryVisibleSet(left, right) {
+      if (left === null || left === undefined) return right === null || right === undefined
+      if (right === null || right === undefined) return false
+      return sameHistoryTurnSet(left, right)
+    }
+
+    function historyCacheFor(source) {
+      let cache = historyPageCaches.get(source)
+      if (cache === undefined) {
+        cache = {
+          rawPages: [],
+          rawEntries: new Set(),
+          previewPages: new Set(),
+          droppedEntries: new Set(),
+          forceHasMore: false,
+          windowEntries: [],
+          windowEntrySet: new Set(),
+          liveEntries: [],
+          liveEntrySet: new Set(),
+          appliedHidden: new Set(),
+          appliedVisible: null,
+        }
+        historyPageCaches.set(source, cache)
+      }
+      return cache
+    }
+
+    function clearHistoryCache(source) {
+      const cache = historyPageCaches.get(source)
+      if (cache === undefined) return
+      cache.rawPages = []
+      cache.rawEntries = new Set()
+      cache.previewPages = new Set()
+      cache.droppedEntries = new Set()
+      cache.forceHasMore = false
+      cache.windowEntries = []
+      cache.windowEntrySet = new Set()
+      cache.liveEntries = []
+      cache.liveEntrySet = new Set()
+      cache.appliedHidden = new Set()
+      cache.appliedVisible = null
+    }
+
+    function cacheHistoryPage(cache, entries, preview = false) {
+      if (!Array.isArray(entries) || entries.length === 0) return
+      if (entries.every(entry => cache.rawEntries.has(entry))) return
+      const page = entries.slice()
+      cache.rawPages.unshift(page)
+      if (preview) cache.previewPages.add(page)
+      for (const entry of page) cache.rawEntries.add(entry)
+    }
+
+    function dropPreviewHistoryPages(cache) {
+      if (cache.previewPages.size === 0) return
+      const dropped = cache.previewPages
+      cache.previewPages = new Set()
+      cache.rawPages = cache.rawPages.filter(page => !dropped.has(page))
+      const rawEntries = new Set()
+      for (const page of cache.rawPages) {
+        for (const entry of page) rawEntries.add(entry)
+      }
+      for (const page of dropped) {
+        for (const entry of page) {
+          if (!rawEntries.has(entry)
+            && !cache.windowEntrySet.has(entry)
+            && !cache.liveEntrySet.has(entry)) {
+            cache.droppedEntries.add(entry)
+          }
+        }
+      }
+      cache.rawEntries = rawEntries
+      cache.forceHasMore = true
+    }
+
+    function cacheHistoryWindow(cache, entries) {
+      if (!Array.isArray(entries)) return
+      cache.windowEntries = entries.slice()
+      cache.windowEntrySet = new Set(entries)
+    }
+
+    function cacheHistoryLiveEntry(cache, entry) {
+      if (entry === null || entry === undefined || entry.type !== 'event') return
+      if (cache.liveEntrySet.has(entry)) return
+      cache.liveEntries.push(entry)
+      cache.liveEntrySet.add(entry)
+    }
+
+    function isCachedHistoryEntry(cache, entry) {
+      return cache.rawEntries.has(entry)
+        || cache.windowEntrySet.has(entry)
+        || cache.liveEntrySet.has(entry)
+    }
+
+    function reprojectHistoryWindow(source, cache, hidden, visible) {
+      if (cache.rawPages.length === 0 && cache.windowEntries.length === 0
+        && cache.liveEntries.length === 0 && cache.droppedEntries.size === 0) return true
+      if (typeof source?.getSnapshot !== 'function' || typeof source?.replace !== 'function') return false
+      const snapshot = source.getSnapshot()
+      if (snapshot === null || typeof snapshot !== 'object' || !Array.isArray(snapshot.entries)) return false
+      const historyEntries = []
+      for (const page of cache.rawPages) {
+        historyEntries.push(...filterHistoryEventEntries(page, hidden, visible))
+      }
+      const windowEntries = filterHistoryEventEntries(cache.windowEntries, hidden, visible)
+      const liveEntries = filterHistoryEventEntries(cache.liveEntries, hidden, visible)
+      const otherEntries = snapshot.entries.filter(entry => (
+        !isCachedHistoryEntry(cache, entry) && !cache.droppedEntries.has(entry)
+      ))
+      const next = [...historyEntries, ...windowEntries, ...liveEntries, ...otherEntries]
+      if (next.length === snapshot.entries.length
+        && next.every((entry, index) => entry === snapshot.entries[index])) return true
+      try {
+        historyInternalReplaces.add(source)
+        source.replace(next, cache.forceHasMore === true ? true : snapshot.hasMore)
+        cache.forceHasMore = false
+        return true
+      } catch {
+        return false
+      } finally {
+        historyInternalReplaces.delete(source)
+      }
+    }
+
+    function installHistoryPrependFilter(source, hidden, visible) {
       if (source === null || source === undefined || typeof source.prepend !== 'function') return () => {}
+      const cache = historyCacheFor(source)
+      const nextHidden = new Set(hidden ?? [])
+      const nextVisible = historyTurnSet(visible)
       let entry = historyPrependFilters.get(source)
+      const previousVisible = entry?.filter.visible ?? null
+      const previewEnded = previousVisible !== null && nextVisible === null
       if (entry === undefined) {
         const own = Object.prototype.hasOwnProperty.call(source, 'prepend')
         const originalPrepend = source.prepend
-        const filter = { hidden: new Set(hidden ?? []) }
+        const ownReplace = Object.prototype.hasOwnProperty.call(source, 'replace')
+        const originalReplace = source.replace
+        const ownAppend = Object.prototype.hasOwnProperty.call(source, 'append')
+        const originalAppend = source.append
+        const filter = { hidden: nextHidden, visible: nextVisible }
         const wrapper = function (entries, hasMore) {
           const current = historyPrependFilters.get(source)
+          const currentCache = historyPageCaches.get(source)
+          const hiddenNow = current?.filter.hidden ?? filter.hidden
+          const visibleNow = current?.filter.visible ?? filter.visible
+          if (currentCache !== undefined) {
+            cacheHistoryPage(currentCache, entries, visibleNow !== null)
+          }
           return originalPrepend.call(
             this,
-            filterHistoryEventEntries(entries, current?.filter.hidden ?? filter.hidden),
+            filterHistoryEventEntries(entries, hiddenNow, visibleNow),
             hasMore,
           )
+        }
+        let replaceWrapper
+        if (typeof originalReplace === 'function') {
+          replaceWrapper = function (entries, hasMore) {
+            if (historyInternalReplaces.has(source)) {
+              return originalReplace.apply(this, arguments)
+            }
+            const current = historyPrependFilters.get(source)
+            const hiddenNow = current?.filter.hidden ?? filter.hidden
+            const visibleNow = current?.filter.visible ?? filter.visible
+            const currentCache = historyPageCaches.get(source)
+            if (currentCache !== undefined) {
+              clearHistoryCache(source)
+              cacheHistoryWindow(currentCache, entries)
+              currentCache.appliedHidden = new Set(hiddenNow)
+              currentCache.appliedVisible = visibleNow === null ? null : new Set(visibleNow)
+            }
+            return originalReplace.call(
+              this,
+              filterHistoryEventEntries(entries, hiddenNow, visibleNow),
+              hasMore,
+            )
+          }
+          source.replace = replaceWrapper
+        }
+        let appendWrapper
+        if (typeof originalAppend === 'function') {
+          appendWrapper = function (entry, ...rest) {
+            if (!historyInternalReplaces.has(source)) {
+              const currentCache = historyPageCaches.get(source)
+              if (currentCache !== undefined) cacheHistoryLiveEntry(currentCache, entry)
+            }
+            return originalAppend.call(this, entry, ...rest)
+          }
+          source.append = appendWrapper
         }
         entry = {
           originalPrepend,
           wrapper,
           own,
           ownPrepend: own ? originalPrepend : undefined,
+          originalReplace,
+          replaceWrapper,
+          ownReplace,
+          originalAppend,
+          appendWrapper,
+          ownAppend,
           filter,
           refs: 0,
         }
         source.prepend = wrapper
         historyPrependFilters.set(source, entry)
       } else {
-        entry.filter.hidden = new Set(hidden ?? [])
+        entry.filter.hidden = nextHidden
+        entry.filter.visible = nextVisible
+      }
+      if (previewEnded) {
+        dropPreviewHistoryPages(cache)
       }
       entry.refs += 1
+      const hasCachedEntries = cache.rawPages.length > 0
+        || cache.windowEntries.length > 0 || cache.liveEntries.length > 0
+      if (previewEnded) {
+        if (reprojectHistoryWindow(source, cache, nextHidden, nextVisible)) {
+          cache.appliedHidden = new Set(nextHidden)
+          cache.appliedVisible = nextVisible === null ? null : new Set(nextVisible)
+        }
+      } else if (!hasCachedEntries) {
+        cache.appliedHidden = new Set(nextHidden)
+        cache.appliedVisible = nextVisible === null ? null : new Set(nextVisible)
+        try {
+          const snapshot = typeof source.getSnapshot === 'function' ? source.getSnapshot() : undefined
+          if (snapshot !== null && typeof snapshot === 'object' && Array.isArray(snapshot.entries)
+            && snapshot.entries.length > 0) {
+            cacheHistoryWindow(cache, snapshot.entries)
+            reprojectHistoryWindow(source, cache, nextHidden, nextVisible)
+          }
+        } catch {}
+      } else if ((!sameHistoryTurnSet(cache.appliedHidden, nextHidden)
+        || !sameHistoryVisibleSet(cache.appliedVisible, nextVisible))
+        && reprojectHistoryWindow(source, cache, nextHidden, nextVisible)) {
+        cache.appliedHidden = new Set(nextHidden)
+        cache.appliedVisible = nextVisible === null ? null : new Set(nextVisible)
+      }
       let disposed = false
       return () => {
         if (disposed) return
@@ -11504,12 +12188,30 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           if (entry.own) source.prepend = entry.ownPrepend
           else delete source.prepend
         }
+        if (entry.replaceWrapper !== undefined && source.replace === entry.replaceWrapper) {
+          if (entry.ownReplace) source.replace = entry.originalReplace
+          else delete source.replace
+        }
+        if (entry.appendWrapper !== undefined && source.append === entry.appendWrapper) {
+          if (entry.ownAppend) source.append = entry.originalAppend
+          else delete source.append
+        }
         if (historyPrependFilters.get(source) === entry) historyPrependFilters.delete(source)
       }
     }
 
     function TranscriptPatcher({ sessionId, controller, notice, useSession, useProjection, t, getComposerBlocks, getSessionBinding, getUiConversation }) {
       const state = useStore(controller)
+      const historyPreviews = useStore(historyPreviewStore)
+      const historyPreview = historyPreviews[sessionId] ?? null
+      const historyPreviewKey = historyPreview === null
+        ? ''
+        : `${historyPreview.targetTurn}:${historyPreview.targetSeq}:${Array.isArray(historyPreview.visibleTurns)
+          ? historyPreview.visibleTurns.join(',')
+          : ''}`
+      const historyPreviewVisibleTurns = historyPreview !== null && Array.isArray(historyPreview.visibleTurns)
+        ? new Set(historyPreview.visibleTurns)
+        : null
       const chatlikeUiVisible = useChatlikeUiVisible(useProjection)
       const running = useSession(snapshot => snapshot.running)
       const historyOpenState = useSession(snapshot => snapshot.openState)
@@ -11531,6 +12233,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const lastError = useRef(null)
       const errorNoticeId = useRef(null)
       const lastGenerationError = useRef(null)
+      const historyPreviewBaseline = useRef(null)
       const nativePending = state.generation?.pending === true && state.generation?.mode === 'native'
       // DSH renders the native action row as soon as the turn tail exists.
       // Hide that last row until Chatlike also has the branch metadata, so the
@@ -11617,6 +12320,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         void controller.load(true)
       }, [controller, running])
 
+      const previousRunning = useRef(running)
+      useEffect(() => {
+        if (running === true && previousRunning.current !== true && historyPreview !== null) {
+          clearHistoryPreview(sessionId)
+        }
+        previousRunning.current = running
+      }, [running, historyPreview, sessionId])
+
       useEffect(() => {
         if (running === false && state.generation?.pending === true
           && state.generation?.mode === 'native') {
@@ -11634,14 +12345,15 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         }
         const hidden = new Set(Array.isArray(state.hiddenTurns) ? state.hiddenTurns : [])
         try {
-          return installHistoryPrependFilter(source, hidden)
+          return installHistoryPrependFilter(source, hidden, historyPreviewVisibleTurns ?? undefined)
         } catch {
           return undefined
         }
-      }, [sessionId, hiddenTurnsKey, historyOpenState, getSessionBinding])
+      }, [sessionId, hiddenTurnsKey, historyPreviewKey, historyOpenState, getSessionBinding])
 
       useEffect(() => {
         if (typeof document === 'undefined' || visibleTurnNumbers.length === 0) return undefined
+        if (historyPreviewKey !== '') return undefined
         if (historyOpenState !== 'open' || historyHasMore !== true || historyLoadStatus !== 'idle') return undefined
         if (typeof getSessionBinding !== 'function') return undefined
         const binding = getSessionBinding(sessionId)
@@ -11657,7 +12369,43 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         // page. Load only through that visible turn (turn/start is the jump
         // anchor) instead of hiding the native "load earlier" control forever.
         void Promise.resolve(session.loadThrough(target.seq)).catch(() => {})
-      }, [sessionId, visibleTurnKey, historyOpenState, historyHasMore, historyLoadStatus, getSessionBinding])
+      }, [sessionId, visibleTurnKey, historyPreviewKey, historyOpenState, historyHasMore, historyLoadStatus, getSessionBinding])
+
+      useEffect(() => {
+        if (historyPreview === null) return undefined
+        if (!Number.isInteger(historyPreview.targetTurn) || !Number.isInteger(historyPreview.targetSeq)) return undefined
+        if (historyOpenState !== 'open' || historyLoadStatus !== 'idle') return undefined
+        if (typeof getSessionBinding !== 'function') return undefined
+        const binding = getSessionBinding(sessionId)
+        const session = binding?.session
+        if (session === undefined || typeof session.loadThrough !== 'function') return undefined
+        let cancelled = false
+        void Promise.resolve(session.loadThrough(historyPreview.targetSeq)).then(() => {
+          if (cancelled) return
+          branchTreeLocateTurn(sessionId, historyPreview.targetTurn, {
+            timeoutMs: 4000,
+            maxAttempts: 50,
+          })
+        }).catch(() => {})
+        return () => {
+          cancelled = true
+        }
+      }, [sessionId, historyPreviewKey, historyOpenState, historyLoadStatus, getSessionBinding])
+
+      useEffect(() => {
+        if (historyPreview === null) {
+          historyPreviewBaseline.current = null
+          return
+        }
+        const baseline = historyPreviewBaseline.current
+        if (baseline === null || baseline.key !== historyPreviewKey) {
+          historyPreviewBaseline.current = { key: historyPreviewKey, hiddenTurnsKey }
+          return
+        }
+        if (baseline.hiddenTurnsKey !== hiddenTurnsKey) {
+          clearHistoryPreview(sessionId)
+        }
+      }, [sessionId, historyPreviewKey, hiddenTurnsKey])
 
       useEffect(() => {
         if (typeof document === 'undefined') return undefined
@@ -11762,9 +12510,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (!fullVisibilityActive && !runningStatusOnly) return undefined
         const hidden = new Set(state.hiddenTurns)
         const modelHidden = new Set(modelHiddenTurns)
+        const previewVisible = turn => historyPreviewVisibleTurns !== null
+          && historyPreviewVisibleTurns.has(turn)
         const isHiddenTurn = branchSwitchKeepTurns !== null
-          ? turn => hidden.has(turn) || !branchSwitchKeepTurns.has(turn)
-          : turn => hidden.has(turn)
+          ? turn => !previewVisible(turn)
+            && (hidden.has(turn) || !branchSwitchKeepTurns.has(turn))
+          : turn => !previewVisible(turn) && hidden.has(turn)
         const hideTurnsActive = branchSwitchKeepTurns !== null || hidden.size > 0
         const modelHiddenActive = modelHidden.size > 0
         const fullVisibility = hideTurnsActive || modelHiddenActive || nativeSettling
@@ -11800,7 +12551,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   markElement(row, Number.isFinite(turn) && isHiddenTurn(turn))
                 }
                 if (modelHiddenActive) {
-                  if (Number.isFinite(turn) && modelHidden.has(turn)) {
+                  if (Number.isFinite(turn) && modelHidden.has(turn) && !previewVisible(turn)) {
                     row.setAttribute('data-dshcl-model-hidden', '1')
                   } else {
                     row.removeAttribute('data-dshcl-model-hidden')
@@ -11996,7 +12747,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
           revealByRoot.clear()
         }
-      }, [sessionId, hiddenKey, modelHiddenKey, nativeSettling, runningStatusOnly])
+      }, [sessionId, hiddenKey, historyPreviewKey, modelHiddenKey, nativeSettling, runningStatusOnly])
 
       useLayoutEffect(() => {
         const hidden = new Set(Array.isArray(state.hiddenTurns) ? state.hiddenTurns : [])
@@ -12035,7 +12786,9 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
     async function waitForDraftUploads(conversation, ids) {
       const uploads = conversation?.fileUploads
       if (ids.length === 0 || typeof uploads?.getSnapshot !== 'function') return
-      for (let attempt = 0; attempt < 300; attempt += 1) {
+      // Wait until every upload is ready or reports an error; there is no
+      // fixed time limit on a large attachment upload.
+      for (;;) {
         const snapshot = uploads.getSnapshot()
         let waiting = false
         for (const id of ids) {
@@ -12046,7 +12799,6 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (!waiting) return
         await new Promise(resolve => setTimeout(resolve, 100))
       }
-      throw new Error('attachment-upload-timeout')
     }
 
     function draftFileFromAttachment(answer, block) {
@@ -13635,7 +14387,655 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       return snapshot
     }
 
-    function ChatlikeSettingsPanel({ configForm, view, t }) {
+    // Stable release gate: keep the DeepSeek import entry hidden until the
+    // import flow is enabled again.
+    const DEEPSEEK_IMPORT_ENTRY_ENABLED = false
+    let deepseekImportDialogSerial = 0
+
+    function deepseekImportFormatBytes(bytes, fileSizeText) {
+      if (typeof fileSizeText === 'function') return fileSizeText(bytes)
+      if (!Number.isFinite(bytes) || bytes < 0) return ''
+      if (bytes < 1024) return `${bytes} B`
+      const kb = bytes / 1024
+      if (kb < 1024) return `${kb.toFixed(1)} KB`
+      const mb = kb / 1024
+      if (mb < 1024) return `${mb.toFixed(1)} MB`
+      return `${(mb / 1024).toFixed(1)} GB`
+    }
+
+    function deepseekImportDateText(time) {
+      if (!Number.isFinite(time)) return ''
+      const date = new Date(time)
+      if (Number.isNaN(date.getTime())) return ''
+      const pad = value => String(value).padStart(2, '0')
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+    }
+
+    function deepseekImportPlural(key, count) {
+      return `${key}.${count === 1 ? 'one' : 'other'}`
+    }
+
+    function deepseekImportWorkspaceTitle(workspace, t) {
+      const title = typeof workspace?.title === 'string' ? workspace.title.trim() : ''
+      return title.length === 0 ? t('deepseekImport.defaultWorkspace') : workspace.title
+    }
+
+    function deepseekImportFailureText(outcome, t, fileSizeText) {
+      const reason = outcome?.reason
+      if (reason === 'too-large') {
+        return Number.isFinite(outcome.limit)
+          ? t('deepseekImport.error.too-large', { limit: deepseekImportFormatBytes(outcome.limit, fileSizeText) })
+          : (outcome.message ?? '')
+      }
+      if (reason === 'upload-failed') {
+        return t('deepseekImport.error.upload-failed', { message: outcome.message ?? '' })
+      }
+      if (reason === 'request-failed') {
+        return t('deepseekImport.error.request-failed', { message: outcome.message ?? '' })
+      }
+      if (reason === 'unreadable-archive' || reason === 'missing-manifest' || reason === 'missing-index'
+        || reason === 'unsupported-version' || reason === 'no-conversations' || reason === 'workspace-not-found'
+        || reason === 'busy' || reason === 'staging-failed') {
+        return t(`deepseekImport.error.${reason}`)
+      }
+      return t('deepseekImport.error.unknown', { message: outcome?.message ?? '' })
+    }
+
+    function deepseekImportProgressText(progress, t) {
+      if (progress?.phase === 'uploading') {
+        return t('deepseekImport.dialog.uploading', {
+          percent: String(Math.floor((Number.isFinite(progress.fraction) ? progress.fraction : 0) * 100)),
+        })
+      }
+      if (progress?.phase === 'parsing') return t('deepseekImport.dialog.parsing')
+      if (progress?.phase === 'importing') {
+        return t('deepseekImport.dialog.importingCount', {
+          done: String(progress.done), total: String(progress.total),
+        })
+      }
+      return t('deepseekImport.dialog.importing')
+    }
+
+    function deepseekImportProgressValue(progress) {
+      if (progress?.phase === 'uploading' && Number.isFinite(progress.fraction)) {
+        return { value: progress.fraction, max: 1 }
+      }
+      if (progress?.phase === 'importing' && progress.done > 0 && progress.total > 0) {
+        return { value: progress.done, max: progress.total }
+      }
+      return undefined
+    }
+
+    function DeepseekImportProgressBar({ progress, label }) {
+      const measured = deepseekImportProgressValue(progress)
+      if (measured === undefined) {
+        return h('div', { className: 'dshcl-imp-progress', role: 'progressbar', 'aria-label': label },
+          h('span', { className: 'dshcl-imp-progress-run' }),
+          h('span', { className: 'dshcl-imp-progress-run dshcl-imp-progress-run-late' }),
+        )
+      }
+      return h('div', {
+        className: 'dshcl-imp-progress',
+        role: 'progressbar',
+        'aria-label': label,
+        'aria-valuemin': 0,
+        'aria-valuemax': measured.max,
+        'aria-valuenow': measured.value,
+      }, h('span', {
+        className: 'dshcl-imp-progress-fill',
+        style: { inlineSize: `${Math.max(0, Math.min(1, measured.value / measured.max)) * 100}%` },
+      }))
+    }
+
+    function DeepseekImportDialog({
+      t, useWorkspaces, useSessions, useDocumentPortal, prepareArchive, importArchive,
+      maxUploadBytes, maxSessions, onClose,
+    }) {
+      const workspaces = (typeof useWorkspaces === 'function' ? useWorkspaces(state => state?.items) : undefined) ?? []
+      const currentSessionId = typeof useSessions === 'function'
+        ? useSessions(state => {
+          const byId = state?.byId
+          if (byId === null || typeof byId !== 'object') return undefined
+          for (const session of Object.values(byId)) {
+            if ((session?.retainedBy?.mainView ?? 0) > 0) return session.id
+          }
+          return undefined
+        })
+        : undefined
+      const usePortal = typeof useDocumentPortal === 'function' ? useDocumentPortal : () => null
+      const Portal = usePortal()
+      const ui = getUiPrimitives() ?? {}
+      const { Modal, Button, Checkbox, FileTypeIcon, fileSizeText } = ui
+      const UploadIcon = ui.IconUploadOutlineMedium
+      const FolderIcon = ui.IconFolderCloseRegular
+      const ChevronIcon = ui.IconChevronDownOutlineRegular
+      const WarningIcon = ui.IconWarningOutlineRegular
+      const CheckIcon = ui.IconCheckCircleFillRegular
+      const [file, setFile] = useState(null)
+      const [dragging, setDragging] = useState(false)
+      const [workspaceId, setWorkspaceId] = useState(() => {
+        const current = workspaces.find(workspace => currentSessionId !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(currentSessionId))
+        return current?.workspaceId
+      })
+      const [pickerOpen, setPickerOpen] = useState(false)
+      const [menuPosition, setMenuPosition] = useState(null)
+      const [view, setView] = useState({ kind: 'editing' })
+      const [error, setError] = useState(null)
+      const [sessions, setSessions] = useState(null)
+      const [selected, setSelected] = useState(() => new Set())
+      const [previewMaxSessions, setPreviewMaxSessions] = useState(null)
+      const [query, setQuery] = useState('')
+      const fileInput = useRef(null)
+      const workspaceButton = useRef(null)
+      const request = useRef(null)
+      const ids = useRef(null)
+      if (ids.current === null) ids.current = `dshcl-imp-${++deepseekImportDialogSerial}`
+
+      useEffect(() => () => { request.current?.abort() }, [])
+      useEffect(() => {
+        if (workspaceId !== undefined) return
+        if (workspaces.length === 0) return
+        const current = workspaces.find(workspace => currentSessionId !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(currentSessionId))
+        setWorkspaceId((current ?? workspaces[0]).workspaceId)
+      }, [workspaceId, workspaces, currentSessionId])
+
+      const workspace = workspaces.find(item => item?.workspaceId === workspaceId)
+      const close = () => {
+        request.current?.abort()
+        onClose()
+      }
+      const choose = (chosen) => {
+        if (chosen === null || chosen === undefined) return
+        if (!isDeepseekImportZip(chosen)) {
+          setError(t('deepseekImport.error.unreadable-archive'))
+          setDragging(false)
+          return
+        }
+        setFile(chosen)
+        setSessions(null)
+        setSelected(new Set())
+        setPreviewMaxSessions(null)
+        setQuery('')
+        setView({ kind: 'editing' })
+        setError(null)
+        setDragging(false)
+      }
+      const pickFile = () => { fileInput.current?.click() }
+      const openWorkspacePicker = () => {
+        if (pickerOpen) {
+          setPickerOpen(false)
+          return
+        }
+        const rect = workspaceButton.current?.getBoundingClientRect?.()
+        setMenuPosition(rect === null || rect === undefined
+          ? null
+          : { top: rect.bottom + 4, left: rect.left, width: rect.width })
+        setPickerOpen(true)
+      }
+      const pickWorkspace = (id) => {
+        setWorkspaceId(id)
+        setPickerOpen(false)
+        setSessions(null)
+        setSelected(new Set())
+        setPreviewMaxSessions(null)
+        setQuery('')
+        setError(null)
+        setView({ kind: 'editing' })
+      }
+      const claimFileDrag = (event) => {
+        const types = event?.dataTransfer?.types
+        if (types === undefined || types === null || typeof types.includes !== 'function' || !types.includes('Files')) return false
+        event.stopPropagation?.()
+        return true
+      }
+      const acceptDrag = (event) => {
+        if (!claimFileDrag(event)) return
+        event.preventDefault?.()
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+        setDragging(true)
+      }
+      const leaveDrag = (event) => {
+        claimFileDrag(event)
+        const current = event.currentTarget
+        const related = event.relatedTarget
+        if (current !== null && current !== undefined && related !== null && related !== undefined
+          && typeof current.contains === 'function' && current.contains(related)) return
+        setDragging(false)
+      }
+      const dropFiles = (event) => {
+        const types = event?.dataTransfer?.types
+        if (types === undefined || types === null || typeof types.includes !== 'function' || !types.includes('Files')) return
+        event.preventDefault?.()
+        event.stopPropagation?.()
+        setDragging(false)
+        const dropped = event.dataTransfer?.files?.[0]
+        if (dropped !== undefined) choose(dropped)
+      }
+      const dropTarget = { onDragEnter: acceptDrag, onDragOver: acceptDrag, onDragLeave: leaveDrag, onDrop: dropFiles }
+      const selectionLimit = Number.isFinite(previewMaxSessions) && previewMaxSessions > 0
+        ? previewMaxSessions
+        : (Number.isFinite(maxSessions) && maxSessions > 0 ? maxSessions : null)
+      const queryText = query.trim().toLowerCase()
+      const untitledTitle = t('deepseekImport.dialog.untitled')
+      const visibleSessionEntries = (sessions ?? [])
+        .map((session, index) => ({ session, index }))
+        .filter(({ session }) => {
+          if (queryText === '') return true
+          const sessionTitle = typeof session.title === 'string' && session.title.length > 0
+            ? session.title
+            : untitledTitle
+          return sessionTitle.toLowerCase().includes(queryText)
+        })
+      const clearSelectionState = () => {
+        setSessions(null)
+        setSelected(new Set())
+        setPreviewMaxSessions(null)
+        setQuery('')
+      }
+      const backToEditing = () => {
+        setPickerOpen(false)
+        setError(null)
+        clearSelectionState()
+        setView({ kind: 'editing' })
+      }
+      const startPrepare = () => {
+        if (file === null || workspace === undefined || typeof prepareArchive !== 'function') return
+        if (Number.isFinite(maxUploadBytes) && Number.isFinite(file.size) && file.size > maxUploadBytes) {
+          setError(t('deepseekImport.error.too-large', {
+            limit: deepseekImportFormatBytes(maxUploadBytes, fileSizeText),
+          }))
+          return
+        }
+        const controller = new AbortController()
+        request.current = controller
+        setPickerOpen(false)
+        setError(null)
+        clearSelectionState()
+        const report = (progress) => {
+          if (!controller.signal.aborted) setView({ kind: 'preparing', progress })
+        }
+        setView({ kind: 'preparing', progress: { phase: 'uploading', fraction: 0 } })
+        void prepareArchive(file, report, controller.signal).then((outcome) => {
+          if (controller.signal.aborted) return
+          if (outcome?.ok === true) {
+            const parsed = outcome.sessions
+            setSessions(parsed)
+            setPreviewMaxSessions(outcome.maxSessions)
+            setSelected(new Set())
+            setQuery('')
+            setView({ kind: 'selecting' })
+            setError(null)
+          } else {
+            setView({ kind: 'editing' })
+            setError(deepseekImportFailureText(outcome, t, fileSizeText))
+          }
+        }, (failure) => {
+          if (controller.signal.aborted) return
+          setView({ kind: 'editing' })
+          setError(t('deepseekImport.error.unknown', {
+            message: failure instanceof Error ? failure.message : String(failure),
+          }))
+        })
+      }
+      const toggleSession = (index, next) => {
+        setError(null)
+        setSelected((current) => {
+          if (next) {
+            if (selectionLimit !== null && current.size >= selectionLimit && !current.has(index)) return current
+            if (current.has(index)) return current
+            const copy = new Set(current)
+            copy.add(index)
+            return copy
+          }
+          if (!current.has(index)) return current
+          const copy = new Set(current)
+          copy.delete(index)
+          return copy
+        })
+      }
+      const selectVisibleSessions = () => {
+        if (sessions === null || visibleSessionEntries.length === 0) return
+        const count = selectionLimit === null
+          ? visibleSessionEntries.length
+          : Math.min(selectionLimit, visibleSessionEntries.length)
+        setError(null)
+        setSelected(new Set(visibleSessionEntries.slice(0, count).map(entry => entry.index)))
+      }
+      const clearSelectedSessions = () => {
+        setError(null)
+        setSelected(new Set())
+      }
+      const startSelectedImport = () => {
+        if (file === null || sessions === null || workspace === undefined || selected.size === 0
+          || typeof importArchive !== 'function') return
+        const selectedIndexes = [...selected]
+          .filter(index => Number.isInteger(index) && index >= 0 && index < sessions.length)
+          .sort((left, right) => left - right)
+        if (selectedIndexes.length === 0) return
+        if (selectionLimit !== null && selectedIndexes.length > selectionLimit) {
+          setError(t('deepseekImport.error.request-failed', {
+            message: `at most ${selectionLimit} conversations can be imported at once`,
+          }))
+          return
+        }
+        const controller = new AbortController()
+        request.current = controller
+        setPickerOpen(false)
+        setError(null)
+        const report = (progress) => {
+          if (!controller.signal.aborted) setView({ kind: 'importing', progress })
+        }
+        setView({ kind: 'importing', progress: { phase: 'importing', done: 0, total: selectedIndexes.length } })
+        void importArchive(file, workspace.workspaceId, selectedIndexes, report, controller.signal).then((outcome) => {
+          if (controller.signal.aborted) return
+          if (outcome?.ok === true) {
+            setView({ kind: 'done', result: outcome.result, workspace: deepseekImportWorkspaceTitle(workspace, t) })
+            return
+          }
+          const transient = outcome?.reason === 'busy' || outcome?.reason === 'upload-failed'
+            || outcome?.reason === 'request-failed' || outcome?.reason === 'unknown'
+          if (transient) {
+            setView({ kind: 'selecting' })
+          } else {
+            clearSelectionState()
+            setView({ kind: 'editing' })
+          }
+          setError(deepseekImportFailureText(outcome, t, fileSizeText))
+        }, (failure) => {
+          if (controller.signal.aborted) return
+          setView({ kind: 'selecting' })
+          setError(t('deepseekImport.error.unknown', {
+            message: failure instanceof Error ? failure.message : String(failure),
+          }))
+        })
+      }
+      const fileIcon = file !== null && typeof FileTypeIcon === 'function'
+        ? h(FileTypeIcon, { path: file.name, size: 28, className: 'dshcl-imp-file-icon' })
+        : null
+      const fileInfo = file === null
+        ? null
+        : h(React.Fragment, null,
+          fileIcon,
+          h('div', { className: 'dshcl-imp-file-text' },
+            h('span', { className: 'dshcl-imp-file-name' }, file.name),
+            h('span', { className: 'dshcl-imp-file-size' }, deepseekImportFormatBytes(file.size, fileSizeText)),
+          ),
+        )
+      const dropHint = (withId) => h(React.Fragment, null,
+        typeof UploadIcon === 'function' ? h(UploadIcon, { size: 16, className: 'dshcl-imp-stack-icon' }) : null,
+        h('span', { className: 'dshcl-imp-stack-title' }, t('deepseekImport.dialog.drop')),
+        h('span', {
+          className: 'dshcl-imp-stack-hint',
+          ...(withId ? { id: `${ids.current}-hint` } : {}),
+        }, t('deepseekImport.dialog.dropHint')),
+      )
+      const dropButton = h('button', {
+        type: 'button',
+        className: `dshcl-imp-source dshcl-imp-stack dshcl-imp-drop${dragging ? ' dshcl-imp-dragging' : ''}`,
+        'aria-describedby': `${ids.current}-hint`,
+        'data-modal-autofocus': '',
+        onClick: pickFile,
+        ...dropTarget,
+      }, dropHint(true))
+      const selectedFile = h('div', {
+        className: `dshcl-imp-source dshcl-imp-stack dshcl-imp-replaceable${dragging ? ' dshcl-imp-dragging' : ''}`,
+        ...dropTarget,
+      },
+      h('div', { className: `dshcl-imp-file-selection${dragging ? ' dshcl-imp-concealed' : ''}` },
+        fileInfo,
+        h(Button, {
+          className: 'dshcl-imp-change-file',
+          variant: 'outline',
+          size: 'sm',
+          onClick: pickFile,
+        }, t('deepseekImport.dialog.changeFile')),
+      ),
+      dragging ? h('div', { className: 'dshcl-imp-replacement-hint' }, dropHint(false)) : null)
+      const fileChooser = h('input', {
+        ref: fileInput,
+        className: 'dshcl-imp-hidden-input',
+        type: 'file',
+        accept: '.zip,application/zip',
+        'aria-label': t('deepseekImport.dialog.file'),
+        tabIndex: -1,
+        onChange: (event) => {
+          const chosen = event.target.files?.[0]
+          if (chosen !== undefined) choose(chosen)
+          event.target.value = ''
+        },
+      })
+      const menuOptions = workspaces.map(item => h('button', {
+        key: item.workspaceId,
+        type: 'button',
+        className: 'dshcl-imp-workspace-option',
+        role: 'menuitemradio',
+        'aria-checked': item.workspaceId === workspaceId ? 'true' : 'false',
+        ...(item.workspaceId === workspaceId ? { 'data-selected': '1' } : {}),
+        onClick: () => pickWorkspace(item.workspaceId),
+      }, h('span', null, deepseekImportWorkspaceTitle(item, t))))
+      const workspaceMenu = pickerOpen
+        ? (Portal !== null && Portal !== undefined && menuPosition !== null
+          ? h(Portal, null,
+            h('div', { className: 'dshcl-imp-workspace-backdrop', onClick: () => { setPickerOpen(false) } }),
+            h('div', {
+              className: 'dshcl-imp-workspace-menu',
+              role: 'menu',
+              style: {
+                top: `${menuPosition.top}px`,
+                left: `${menuPosition.left}px`,
+                width: `${menuPosition.width}px`,
+              },
+            }, menuOptions),
+          )
+          : h('div', { className: 'dshcl-imp-workspace-menu dshcl-imp-workspace-menu-inline', role: 'menu' }, menuOptions))
+        : null
+      const workspaceButtonEl = h('button', {
+        ref: workspaceButton,
+        type: 'button',
+        className: 'dshcl-imp-workspace-button',
+        'aria-haspopup': 'menu',
+        'aria-expanded': pickerOpen ? 'true' : 'false',
+        'aria-labelledby': `${ids.current}-workspace ${ids.current}-workspace-value`,
+        onClick: openWorkspacePicker,
+      },
+      typeof FolderIcon === 'function' ? h(FolderIcon, { size: 16 }) : null,
+      h('span', { className: 'dshcl-imp-workspace-title', id: `${ids.current}-workspace-value` },
+        workspace === undefined ? t('deepseekImport.dialog.chooseWorkspace') : deepseekImportWorkspaceTitle(workspace, t)),
+      typeof ChevronIcon === 'function' ? h(ChevronIcon, { size: 14, className: 'dshcl-imp-workspace-chevron' }) : null)
+
+      let content
+      if (view.kind === 'done') {
+        const result = view.result
+        const count = Array.isArray(result.sessionIds) ? result.sessionIds.length : 0
+        const skipped = Array.isArray(result.skipped) ? result.skipped.length : 0
+        const omitted = Number.isFinite(result.omittedByLimit) ? result.omittedByLimit : 0
+        content = h('div', { className: 'dshcl-imp-done' },
+          typeof CheckIcon === 'function' ? h(CheckIcon, { size: 18, className: 'dshcl-imp-done-icon' }) : null,
+          h('div', { className: 'dshcl-imp-summary', role: 'status' },
+            h('p', null, t(deepseekImportPlural('deepseekImport.result.imported', count), {
+              count: String(count), name: view.workspace,
+            })),
+            skipped > 0 ? h('p', { className: 'dshcl-imp-summary-failed' },
+              t(deepseekImportPlural('deepseekImport.result.skipped', skipped), { count: String(skipped) })) : null,
+            omitted > 0 ? h('p', { className: 'dshcl-imp-summary-note' },
+              t(deepseekImportPlural('deepseekImport.result.omitted', omitted), { count: String(omitted) })) : null,
+          ))
+      } else if (view.kind === 'preparing' || view.kind === 'importing') {
+        const progressText = deepseekImportProgressText(view.progress, t)
+        content = h('div', { className: 'dshcl-imp-form' },
+          fileInfo === null ? null : h('div', { className: 'dshcl-imp-source dshcl-imp-stack' },
+            h('div', { className: 'dshcl-imp-file-selection' }, fileInfo)),
+          h('div', { className: 'dshcl-imp-progress-block' },
+            h('div', { className: 'dshcl-imp-progress-text', role: 'status' }, progressText),
+            h(DeepseekImportProgressBar, { progress: view.progress, label: progressText }),
+          ))
+      } else if (view.kind === 'selecting') {
+        const items = sessions ?? []
+        const selectedCount = selected.size
+        const queryActive = queryText !== ''
+        const selectedLabel = selectionLimit === null
+          ? t('deepseekImport.dialog.selectedCount', { count: String(selectedCount) })
+          : t('deepseekImport.dialog.selectedOfLimit', {
+            count: String(selectedCount), limit: String(selectionLimit),
+          })
+        const selectLabel = selectionLimit !== null && visibleSessionEntries.length > selectionLimit
+          ? t(queryActive ? 'deepseekImport.dialog.selectNewestResults' : 'deepseekImport.dialog.selectNewest', {
+            count: String(selectionLimit),
+          })
+          : t(queryActive ? 'deepseekImport.dialog.selectResults' : 'deepseekImport.dialog.selectAll')
+        const sessionRows = visibleSessionEntries.map(({ session, index }) => {
+          const checked = selected.has(index)
+          const disabled = selectionLimit !== null && selectedCount >= selectionLimit && !checked
+          const sessionTitle = typeof session.title === 'string' && session.title.length > 0
+            ? session.title
+            : untitledTitle
+          const dateText = deepseekImportDateText(session.updatedAt)
+          return h('div', { className: 'dshcl-imp-session-row', key: `${session.id}:${index}` },
+            h(Checkbox, {
+              checked,
+              disabled,
+              className: 'dshcl-imp-session-checkbox',
+              label: sessionTitle,
+              onChange: next => toggleSession(index, next),
+            }),
+            dateText.length === 0 ? null : h('span', { className: 'dshcl-imp-session-date' }, dateText),
+          )
+        })
+        const emptyMessage = visibleSessionEntries.length === 0 && queryActive
+          ? h('div', { className: 'dshcl-imp-choose-empty', role: 'status' },
+            t('deepseekImport.dialog.searchEmpty'))
+          : null
+        content = h('div', { className: 'dshcl-imp-form' },
+          fileInfo === null ? null : h('div', { className: 'dshcl-imp-picked' }, fileInfo),
+          h('div', { className: 'dshcl-imp-choose' },
+            h('div', { className: 'dshcl-imp-choose-head' },
+              h('div', { className: 'dshcl-imp-choose-copy' },
+                h('div', { className: 'dshcl-imp-choose-hint' },
+                  t('deepseekImport.dialog.chooseHint', { total: String(items.length) })),
+                h('div', { className: 'dshcl-imp-choose-count' }, selectedLabel),
+              ),
+              h('div', { className: 'dshcl-imp-choose-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'dshcl-imp-link',
+                  disabled: visibleSessionEntries.length === 0,
+                  onClick: selectVisibleSessions,
+                }, selectLabel),
+                h('button', {
+                  type: 'button',
+                  className: 'dshcl-imp-link',
+                  disabled: selectedCount === 0,
+                  onClick: clearSelectedSessions,
+                }, t('deepseekImport.dialog.clearSelection')),
+              ),
+            ),
+            h('div', { className: 'dshcl-imp-search' },
+              h('input', {
+                type: 'search',
+                className: 'dshcl-imp-search-input',
+                value: query,
+                placeholder: t('deepseekImport.dialog.searchPlaceholder'),
+                'aria-label': t('deepseekImport.dialog.searchPlaceholder'),
+                onChange: event => setQuery(event.target.value),
+              }),
+            ),
+            h('div', {
+              className: 'dshcl-imp-choose-list',
+              role: 'group',
+              'aria-label': t('deepseekImport.dialog.chooseTitle'),
+            }, emptyMessage ?? sessionRows),
+          ),
+          error !== null ? h('p', { className: 'dshcl-imp-error', role: 'alert' }, error) : null,
+        )
+      } else {
+        content = h('div', { className: 'dshcl-imp-form' },
+          file === null ? dropButton : selectedFile,
+          fileChooser,
+          h('div', { className: 'dshcl-imp-field' },
+            h('span', { className: 'dshcl-imp-label', id: `${ids.current}-workspace` }, t('deepseekImport.dialog.workspace')),
+            workspaceButtonEl,
+            workspaceMenu,
+          ),
+          h('p', { className: 'dshcl-imp-note' },
+            typeof WarningIcon === 'function' ? h(WarningIcon, { size: 12, className: 'dshcl-imp-note-icon' }) : null,
+            h('span', { className: 'dshcl-imp-note-lines' },
+              h('span', null, t('deepseekImport.dialog.oneTimeNote')),
+              maxSessions !== null && maxSessions !== undefined
+                ? h('span', null, t('deepseekImport.dialog.limitNote', { count: String(maxSessions) }))
+                : null),
+          ),
+          error !== null ? h('p', { className: 'dshcl-imp-error', role: 'alert' }, error) : null,
+        )
+      }
+      const footer = view.kind === 'editing'
+        ? h(React.Fragment, null,
+          h(Button, { variant: 'outline', onClick: close }, t('deepseekImport.dialog.cancel')),
+          h(Button, {
+            variant: 'primary',
+            disabled: file === null || workspace === undefined || typeof prepareArchive !== 'function',
+            onClick: startPrepare,
+          }, t('deepseekImport.dialog.next')),
+        )
+        : view.kind === 'selecting'
+          ? h(React.Fragment, null,
+            h(Button, { variant: 'outline', onClick: backToEditing }, t('deepseekImport.dialog.back')),
+            h(Button, { variant: 'outline', onClick: close }, t('deepseekImport.dialog.cancel')),
+            h(Button, {
+              variant: 'primary',
+              disabled: selected.size === 0 || sessions === null || workspace === undefined
+                || typeof importArchive !== 'function',
+              onClick: startSelectedImport,
+            }, t('deepseekImport.dialog.importSelected', { count: String(selected.size) })),
+          )
+          : view.kind === 'preparing' || view.kind === 'importing'
+          ? h(Button, { variant: 'outline', onClick: close }, t('deepseekImport.dialog.cancel'))
+          : h(Button, { variant: 'primary', onClick: close }, t('deepseekImport.dialog.done'))
+      const frame = {
+        open: true,
+        onClose: close,
+        closeLabel: t('deepseekImport.dialog.close'),
+        className: 'dshcl-imp-dialog',
+      }
+      frame.title = view.kind === 'selecting'
+        ? t('deepseekImport.dialog.chooseTitle')
+        : t('deepseekImport.dialog.title')
+      return h(Modal, { ...frame, footer }, content)
+    }
+
+    function DeepseekImportRow({
+      t, useWorkspaces, useSessions, useDocumentPortal, prepareArchive, importArchive,
+    }) {
+      const [dialog, setDialog] = useState(null)
+      const openDialog = () => {
+        void fetchDeepseekImportLimits()
+          .catch(() => ({ maxUploadBytes: null, maxSessions: null }))
+          .then(limits => { setDialog(limits) })
+      }
+      return h('div', { className: 'dshcl-setting-row dshcl-imp-row' },
+        h('div', { className: 'dshcl-setting-copy' },
+          h('div', { className: 'dshcl-setting-title' }, t('deepseekImport.title')),
+          h('div', { className: 'dshcl-setting-description' }, t('deepseekImport.description')),
+        ),
+        h('button', { type: 'button', className: 'dshcl-imp-action', onClick: openDialog }, t('deepseekImport.action')),
+        dialog === null ? null : h(DeepseekImportDialog, {
+          t,
+          useWorkspaces,
+          useSessions,
+          useDocumentPortal,
+          prepareArchive,
+          importArchive,
+          maxUploadBytes: dialog.maxUploadBytes,
+          maxSessions: dialog.maxSessions,
+          onClose: () => { setDialog(null) },
+        }),
+      )
+    }
+
+    function ChatlikeSettingsPanel({
+      configForm, view, t, useWorkspaces, useSessions, useDocumentPortal, prepareArchive, importArchive,
+    }) {
       const snapshot = useConfigFormSnapshot(configForm)
       const [failed, setFailed] = useState(null)
       useEffect(() => {
@@ -13760,6 +15160,17 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const imageInsertionEnabled = values.assistantImageInsertionEnabled === true
       return h(React.Fragment, null,
         settingsSection('general', [
+          ...(DEEPSEEK_IMPORT_ENTRY_ENABLED
+            ? [h(DeepseekImportRow, {
+              key: 'deepseek-import',
+              t,
+              useWorkspaces,
+              useSessions,
+              useDocumentPortal,
+              prepareArchive,
+              importArchive,
+            })]
+            : []),
           settingRow(BOLD_UI_FIELD, 'boldUi', values.boldUi !== false),
           settingRow(CHAT_MODE_ONLY_FIELD, 'chatModeOnly', values.chatModeOnly === true),
           settingRow(CONFIRM_REGENERATE_FIELD, 'confirmRegenerate', values.confirmRegenerate === true),
@@ -13916,6 +15327,12 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
     const branchTreeModelCache = new WeakMap()
     const branchTreeSearchEntriesCache = new WeakMap()
+    const BRANCH_TREE_REPLY_INDENT = 16
+    const BRANCH_TREE_CHILD_INDENT = 24
+    const BRANCH_TREE_MAX_INDENT = 480
+    // Stable release gate: surface-outside history remains previewable in the
+    // tree, but the replay/locate navigation starts disabled.
+    const BRANCH_TREE_OFF_SURFACE_NAVIGATION_ENABLED = false
 
     function branchTreeModel(tree) {
       if (tree !== null && typeof tree === 'object') {
@@ -14022,9 +15439,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
       const collapseKeys = []
       const activeCollapseKeys = new Set()
+      const branch1ByPromptKey = new Map()
       for (const record of records) {
         for (const branch1 of record.branch1s ?? []) {
           const promptKey = `prompt:${branch1.id}`
+          branch1ByPromptKey.set(promptKey, branch1)
           if (branchTreeShouldIndentReplies(record, branch1)) {
             collapseKeys.push(promptKey)
             if (branch1.active === true) activeCollapseKeys.add(promptKey)
@@ -14040,33 +15459,50 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
       const collapsibleKeySet = new Set(collapseKeys)
       const collapseDescendants = new Map()
-      const collapseMemo = new Map()
-      const visitForCollapse = record => {
-        if (collapseMemo.has(record.id)) return collapseMemo.get(record.id)
-        const keys = []
-        for (const branch1 of record.branch1s ?? []) {
+      const descendantKeysOf = key => {
+        if (!collapsibleKeySet.has(key)) return undefined
+        const memo = new Map()
+        const visiting = new Set()
+        function replyKeys(branch1) {
           const inside = []
           for (const branch2 of branch1.branch2s ?? []) {
             const child = childByBranch2.get(branch2.id)
-            const childKeys = child === undefined ? [] : visitForCollapse(child)
-            if (collapsibleKeySet.has(branch2.id)) {
-              collapseDescendants.set(branch2.id, [...new Set(childKeys)])
-              inside.push(branch2.id)
-            }
+            const childKeys = child === undefined ? [] : recordKeys(child)
+            if (collapsibleKeySet.has(branch2.id)) inside.push(branch2.id)
             inside.push(...childKeys)
           }
-          const promptKey = `prompt:${branch1.id}`
-          if (collapsibleKeySet.has(promptKey)) {
-            collapseDescendants.set(promptKey, [...new Set(inside)])
-            keys.push(promptKey)
-          }
-          keys.push(...inside)
+          return [...new Set(inside)]
         }
-        const result = [...new Set(keys)]
-        collapseMemo.set(record.id, result)
-        return result
+        function recordKeys(record) {
+          if (memo.has(record.id)) return memo.get(record.id)
+          if (visiting.has(record.id)) return []
+          visiting.add(record.id)
+          const keys = []
+          for (const branch1 of record.branch1s ?? []) {
+            const promptKey = `prompt:${branch1.id}`
+            if (collapsibleKeySet.has(promptKey)) keys.push(promptKey)
+            keys.push(...replyKeys(branch1))
+          }
+          visiting.delete(record.id)
+          const result = [...new Set(keys)]
+          memo.set(record.id, result)
+          return result
+        }
+        if (key.startsWith('prompt:')) {
+          const branch1 = branch1ByPromptKey.get(key)
+          return branch1 === undefined ? undefined : replyKeys(branch1)
+        }
+        const child = childByBranch2.get(key)
+        return child === undefined ? [] : recordKeys(child)
       }
-      for (const record of records) visitForCollapse(record)
+      collapseDescendants.get = key => {
+        if (Map.prototype.has.call(collapseDescendants, key)) {
+          return Map.prototype.get.call(collapseDescendants, key)
+        }
+        const value = descendantKeysOf(key)
+        if (value !== undefined) Map.prototype.set.call(collapseDescendants, key, value)
+        return value
+      }
       const model = {
         records, roots, childByBranch2, byBranch2, depthByRecord, displayTurnByRecord, totals, activeBranch2Id,
         lastActiveBranch2Id,
@@ -14078,6 +15514,114 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       }
       if (tree !== null && typeof tree === 'object') branchTreeModelCache.set(tree, model)
       return model
+    }
+
+    /**
+     * Flatten the visible tree into rows in display order. Rendering a deep
+     * conversation as nested DOM made the renderer stack thousands of layout
+     * boxes high; flat rows keep that height bounded while the row indent
+     * still shows the branch hierarchy.
+     */
+    function branchTreeRows(model, collapsed) {
+      if (model === null || model === undefined) return []
+      const rows = []
+      const seen = new Set()
+      const visit = (record, rootId, indent) => {
+        if (record === undefined || record === null || seen.has(record.id)) return
+        seen.add(record.id)
+        rows.push({ kind: 'turn', id: `${record.id}:turn`, record, rootId, indent })
+        for (const [branch1Index, branch1] of (record.branch1s ?? []).entries()) {
+          rows.push({
+            kind: 'prompt',
+            id: `${branch1.id}:prompt`,
+            record,
+            branch1,
+            branch1Index,
+            rootId,
+            indent,
+          })
+          const promptBranch = branchTreeShouldIndentReplies(record, branch1)
+          if (promptBranch && collapsed.has(`prompt:${branch1.id}`)) continue
+          const replyIndent = Math.min(
+            BRANCH_TREE_MAX_INDENT,
+            indent + (promptBranch ? BRANCH_TREE_REPLY_INDENT : 0),
+          )
+          for (const [replyIndex, branch2] of (branch1.branch2s ?? []).entries()) {
+            rows.push({
+              kind: 'reply',
+              id: `${branch2.id}:reply`,
+              record,
+              branch1,
+              branch1Index,
+              branch2,
+              replyIndex,
+              rootId,
+              indent: replyIndent,
+            })
+            const child = model.childByBranch2.get(branch2.id)
+            if (child === undefined) continue
+            const branchToggle = branchTreeShouldIndentChild(branch1, child)
+            if (branchToggle && collapsed.has(branch2.id)) continue
+            visit(child, rootId, Math.min(
+              BRANCH_TREE_MAX_INDENT,
+              replyIndent + (branchToggle ? BRANCH_TREE_CHILD_INDENT : 0),
+            ))
+          }
+        }
+      }
+      for (const root of model.roots ?? []) visit(root, root.id, 0)
+      return rows
+    }
+
+    /**
+     * Build a read-only locate plan for the selected reply version. The plan
+     * covers its root-to-version ancestors and then follows the stored
+     * selected child versions the same way a path switch would, so a gray
+     * branch also previews its continuation. Surface-active descendants are
+     * already present in Chat, so they are not added again. A version with no
+     * raw assistant-turn anchor cannot be located without a replay.
+     */
+    function branchTreeLocatePlan(model, selected) {
+      if (model === null || model === undefined || selected === null || selected === undefined) return null
+      const targetTurn = selected.branch2?.locateTurn
+      const targetSeq = selected.branch2?.locateSeq
+      if (!Number.isInteger(targetTurn) || !Number.isInteger(targetSeq)) return null
+      const visibleTurns = new Set()
+      const seen = new Set()
+      let node = selected
+      while (node !== undefined && node !== null) {
+        const record = node.record
+        if (record !== undefined) {
+          if (seen.has(record.id)) break
+          seen.add(record.id)
+        }
+        const turn = node.branch2?.locateTurn
+        if (Number.isInteger(turn)) visibleTurns.add(turn)
+        else if (node !== selected && Number.isInteger(record?.turn)) visibleTurns.add(record.turn)
+        const parentBranch2Id = record?.parentBranch2Id
+        if (typeof parentBranch2Id !== 'string') break
+        node = model.byBranch2.get(parentBranch2Id)
+      }
+      visibleTurns.add(targetTurn)
+      let descendantBranch2Id = selected.branch2?.id
+      const seenBranch2 = new Set()
+      while (typeof descendantBranch2Id === 'string' && !seenBranch2.has(descendantBranch2Id)) {
+        seenBranch2.add(descendantBranch2Id)
+        const childRecord = model.childByBranch2?.get(descendantBranch2Id)
+        if (childRecord === undefined || childRecord === null) break
+        const childBranch2Id = childRecord.selectedBranch2Id
+        if (typeof childBranch2Id !== 'string' || childBranch2Id === '') break
+        const childNode = model.byBranch2?.get(childBranch2Id)
+        if (childNode === undefined || childNode === null) break
+        const descendantTurn = childNode.branch2?.locateTurn
+        if (Number.isInteger(descendantTurn)) visibleTurns.add(descendantTurn)
+        descendantBranch2Id = childBranch2Id
+      }
+      return {
+        targetTurn,
+        targetSeq,
+        visibleTurns: [...visibleTurns].sort((left, right) => left - right),
+      }
     }
 
     function branchTreeBatchNodes(model, ids, options = {}) {
@@ -14488,10 +16032,13 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       setTimeout(stop, 2200)
     }
 
-    function branchTreeLocateTurn(sessionId, turn) {
+    function branchTreeLocateTurn(sessionId, turn, options = {}) {
       if (typeof document === 'undefined' || !Number.isInteger(turn)) return
       const startedAt = Date.now()
-      const deadline = startedAt + 800
+      const deadline = startedAt + (Number.isFinite(options.timeoutMs) ? options.timeoutMs : 800)
+      const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts > 0
+        ? options.maxAttempts
+        : 10
       let attempts = 0
       let marked = false
       let stopped = false
@@ -14566,7 +16113,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           }
         }
         attempts += 1
-        if (attempts < 10) retryTimer = setTimeout(attempt, 80)
+        if (attempts < maxAttempts) retryTimer = setTimeout(attempt, 80)
         else stopWatching()
       }
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -15050,6 +16597,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         ].join('|')
         if (liveSignature.current === signature) return
         liveSignature.current = signature
+        if (live.busy === true || live.generation?.pending === true) return
         void loadTree()
       }, [live])
       // Restore the remembered landing before paint; otherwise the tree first
@@ -15125,7 +16673,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
 
       if (model === null) {
         const failed = loadError !== null
-        return h('div', { className: 'dshcl-tree-view', 'data-dshcl-branch-tree': '1', 'data-conversation-composer-overlay': '' },
+        return h('div', { className: 'dshcl-tree-view', 'data-dshcl-branch-tree': '1' },
           h('div', { className: 'dshcl-tree-scroll' },
             h('div', {
               className: `dshcl-tree-status${failed ? ' dshcl-tree-status-error' : ''}`,
@@ -15145,6 +16693,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const selected = selectedId === null ? null : model.byBranch2.get(selectedId) ?? null
       const selectedCompressed = selected?.record?.compressed === true
       const selectedSelectable = selected?.record?.selectable !== false
+      const selectedLocate = BRANCH_TREE_OFF_SURFACE_NAVIGATION_ENABLED && selected !== null
+        ? branchTreeLocatePlan(model, selected)
+        : null
+      const showLocate = BRANCH_TREE_OFF_SURFACE_NAVIGATION_ENABLED && chatlikeUiVisible
+        && selectedLocate !== null
+        && (selected.reachable !== true || selectedCompressed || selected.branch2.active !== true)
+      const switchableSelected = BRANCH_TREE_OFF_SURFACE_NAVIGATION_ENABLED
+        && selected !== null && tree.writable === true
+        && (selected.reachable !== true || selectedCompressed
+          || selected.branch2.active !== true)
       const mutationBlocked = tree.writable !== true || tree.busy === true
         || live?.busy === true || live?.generation?.pending === true
       const searchActive = branchTreeSearchActive(search)
@@ -15225,7 +16783,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         })
       }
 
-      const renderReply = (record, reachable, branch1, branch2, replyIndex) => {
+      const renderReplyRow = (row) => {
+        const { record, branch1, branch1Index, branch2, replyIndex, indent, id } = row
         const child = model.childByBranch2.get(branch2.id)
         const branchToggle = child !== undefined && branchTreeShouldIndentChild(branch1, child)
         const expanded = child !== undefined && (!branchToggle || !collapsed.has(branch2.id))
@@ -15235,16 +16794,16 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         const replyTextExpanded = expandedTexts.has(replyTextKey)
         const replyMeasureKey = `node:${replyTextKey}`
         const replyText = branch2.text ?? branch2.fullText
-        const promptIndex = record.branch1s.indexOf(branch1) + 1
-        const selectAria = t('tree.selectAria', { prompt: promptIndex, reply: replyIndex + 1 })
+        const selectAria = t('tree.selectAria', { prompt: branch1Index + 1, reply: replyIndex + 1 })
         const batchNode = model.byBranch2.get(branch2.id)
         const batchCheckDisabled = batchNode === undefined || batchNode.reachable !== true
           || record.compressed === true
           || !chatlikeUiVisible || loading || mutationBlocked || switching !== null
-        return h(React.Fragment, { key: branch2.id },
-          h('div', {
-            className: `dshcl-tree-answer-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
-          },
+        return h('div', {
+          key: id,
+          className: `dshcl-tree-answer-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
+          style: { marginLeft: indent },
+        },
             branchToggle
               ? h(HoverTip, { label: expanded ? t('tree.collapse') : t('tree.expand') },
                 h('button', {
@@ -15323,129 +16882,126 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   }, '✓'))
                 : null,
             ),
-          ),
-          child !== undefined && expanded
-            ? h('div', {
-              className: `dshcl-tree-children${branchTreeShouldIndentChild(branch1, child) ? '' : ' dshcl-tree-children-flat'}`,
-            }, renderExchange(child, reachable))
-            : null,
         )
       }
 
-      const renderExchange = (record, reachable) => {
-        const rows = [
-          h('div', {
-            className: `dshcl-tree-turn-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
-            key: `${record.id}:turn`,
-          },
-            h('span', { className: 'dshcl-tree-turn' }, t('tree.turn', {
-              turn: model.displayTurnByRecord.get(record.id) ?? record.turn,
-            })),
-          ),
-        ]
-        for (const [branch1Index, branch1] of (record.branch1s ?? []).entries()) {
-            const promptBranch = branchTreeShouldIndentReplies(record, branch1)
-            const promptCollapsed = promptBranch && collapsed.has(`prompt:${branch1.id}`)
-            const isPromptHighlighted = branch1.active === true && branchTreeHasParallelPrompts(record)
-            const promptFocused = selected !== null
-              && selected.record?.id === record.id
-              && selected.branch1?.id === branch1.id
-            const promptTextKey = `prompt:${branch1.id}`
-            const promptTextExpanded = expandedTexts.has(promptTextKey)
-            const promptMeasureKey = `node:${promptTextKey}`
-            const promptText = branch1.text ?? branch1.fullText
-            rows.push(h('div', { className: 'dshcl-tree-prompt-group', key: branch1.id },
-              h('div', {
-                className: `dshcl-tree-prompt-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
-              },
-                promptBranch
-                  ? h(HoverTip, { label: promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode') },
-                    h('button', {
-                      type: 'button',
-                      className: 'dshcl-tree-section-toggle',
-                      'aria-label': promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode'),
-                      'aria-expanded': promptCollapsed ? 'false' : 'true',
-                      onClick: () => toggleCollapsed(`prompt:${branch1.id}`),
-                    }, promptCollapsed ? '▸' : '▾'))
-                  : h('span', { className: 'dshcl-tree-prompt-toggle-spacer', 'aria-hidden': 'true' }),
-                h('div', {
-                  role: 'button',
-                  tabIndex: 0,
-                  className: `dshcl-tree-prompt-button${promptFocused ? ' dshcl-tree-prompt-focused' : ''}`,
-                  'data-dshcl-tree-prompt-id': branch1.id,
-                  'aria-current': isPromptHighlighted ? 'true' : undefined,
-                  'data-dshcl-tree-current': isPromptHighlighted ? '1' : undefined,
-                  onClick: () => pickNode(branch1.activeBranch2Id),
-                  onKeyDown: (event) => {
-                    if (event.target !== event.currentTarget) return
-                    if (event.key !== 'Enter' && event.key !== ' ') return
-                    event.preventDefault()
-                    pickNode(branch1.activeBranch2Id)
-                  },
-                },
-                  h('span', { className: 'dshcl-tree-tag' }, t('tree.promptVersion', {
-                    index: branch1Index + 1, total: record.branch1s.length,
-                  })),
-                  typeof branch1.name === 'string' && branch1.name !== ''
-                    ? h(HoverTip, { label: branch1.name },
-                      h('span', { className: 'dshcl-tree-name' }, branch1.name))
-                    : null,
-                  h('span', {
-                    className: `dshcl-tree-prompt-text${promptTextExpanded
-                      ? ' dshcl-tree-text-expanded' : ' dshcl-tree-text-collapsed'}`,
-                    ref: (node) => {
-                      if (node === null || node === undefined) textMeasureRefs.current.delete(promptMeasureKey)
-                      else textMeasureRefs.current.set(promptMeasureKey, node)
-                    },
-                  }, typeof promptText === 'string' && promptText !== '' ? promptText : t('tree.noText')),
-                  promptTextExpanded || overflowingTexts.has(promptMeasureKey)
-                    ? h('button', {
-                      type: 'button',
-                      className: 'dshcl-tree-text-toggle',
-                      'aria-expanded': promptTextExpanded ? 'true' : 'false',
-                      'aria-label': promptTextExpanded ? t('tree.textLess') : t('tree.textMore'),
-                      onClick: (event) => toggleTextExpanded(promptTextKey, event),
-                    }, promptTextExpanded ? t('tree.textLess') : t('tree.textMore'))
-                    : null,
-                  branch1.attachmentCount > 0
-                    ? h('span', { className: 'dshcl-tree-pill' }, t('tree.attachments', { count: branch1.attachmentCount }))
-                    : null,
-                ),
-              ),
-              promptCollapsed
-                ? null
-                : h('div', {
-                  className: `dshcl-tree-replies${branchTreeShouldIndentReplies(record, branch1) ? '' : ' dshcl-tree-replies-flat'}`,
-                },
-                  (branch1.branch2s ?? []).map((branch2, replyIndex) =>
-                    renderReply(record, reachable, branch1, branch2, replyIndex)),
-                ),
-            ))
-        }
-        return h('div', { className: 'dshcl-tree-exchange', key: record.id }, rows)
+      const renderTurnRow = (row) => {
+        const { record, indent, id } = row
+        return h('div', {
+          className: `dshcl-tree-turn-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
+          key: id,
+          style: { marginLeft: indent },
+        },
+          h('span', { className: 'dshcl-tree-turn' }, t('tree.turn', {
+            turn: model.displayTurnByRecord.get(record.id) ?? record.turn,
+          })),
+        )
       }
 
-      const reloadAfterAction = async () => {
-        if (controller !== undefined && controller !== null && typeof controller.load === 'function') {
+      const renderPromptRow = (row) => {
+        const { record, branch1, branch1Index, indent, id } = row
+        const promptBranch = branchTreeShouldIndentReplies(record, branch1)
+        const promptCollapsed = promptBranch && collapsed.has(`prompt:${branch1.id}`)
+        const isPromptHighlighted = branch1.active === true && branchTreeHasParallelPrompts(record)
+        const promptFocused = selected !== null
+          && selected.record?.id === record.id
+          && selected.branch1?.id === branch1.id
+        const promptTextKey = `prompt:${branch1.id}`
+        const promptTextExpanded = expandedTexts.has(promptTextKey)
+        const promptMeasureKey = `node:${promptTextKey}`
+        const promptText = branch1.text ?? branch1.fullText
+        return h('div', {
+          className: `dshcl-tree-prompt-row${record.compressed === true ? ' dshcl-tree-history' : ''}`,
+          key: id,
+          style: { marginLeft: indent, ...(branch1Index > 0 ? { marginTop: 6 } : {}) },
+        },
+          promptBranch
+            ? h(HoverTip, { label: promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode') },
+              h('button', {
+                type: 'button',
+                className: 'dshcl-tree-section-toggle',
+                'aria-label': promptCollapsed ? t('tree.expandNode') : t('tree.collapseNode'),
+                'aria-expanded': promptCollapsed ? 'false' : 'true',
+                onClick: () => toggleCollapsed(`prompt:${branch1.id}`),
+              }, promptCollapsed ? '▸' : '▾'))
+            : h('span', { className: 'dshcl-tree-prompt-toggle-spacer', 'aria-hidden': 'true' }),
+          h('div', {
+            role: 'button',
+            tabIndex: 0,
+            className: `dshcl-tree-prompt-button${promptFocused ? ' dshcl-tree-prompt-focused' : ''}`,
+            'data-dshcl-tree-prompt-id': branch1.id,
+            'aria-current': isPromptHighlighted ? 'true' : undefined,
+            'data-dshcl-tree-current': isPromptHighlighted ? '1' : undefined,
+            onClick: () => pickNode(branch1.activeBranch2Id),
+            onKeyDown: (event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              pickNode(branch1.activeBranch2Id)
+            },
+          },
+            h('span', { className: 'dshcl-tree-tag' }, t('tree.promptVersion', {
+              index: branch1Index + 1, total: record.branch1s.length,
+            })),
+            typeof branch1.name === 'string' && branch1.name !== ''
+              ? h(HoverTip, { label: branch1.name },
+                h('span', { className: 'dshcl-tree-name' }, branch1.name))
+              : null,
+            h('span', {
+              className: `dshcl-tree-prompt-text${promptTextExpanded
+                ? ' dshcl-tree-text-expanded' : ' dshcl-tree-text-collapsed'}`,
+              ref: (node) => {
+                if (node === null || node === undefined) textMeasureRefs.current.delete(promptMeasureKey)
+                else textMeasureRefs.current.set(promptMeasureKey, node)
+              },
+            }, typeof promptText === 'string' && promptText !== '' ? promptText : t('tree.noText')),
+            promptTextExpanded || overflowingTexts.has(promptMeasureKey)
+              ? h('button', {
+                type: 'button',
+                className: 'dshcl-tree-text-toggle',
+                'aria-expanded': promptTextExpanded ? 'true' : 'false',
+                'aria-label': promptTextExpanded ? t('tree.textLess') : t('tree.textMore'),
+                onClick: (event) => toggleTextExpanded(promptTextKey, event),
+              }, promptTextExpanded ? t('tree.textLess') : t('tree.textMore'))
+              : null,
+            branch1.attachmentCount > 0
+              ? h('span', { className: 'dshcl-tree-pill' }, t('tree.attachments', { count: branch1.attachmentCount }))
+              : null,
+          ),
+        )
+      }
+
+      const renderRow = (row) => {
+        if (row.kind === 'turn') return renderTurnRow(row)
+        if (row.kind === 'prompt') return renderPromptRow(row)
+        return renderReplyRow(row)
+      }
+
+      const reloadAfterAction = async (result = null) => {
+        clearHistoryPreview(sessionId)
+        if (result?.state !== undefined && controller !== null && controller !== undefined
+          && typeof controller.applyServerState === 'function') {
+          controller.applyServerState(result.state)
+        } else if (controller !== undefined && controller !== null && typeof controller.load === 'function') {
           await controller.load(true)
         }
         await loadTree()
       }
 
       const switchSelected = async () => {
-        if (selected === null || selected.branch2.active === true || mutationBlocked || switching !== null) return
-        if (selected.reachable !== true || selectedCompressed || !selectedSelectable) return
+        if (selected === null || mutationBlocked || switching !== null || !switchableSelected) return
         const branch2Id = selected.branch2.id
         setSwitching(`${branch2Id}:switch`)
         setActionError(null)
         setStatus(null)
         try {
+          clearHistoryPreview(sessionId)
           const result = await requestJson('/tree-select', {
             method: 'POST',
             body: JSON.stringify({ sessionId, branch2Id }),
           })
           if (result?.ok !== true) throw new Error(result?.error?.message ?? 'tree-select failed')
-          await reloadAfterAction()
+          await reloadAfterAction(result)
           if (branchTreeReturnToChat()) branchTreeLocateTurn(sessionId, result?.turn)
           else setStatus(t('tree.switched'))
         } catch (error) {
@@ -15460,6 +17016,44 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         if (selected === null || selectedCompressed) return
         if (branchTreeReturnToChat()) branchTreeLocateTurn(sessionId, selected.record.turn)
         else setActionError(t('tree.openInChatFailed'))
+      }
+
+      const locateSelectedInChat = () => {
+        if (selected === null || selectedLocate === null) return
+        if (!branchTreeReturnToChat()) {
+          setActionError(t('tree.openInChatFailed'))
+          return
+        }
+        setHistoryPreview(sessionId, {
+          targetTurn: selectedLocate.targetTurn,
+          targetSeq: selectedLocate.targetSeq,
+          visibleTurns: selectedLocate.visibleTurns,
+        })
+        setActionError(null)
+        setStatus(null)
+      }
+
+      const renderLocateButton = () => {
+        if (!BRANCH_TREE_OFF_SURFACE_NAVIGATION_ENABLED) return null
+        return h('button', {
+          key: 'locate',
+          type: 'button',
+          className: 'dshcl-btn dshcl-btn-secondary',
+          disabled: loading || switching !== null,
+          onClick: locateSelectedInChat,
+        }, t('tree.locateInChat'))
+      }
+
+      const renderSwitchButton = () => {
+        if (!BRANCH_TREE_OFF_SURFACE_NAVIGATION_ENABLED) return null
+        return h('button', {
+          key: 'switch',
+          type: 'button',
+          className: 'dshcl-btn dshcl-btn-primary',
+          disabled: mutationBlocked || switching !== null || !switchableSelected,
+          'aria-busy': switching === `${selected.branch2.id}:switch` ? 'true' : undefined,
+          onClick: () => { void switchSelected() },
+        }, switching === `${selected.branch2.id}:switch` ? t('tree.switching') : t('tree.switch'))
       }
 
       const toggleSelectedVisibility = async () => {
@@ -15778,11 +17372,18 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         status === null || multiSelect ? null : h('p', { className: 'dshcl-tree-detail-note', role: 'status' }, status),
         h('div', { className: 'dshcl-tree-detail-action' },
           selected.reachable !== true
-              ? h('span', { className: 'dshcl-tree-tag' }, t('tree.detached'))
+              ? [
+                h('span', { key: 'detached', className: 'dshcl-tree-tag' }, t('tree.detached')),
+                switchableSelected ? renderSwitchButton() : null,
+                showLocate ? renderLocateButton() : null,
+              ]
               : tree.writable !== true
-                ? h('span', { className: 'dshcl-tree-tag' }, t('tree.readOnly'))
+                ? [
+                  h('span', { key: 'readonly', className: 'dshcl-tree-tag' }, t('tree.readOnly')),
+                  showLocate ? renderLocateButton() : null,
+                ]
                 : [
-                  selected.branch2.active === true
+                  selected.branch2.active === true && selectedCompressed !== true
                     ? h('button', {
                       key: 'open-in-chat',
                       type: 'button',
@@ -15790,35 +17391,32 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                       disabled: selectedCompressed,
                       onClick: openSelectedInChat,
                     }, t('tree.openInChat'))
-                    : h('button', {
-                      key: 'switch',
-                      type: 'button',
-                      className: 'dshcl-btn dshcl-btn-primary',
-                      disabled: mutationBlocked || switching !== null
-                        || selectedCompressed || !selectedSelectable,
-                      'aria-busy': switching === `${selected.branch2.id}:switch` ? 'true' : undefined,
-                      onClick: () => { void switchSelected() },
-                    }, switching === `${selected.branch2.id}:switch` ? t('tree.switching') : t('tree.switch')),
-                  chatlikeUiVisible
+                    : renderSwitchButton(),
+                  chatlikeUiVisible || showLocate
                     ? h('div', { key: 'secondary', className: 'dshcl-tree-detail-secondary' }, [
-                      h('button', {
-                        key: 'visibility',
-                        type: 'button',
-                        className: 'dshcl-btn dshcl-btn-secondary',
-                        disabled: mutationBlocked || switching !== null || selectedCompressed,
-                        'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
-                        onClick: () => { void toggleSelectedVisibility() },
-                      }, switching === `${selected.branch2.id}:visibility`
-                        ? t('tree.visibilityBusy')
-                        : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion')),
-                      h('button', {
-                        key: 'delete',
-                        type: 'button',
-                        className: 'dshcl-btn dshcl-btn-danger',
-                        disabled: mutationBlocked || switching !== null
-                          || selectedCompressed || !selectedSelectable,
-                        onClick: deleteSelected,
-                      }, t('tree.deleteVersion')),
+                      showLocate ? renderLocateButton() : null,
+                      chatlikeUiVisible
+                        ? h('button', {
+                          key: 'visibility',
+                          type: 'button',
+                          className: 'dshcl-btn dshcl-btn-secondary',
+                          disabled: mutationBlocked || switching !== null || selectedCompressed,
+                          'aria-busy': switching === `${selected.branch2.id}:visibility` ? 'true' : undefined,
+                          onClick: () => { void toggleSelectedVisibility() },
+                        }, switching === `${selected.branch2.id}:visibility`
+                          ? t('tree.visibilityBusy')
+                          : selected.branch2.hidden === true ? t('tree.showVersion') : t('tree.hideVersion'))
+                        : null,
+                      chatlikeUiVisible
+                        ? h('button', {
+                          key: 'delete',
+                          type: 'button',
+                          className: 'dshcl-btn dshcl-btn-danger',
+                          disabled: mutationBlocked || switching !== null
+                            || selectedCompressed || !selectedSelectable,
+                          onClick: deleteSelected,
+                        }, t('tree.deleteVersion'))
+                        : null,
                     ])
                     : null,
                 ],
@@ -16062,6 +17660,14 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
             ),
         )
         : null
+      const flatRows = branchTreeRows(model, collapsed)
+      const flatRowsByRoot = new Map()
+      for (const row of flatRows) {
+        const list = flatRowsByRoot.get(row.rootId)
+        if (list === undefined) flatRowsByRoot.set(row.rootId, [row])
+        else list.push(row)
+      }
+
       const treeCount = model.records.length === 0
         ? null
         : h('div', { className: 'dshcl-tree-count' }, t('tree.count', {
@@ -16081,7 +17687,8 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                   return h('div', {
                     className: active ? 'dshcl-tree-root' : 'dshcl-tree-root dshcl-tree-history',
                     key: root.id,
-                  }, renderExchange(root, active))
+                  }, h('div', { className: 'dshcl-tree-exchange' },
+                    (flatRowsByRoot.get(root.id) ?? []).map(renderRow)))
                 }),
               ),
             ),
@@ -16089,7 +17696,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
           ),
         )
 
-      return h('div', { className: 'dshcl-tree-view', 'data-dshcl-branch-tree': '1', 'data-conversation-composer-overlay': '' },
+      return h('div', { className: 'dshcl-tree-view', 'data-dshcl-branch-tree': '1' },
         h('div', { className: 'dshcl-tree-header' },
           h('div', { className: 'dshcl-tree-heading' },
             h('div', { className: 'dshcl-tree-title-row' },
@@ -16192,6 +17799,28 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
       const editStatusStore = createStore({})
       const editActions = new Map()
       const controllers = new Map()
+      const refreshSessionList = async () => {
+        try {
+          const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
+          const service = sessions ?? ctx.sessions
+          if (typeof service?.refresh === 'function') await service.refresh()
+        } catch (error) {
+          try {
+            ctx.logger?.warn?.('dsh-chatlike: session list refresh failed', error)
+          } catch {
+            // The import outcome already tells the user what happened.
+          }
+        }
+      }
+      const importDeepseekArchive = async (file, workspaceId, selectedIndexes, onProgress, signal) => {
+        try {
+          return deepseekUploadOutcome(await uploadDeepseekArchive(
+            file, workspaceId, selectedIndexes, onProgress, signal,
+          ))
+        } finally {
+          await refreshSessionList()
+        }
+      }
       const configForms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
       let uiWorkspace
       try {
@@ -16434,7 +18063,11 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
                 name: 'plugins.bundle.config',
                 key: SETTINGS_NAMESPACE,
                 locale: NS,
-                inject: () => ({ configForm: settingsForm }),
+                inject: () => ({
+                  configForm: settingsForm,
+                  prepareArchive: uploadDeepseekPreview,
+                  importArchive: importDeepseekArchive,
+                }),
               }, ChatlikeSettingsPanel),
             ),
           ), 'dsh-chatlike: plugin detail settings')
@@ -16665,7 +18298,7 @@ html[data-dshcl-ui-weight="regular"] .dshcl-icon svg{stroke-width:1.05}
         shareTurnDetailsWithUsage,
       },
       __chatlikeTree: {
-        branchTreeModel, branchTreeHasParallelPrompts, branchTreeHasParallelReplies,
+        branchTreeModel, branchTreeRows, branchTreeLocatePlan, branchTreeHasParallelPrompts, branchTreeHasParallelReplies,
         branchTreeShouldIndentReplies, branchTreeShouldIndentChild,
         branchTreeBatchNodes, branchTreeVisibilityTargets, branchTreeDeleteTargets,
         branchTreeToggleCollapsed,

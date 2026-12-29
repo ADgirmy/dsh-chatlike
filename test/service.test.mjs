@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { Readable, Writable } from 'node:stream'
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { Config, apply, applyReplayUsage, zeroUsageLike } from '../index.js'
 import {
@@ -33,6 +34,7 @@ import {
 } from '../lineage.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
 import { HEALED_REPLAY_RECORD_TYPE, parseSessionLog } from '../session-repair.js'
+import { createStoredZip } from './zip-fixture.mjs'
 
 const hasGit = (() => {
   try {
@@ -535,6 +537,15 @@ function createHarness(options = {}) {
   const nativeRequests = []
   const cleanups = []
   const createdSessions = []
+  const attachedSessions = new Set()
+  const savedImages = []
+  const importWorkspace = {
+    id: options.workspaceId ?? 'ws-import',
+    path: options.workspacePath ?? 'C:/work',
+    async attachSession(id) {
+      attachedSessions.add(id)
+    },
+  }
   const operationListeners = new Map()
   let nativeTurns = 0
   const sourceSelection = { provider: 'p', model: 'm', reasoningEffort: 'high' }
@@ -865,7 +876,20 @@ function createHarness(options = {}) {
       list: () => [...sessions.values()],
       async flush() {},
     },
-    agents: { get: id => agents.get(id) },
+    agents: {
+      get: id => agents.get(id),
+      ...(options.deepseekImport === true ? {
+        async createFromData(data, createOptions) {
+          if (createOptions?.signal?.aborted) {
+            throw createOptions.signal.reason ?? new Error('import was aborted')
+          }
+          assert.equal(sessions.has(data.header.id), false, 'an imported Session id is new')
+          const session = makeSession(data.header, structuredClone(data.events))
+          makeAgent(session)
+          return { async dispose() {} }
+        },
+      } : {}),
+    },
     sessionController: {
       async create(request) {
         const id = request.sessionId
@@ -895,6 +919,19 @@ function createHarness(options = {}) {
       async readImage(ref) {
         return { ref, data: new Uint8Array([1, 2, 3]) }
       },
+      ...(options.deepseekImport === true ? {
+        async saveImage(input) {
+          savedImages.push({ ...input, data: structuredClone(input.data) })
+          return {
+            attachmentId: `saved-image-${savedImages.length}`,
+            mediaType: input.mediaType,
+            bytes: input.data.length,
+            width: 1,
+            height: 1,
+            ...(input.name === undefined ? {} : { name: input.name }),
+          }
+        },
+      } : {}),
     },
     llm: {
       stream(request) {
@@ -905,6 +942,27 @@ function createHarness(options = {}) {
     ...(options.tokenMeter === undefined ? {} : { tokenMeter: options.tokenMeter }),
     ...(options.sessionPersistence === undefined ? {} : { sessionPersistence: options.sessionPersistence }),
     ...(options.deepseekAuth === undefined ? {} : { deepseekAuth: options.deepseekAuth }),
+    ...(options.deepseekImport === true ? {
+      sessionData: {
+        async create(id, meta, createOptions) {
+          const header = makeHeader(id, { ...meta })
+          return {
+            id,
+            header,
+            events: structuredClone(createOptions?.seed ?? []),
+            async flush() {},
+            async close() {},
+          }
+        },
+      },
+      workspaceRegistry: {
+        get: id => (id === importWorkspace.id ? importWorkspace : undefined),
+        list: () => [importWorkspace],
+        async resolveByPath(path) {
+          return path === importWorkspace.path ? importWorkspace : undefined
+        },
+      },
+    } : {}),
     agentDefaultModel: { currentSelection: () => sourceSelection },
   }
 
@@ -950,6 +1008,9 @@ function createHarness(options = {}) {
     llmCalls,
     nativeRequests,
     createdSessions,
+    attachedSessions,
+    savedImages,
+    importWorkspace,
     table,
     sourceSession,
     sourceAgent,
@@ -3191,6 +3252,12 @@ test('the branch tree previews every version and selects a nested reply path ato
   const childReply = child.branch1s[0].branch2s[0]
   assert.equal(rootReply.messageId, 'a1')
   assert.equal(childReply.messageId, 'a2')
+  assert.equal(root.selectedBranch2Id, rootReply.id)
+  assert.equal(child.selectedBranch2Id, childReply.id)
+  assert.equal(rootReply.locateTurn, 1)
+  assert.equal(childReply.locateTurn, 2)
+  assert.equal(Number.isInteger(rootReply.locateSeq), true)
+  assert.equal(Number.isInteger(childReply.locateSeq), true)
   assert.equal(child.parentBranch2Id, rootReply.id)
   assert.equal(rootReply.active, true)
   assert.equal(childReply.active, true)
@@ -3212,6 +3279,11 @@ test('the branch tree previews every version and selects a nested reply path ato
   const branchedRoot = branched.json.records.find(record => record.parentBranch2Id === null)
   assert.equal(branchedRoot.branch1s.length, 2)
   assert.equal(branchedRoot.branch1s.some(branch1 => branch1.active), true)
+  const originalFirstReply = branchedRoot.branch1s
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.messageId === 'a1')
+  assert.ok(originalFirstReply)
+  assert.equal(originalFirstReply.locateTurn, 1)
   const editedBranch1 = branchedRoot.branch1s.find(branch1 => branch1.active)
   const editedReply = editedBranch1.branch2s.find(branch2 => branch2.active)
   assert.equal(editedReply.text, 'different first answer')
@@ -4715,6 +4787,52 @@ test('native regenerate uses the official agent loop and saves the answer as a b
   assert.equal(back.json.state.messages['a-native-1'].text, 'native regenerated answer')
 })
 
+test('native regeneration waits without a wall-clock deadline until the turn finishes', async (t) => {
+  const realNow = Date.now
+  let releaseTurn
+  const nativeGate = new Promise((resolve) => { releaseTurn = resolve })
+  t.after(() => {
+    Date.now = realNow
+    releaseTurn()
+  })
+  const harness = createHarness({ native: true, nativeGate })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  assert.equal(started.json.native, true)
+
+  // Let the native wait begin, then move the clock past the old 10-minute cap
+  // while the native turn is still held.
+  await new Promise(resolve => setTimeout(resolve, 100))
+  Date.now = () => realNow() + 11 * 60 * 1000
+  await new Promise(resolve => setTimeout(resolve, 1200))
+  Date.now = realNow
+  releaseTurn()
+
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.generation.result.messageId, 'a-native-1')
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+})
+
+test('native regeneration does not attach a timeout signal to prompt admission', async (t) => {
+  const original = AbortSignal.timeout
+  let timeoutCalls = 0
+  AbortSignal.timeout = (...args) => {
+    timeoutCalls += 1
+    return original(...args)
+  }
+  t.after(() => { AbortSignal.timeout = original })
+  const harness = createHarness({ native: true })
+  const started = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a2' })
+  assert.equal(started.status, 200)
+  const finished = await waitForGeneration(harness, 's1')
+  assert.equal(finished.json.generation.pending, false)
+  assert.equal(finished.json.generation.error, undefined)
+  assert.equal(finished.json.messages['a-native-1'].text, 'native regenerated answer')
+  assert.equal(timeoutCalls, 0)
+})
+
 test("native regeneration keeps an old answer's descendant path under that answer", async () => {
   const harness = createHarness({ native: true })
   const regen = await post(harness, 'regenerate', { sessionId: 's1', messageId: 'a1' })
@@ -5843,13 +5961,72 @@ test('deleting only the current answer version keeps its question and selects a 
   assert.equal(isActivePairHidden(target), false)
   assert.deepEqual(hiddenPairsOf(target), [])
   const state = await getState(harness, 's1')
-  assert.equal(state.json.hiddenTurns.length, 0)
+  assert.deepEqual(state.json.hiddenTurns, [2])
   assert.equal(state.json.messages.a2.text, 'second answer')
   assert.equal(state.json.messages.a2.hidden, false)
   const derived = JSON.stringify(harness.sourceSession.deriveMessages())
   assert.equal(derived.includes('second prompt'), true)
   assert.equal(derived.includes('second answer'), true)
   assert.equal(derived.includes('second branch answer'), false)
+})
+
+test('replaying a path masks off-surface copies left by compaction', async () => {
+  const harness = createHarness()
+  const edited = await post(harness, 'edit', {
+    sessionId: 's1', messageId: 'a2', text: 'second branch answer',
+  })
+  assert.equal(edited.status, 200)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200)
+  const record = tree.json.records.find(item => (
+    item.branch1s.some(branch1 => branch1.text === 'second prompt')
+  ))
+  const original = record.branch1s
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.text === 'second answer')
+  assert.ok(original)
+
+  const session = harness.sourceSession
+  const turn = maxTurnOf(indexEvents(session.events)) + 1
+  session.append('turn/start', { turn })
+  session.append('step/start', { turn, step: 1 })
+  const stalePrompt = session.append('user/message', {
+    id: 'u-stale-replay-copy',
+    role: 'user',
+    content: [{ type: 'text', text: 'second prompt' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  const staleAnswer = session.append('assistant/message', {
+    turn,
+    step: 1,
+    message: {
+      id: original.messageId,
+      role: 'assistant',
+      content: [{ type: 'text', text: 'second answer' }],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+  }, { surfaceOp: 'append' })
+  session.append('step/end', { turn, step: 1 })
+  session.append('turn/end', { turn, reason: { kind: 'completed' } })
+  session.append('user/message', {
+    id: 'u-stale-replay-compaction',
+    role: 'user',
+    content: [{ type: 'text', text: 'compacted stale replay copy' }],
+    source: { kind: 'compact-checkpoint' },
+  }, {
+    surfaceOp: { op: 'replace', startSeq: stalePrompt.seq, endSeq: staleAnswer.seq },
+    sourceEventSeqs: [stalePrompt.seq, staleAnswer.seq],
+  })
+
+  const switched = await post(harness, 'tree-select', {
+    sessionId: 's1', branch2Id: original.id,
+  })
+  assert.equal(switched.status, 200, switched.body)
+  assert.equal(switched.json.state.hiddenTurns.includes(turn), true)
+  const answers = Object.values(switched.json.state.messages)
+    .filter(message => message.role === 'assistant' && message.text === 'second answer')
+  assert.equal(answers.length, 1)
 })
 
 test('deleting only a root version reattaches its child as the new root', async () => {
@@ -6174,6 +6351,9 @@ test('the plugin exposes its loopback route family and validates queries', async
     '/dsh-chatlike/continue-abort',
     '/dsh-chatlike/continue-progress',
     '/dsh-chatlike/continue-progress-stream',
+    '/dsh-chatlike/deepseek-import',
+    '/dsh-chatlike/deepseek-import-inspect',
+    '/dsh-chatlike/deepseek-import-limits',
     '/dsh-chatlike/delete',
     '/dsh-chatlike/edit',
     '/dsh-chatlike/export-versions',
@@ -7953,7 +8133,7 @@ test('state keeps turn ownership when compaction hides its prompt but leaves a s
   assert.equal(edited.status, 200, edited.body)
 })
 
-test('tree disables switching when an active root prompt has been compacted away', async () => {
+test('tree switches a compacted root back to its historical surface', async () => {
   const harness = createHarness()
   tagBranchV2(harness)
   for (const turn of [1, 2]) {
@@ -7994,6 +8174,127 @@ test('tree disables switching when an active root prompt has been compacted away
   assert.equal(first.compressed, true)
   assert.equal(first.selectable, false)
   assert.equal(second.selectable, false)
+  const target = first.branch1s[0].branch2s[0]
+  assert.ok(target)
+  const switched = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: target.id })
+  assert.equal(switched.status, 200, switched.body)
+  const afterSwitch = await getState(harness, 's1')
+  assert.equal(afterSwitch.status, 200, afterSwitch.body)
+  const restored = Object.values(afterSwitch.json.messages)
+  assert.ok(restored.some(message => message.role === 'user' && message.text === 'first prompt'))
+  assert.ok(restored.some(message => message.role === 'user' && message.text === 'second prompt'))
+  assert.ok(restored.some(message => message.role === 'assistant' && message.text === 'second answer'))
+})
+
+test('tree switches a fully compacted branch to an empty surface', async () => {
+  const harness = createHarness({ events: fixtureEventsWithErrorAttempt() })
+  await getState(harness, 's1')
+  const before = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(before.status, 200, before.body)
+  const targetRecord = before.json.records.find(record => (
+    record.branch1s.some(branch1 => branch1.text === 'error prompt')
+  ))
+  assert.ok(targetRecord)
+  const target = targetRecord.branch1s
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.unfinished === true)
+  assert.ok(target)
+  const firstPrompt = harness.sourceSession.events.find(event => (
+    event.type === 'user/message' && event.data?.id === 'u1'
+  ))
+  assert.ok(firstPrompt)
+  harness.sourceSession.append('user/message', {
+    id: 'u-root-compaction-checkpoint',
+    role: 'user',
+    content: [{ type: 'text', text: 'compacted branch summary' }],
+    source: { kind: 'compact-checkpoint' },
+  }, {
+    surfaceOp: { op: 'replace', startSeq: firstPrompt.seq, endSeq: firstPrompt.seq },
+    sourceEventSeqs: [firstPrompt.seq],
+  })
+  await getState(harness, 's1')
+  const switched = await post(harness, 'tree-select', { sessionId: 's1', branch2Id: target.id })
+  assert.equal(switched.status, 200, switched.body)
+  const after = await getState(harness, 's1')
+  assert.equal(after.status, 200, after.body)
+  const messages = Object.values(after.json.messages)
+  assert.equal(messages.some(message => message.role === 'user' || message.role === 'assistant'), false)
+  const treeAfter = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(treeAfter.status, 200, treeAfter.body)
+})
+
+test('a new turn after compaction continues from the visible reply instead of becoming a root', async () => {
+  const harness = createHarness({ events: fixtureEventsWithTail() })
+  tagBranchV2(harness)
+  for (const turn of [1, 2, 3]) {
+    const end = harness.sourceSession.events.find(item => (
+      item.type === 'turn/end' && item.data?.turn === turn
+    ))
+    harness.ctx.emit('session/event', harness.sourceSession, end)
+  }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (harness.lineageStores.sessions.get('s1')?.nextSequence === 3) break
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  const startSeq = harness.sourceSession.events.find(item => (
+    item.type === 'user/message' && item.data?.id === 'u1'
+  )).seq
+  const endSeq = harness.sourceSession.events.find(item => (
+    item.type === 'user/message' && item.data?.id === 'u3'
+  )).seq
+  const shadowed = harness.sourceSession.surface.nodes.filter(seq => seq >= startSeq && seq <= endSeq)
+  harness.sourceSession.append('user/message', {
+    id: 'checkpoint',
+    role: 'user',
+    content: [{ type: 'text', text: 'compacted checkpoint' }],
+    source: { kind: 'compact-checkpoint' },
+  }, {
+    surfaceOp: { op: 'replace', startSeq, endSeq },
+    sourceEventSeqs: shadowed,
+  })
+  let state = await getState(harness, 's1')
+  assert.equal(state.status, 200, state.body)
+
+  harness.sourceSession.append('turn/start', { turn: 4 })
+  harness.sourceSession.append('step/start', { turn: 4, step: 1 })
+  harness.sourceSession.append('user/message', {
+    id: 'u4',
+    role: 'user',
+    content: [{ type: 'text', text: 'after compact' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  harness.sourceSession.append('assistant/message', {
+    turn: 4,
+    step: 1,
+    message: {
+      id: 'a4',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'after compact answer' }],
+      source: { kind: 'model', provider: 'p', model: 'm' },
+    },
+    stream: [],
+  }, { surfaceOp: 'append' })
+  harness.sourceSession.append('step/end', { turn: 4, step: 1 })
+  const end4 = harness.sourceSession.append('turn/end', { turn: 4, reason: { kind: 'completed' } })
+
+  // State maintenance can run before the turn/end capture listener.
+  state = await getState(harness, 's1')
+  assert.equal(state.status, 200, state.body)
+  harness.ctx.emit('session/event', harness.sourceSession, end4)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  const after = await getState(harness, 's1')
+  assert.equal(after.status, 200, after.body)
+  const tree = await post(harness, 'tree', { sessionId: 's1' })
+  assert.equal(tree.status, 200, tree.body)
+  const turn3 = tree.json.records.find(record => record.turn === 3)
+  const turn4 = tree.json.records.find(record => record.turn === 4)
+  assert.ok(turn3)
+  assert.ok(turn4)
+  assert.equal(turn4.branch1s.length, 1)
+  const turn3Branch2Ids = new Set(turn3.branch1s.flatMap(branch1 => (
+    branch1.branch2s.map(branch2 => branch2.id)
+  )))
+  assert.ok(turn3Branch2Ids.has(turn4.parentBranch2Id))
 })
 
 test('tree annotations persist names and notes for prompt and reply versions', async () => {
@@ -9936,3 +10237,297 @@ test('a v2 session edits an assistant image version without a legacy exchange ro
   assert.deepEqual(Object.values(restored.json.state.messages)
     .find(message => message.role === 'assistant')?.content, addedAssistant.content)
 })
+
+test('DeepSeek ZIP import stores every branch and the imported tree can switch back to a hidden branch', async () => {
+  const harness = createHarness({ deepseekImport: true })
+  const conversation = {
+    id: 'conv-import',
+    title: 'Imported branches',
+    current_message_id: 5,
+    inserted_at: '2026-01-01T00:00:00Z',
+    messages: [
+      deepseekMessage(1, null, 'USER', 'root Q1', 1),
+      deepseekMessage(2, 1, 'ASSISTANT', 'answer 2', 2),
+      deepseekMessage(3, 1, 'ASSISTANT', 'alt root answer', 3),
+      deepseekMessage(4, 2, 'USER', 'follow-up Q1', 4),
+      deepseekMessage(5, 4, 'ASSISTANT', 'answer 5', 5),
+      deepseekMessage(6, 3, 'USER', 'branch Q', 6),
+      deepseekMessage(7, 6, 'ASSISTANT', 'answer 7', 7),
+      deepseekMessage(8, 6, 'ASSISTANT', 'answer 8', 8),
+      deepseekMessage(9, null, 'USER', 'other root', 9),
+    ],
+  }
+  const zip = createStoredZip([
+    { name: 'manifest.json', data: JSON.stringify({ export_format_version: 3 }) },
+    {
+      name: 'chat_session_index.json',
+      data: JSON.stringify([{
+        id: 'conv-import',
+        inserted_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:09Z',
+      }]),
+    },
+    { name: 'chat_sessions/conv-import.json', data: JSON.stringify(conversation) },
+  ])
+  const response = await deepseekImportRoute(harness, zip)
+  assert.equal(response.status, 200)
+  const lines = response.lines
+  assert.equal(lines[0].type, 'progress')
+  assert.deepEqual(lines[0], { type: 'progress', done: 0, total: 1 })
+  const outcome = lines.at(-1)
+  assert.equal(outcome.type, 'outcome')
+  assert.equal(outcome.outcome.ok, true, JSON.stringify(outcome))
+  assert.equal(outcome.outcome.value.workspaceId, 'ws-import')
+  assert.equal(outcome.outcome.value.workspacePath, 'C:/work')
+  assert.equal(outcome.outcome.value.sessionIds.length, 1)
+  const sessionId = outcome.outcome.value.sessionIds[0]
+  assert.equal(harness.attachedSessions.has(sessionId), true)
+  assert.ok(harness.sessions.has(sessionId))
+
+  const limits = await callRoute(harness, 'deepseek-import-limits', {
+    method: 'GET',
+    url: '/dsh-chatlike/deepseek-import-limits',
+  })
+  assert.equal(limits.status, 200)
+  assert.equal(limits.json.maxUploadBytes, 5 * 1024 * 1024 * 1024)
+  assert.equal(limits.json.maxSessions, 1000)
+
+  const initialState = await getState(harness, sessionId)
+  assert.equal(initialState.status, 200, initialState.body)
+  const initialMessages = Object.values(initialState.json.messages)
+  assert.deepEqual(
+    initialMessages.filter(message => message.role === 'user' || message.role === 'assistant')
+      .map(message => message.text),
+    ['root Q1', 'answer 2', 'follow-up Q1', 'answer 5'],
+  )
+
+  const tree = await post(harness, 'tree', { sessionId })
+  assert.equal(tree.status, 200, tree.body)
+  assert.equal(tree.json.totals.exchanges, 3)
+  assert.equal(tree.json.totals.branch1s, 4)
+  assert.equal(tree.json.totals.branch2s, 6)
+  assert.equal(tree.json.records.every(record => record.selectable === true), true)
+  assert.equal(tree.json.records.some(record => record.active === false), true)
+  const target = tree.json.records
+    .flatMap(record => record.branch1s)
+    .flatMap(branch1 => branch1.branch2s)
+    .find(branch2 => branch2.text === 'answer 8')
+  assert.ok(target)
+
+  const switched = await post(harness, 'tree-select', { sessionId, branch2Id: target.id })
+  assert.equal(switched.status, 200, switched.body)
+  assert.equal(switched.json.ok, true)
+  const switchedMessages = Object.values(switched.json.state.messages)
+  assert.deepEqual(
+    switchedMessages.filter(message => message.role === 'user' || message.role === 'assistant')
+      .map(message => message.text),
+    ['root Q1', 'alt root answer', 'branch Q', 'answer 8'],
+  )
+})
+
+test('DeepSeek ZIP import failures use the upload-route NDJSON failure shape', async () => {
+  const harness = createHarness({ deepseekImport: true })
+  const zip = createStoredZip([
+    { name: 'manifest.json', data: JSON.stringify({ export_format_version: 3 }) },
+  ])
+  const response = await deepseekImportRoute(harness, zip)
+  assert.equal(response.status, 200)
+  const outcome = response.lines.at(-1)
+  assert.equal(outcome.type, 'outcome')
+  assert.equal(outcome.outcome.ok, false)
+  assert.equal(outcome.outcome.error.reason, 'missing-index')
+  assert.equal(harness.attachedSessions.size, 0)
+})
+
+test('DeepSeek ZIP import keeps an unanswered prompt as an unfinished synthetic branch', async () => {
+  const harness = createHarness({ deepseekImport: true })
+  const conversation = {
+    id: 'conv-unfinished',
+    title: 'Unanswered prompt',
+    current_message_id: 1,
+    inserted_at: '2026-01-01T00:00:00Z',
+    messages: [deepseekMessage(1, null, 'USER', 'only prompt', 1)],
+  }
+  const zip = createStoredZip([
+    { name: 'manifest.json', data: JSON.stringify({ export_format_version: 3 }) },
+    {
+      name: 'chat_session_index.json',
+      data: JSON.stringify([{
+        id: 'conv-unfinished',
+        inserted_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:01Z',
+      }]),
+    },
+    { name: 'chat_sessions/conv-unfinished.json', data: JSON.stringify(conversation) },
+  ])
+  const response = await deepseekImportRoute(harness, zip)
+  const outcome = response.lines.at(-1)
+  assert.equal(outcome.outcome.ok, true, JSON.stringify(outcome))
+  const sessionId = outcome.outcome.value.sessionIds[0]
+  const state = await getState(harness, sessionId)
+  assert.equal(state.status, 200, state.body)
+  const messages = Object.values(state.json.messages)
+  assert.equal(messages.some(message => message.role === 'user' && message.text === 'only prompt'), true)
+  const tree = await post(harness, 'tree', { sessionId })
+  assert.equal(tree.status, 200, tree.body)
+  assert.equal(tree.json.totals.exchanges, 1)
+  assert.equal(tree.json.totals.branch2s, 1)
+  const reply = tree.json.records[0].branch1s[0].branch2s[0]
+  assert.equal(reply.kind, 'unfinished')
+  assert.equal(reply.unfinished, true)
+})
+
+test('DeepSeek inspection failures use the JSON failure shape', async () => {
+  const harness = createHarness({ deepseekImport: true })
+  const zip = createStoredZip([
+    { name: 'manifest.json', data: JSON.stringify({ export_format_version: 3 }) },
+  ])
+  const response = await deepseekInspectRoute(harness, zip)
+  assert.equal(response.status, 200)
+  assert.equal(response.json.ok, false)
+  assert.equal(response.json.error.reason, 'missing-index')
+  assert.equal(harness.attachedSessions.size, 0)
+})
+
+test('DeepSeek inspection lists titles and selected import writes only the chosen conversations', async () => {
+  const harness = createHarness({ deepseekImport: true })
+  const conversation = (id, title, prompt, answer) => ({
+    id,
+    title,
+    current_message_id: 2,
+    inserted_at: '2026-01-01T00:00:00Z',
+    messages: [
+      deepseekMessage(1, null, 'USER', prompt, 1),
+      deepseekMessage(2, 1, 'ASSISTANT', answer, 2),
+    ],
+  })
+  const zip = createStoredZip([
+    { name: 'manifest.json', data: JSON.stringify({ export_format_version: 3 }) },
+    {
+      name: 'chat_session_index.json',
+      data: JSON.stringify([
+        {
+          id: 'conv-old',
+          title: 'Old index title',
+          inserted_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:01Z',
+        },
+        {
+          id: 'conv-new',
+          title: 'New index title',
+          inserted_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:09Z',
+        },
+      ]),
+    },
+    {
+      name: 'chat_sessions/conv-old.json',
+      data: JSON.stringify(conversation('conv-old', 'Old file title', 'old prompt', 'old answer')),
+    },
+    {
+      name: 'chat_sessions/conv-new.json',
+      data: JSON.stringify(conversation('conv-new', 'New file title', 'new prompt', 'new answer')),
+    },
+  ])
+
+  const inspected = await deepseekInspectRoute(harness, zip)
+  assert.equal(inspected.status, 200)
+  assert.equal(inspected.json.ok, true, inspected.raw)
+  assert.equal(inspected.json.maxSessions, 1000)
+  assert.deepEqual(inspected.json.sessions.map(session => session.id), ['conv-new', 'conv-old'])
+  assert.deepEqual(inspected.json.sessions.map(session => session.title), ['New index title', 'Old index title'])
+  assert.equal(inspected.json.total, 2)
+  assert.equal(harness.attachedSessions.size, 0)
+
+  const response = await deepseekImportRoute(harness, zip, [1])
+  const outcome = response.lines.at(-1)
+  assert.equal(outcome.outcome.ok, true, JSON.stringify(outcome))
+  assert.equal(outcome.outcome.value.sessionIds.length, 1)
+  assert.equal(outcome.outcome.value.conversationCount, 1)
+  assert.equal(outcome.outcome.value.omittedByLimit, 0)
+  const sessionId = outcome.outcome.value.sessionIds[0]
+  assert.equal(harness.attachedSessions.has(sessionId), true)
+  const imported = harness.sessions.get(sessionId)
+  assert.ok(imported)
+  assert.equal(imported.events.find(event => event.type === 'session/title').data.title, 'Old index title')
+  const state = await getState(harness, sessionId)
+  assert.equal(state.status, 200, state.body)
+  const messages = Object.values(state.json.messages)
+  assert.equal(messages.some(message => message.role === 'user' && message.text === 'old prompt'), true)
+  assert.equal(messages.some(message => message.role === 'user' && message.text === 'new prompt'), false)
+})
+
+function deepseekMessage(id, parentId, role, content, index) {
+  return {
+    id,
+    parent_id: parentId,
+    role,
+    status: 'FINISHED',
+    inserted_at: `2026-01-01T00:00:${String(index).padStart(2, '0')}Z`,
+    fragments: [{ type: role === 'USER' ? 'REQUEST' : 'RESPONSE', content }],
+  }
+}
+
+function deepseekImportResponse() {
+  const chunks = []
+  const res = new Writable({
+    write(chunk, _encoding, done) {
+      chunks.push(Buffer.from(chunk))
+      done()
+    },
+  })
+  res.statusCode = 0
+  res.headers = {}
+  res.headersSent = false
+  res.writeHead = function writeHead(status, headers) {
+    this.statusCode = status
+    this.headers = headers
+    this.headersSent = true
+  }
+  res.flushHeaders = function flushHeaders() {}
+  res.text = () => Buffer.concat(chunks).toString('utf8')
+  return res
+}
+
+async function deepseekBinaryRoute(harness, kind, zip, query = '') {
+  const bytes = Buffer.from(zip)
+  const req = Readable.from([bytes])
+  req.method = 'POST'
+  req.url = `/dsh-chatlike/${kind}${query}`
+  req.headers = {
+    host: '127.0.0.1:8883',
+    'content-type': 'application/octet-stream',
+    'content-length': String(bytes.length),
+  }
+  req.socket = { remoteAddress: '127.0.0.1' }
+  const res = deepseekImportResponse()
+  const finished = new Promise((resolve) => {
+    res.once('finish', resolve)
+    res.once('close', resolve)
+  })
+  const handler = harness.routes.get(`/dsh-chatlike/${kind}`)
+  assert.ok(handler !== undefined, `deepseek ${kind} route is registered`)
+  const handlerPromise = handler(req, res)
+  await finished
+  await handlerPromise
+  return {
+    status: res.statusCode,
+    headers: res.headers,
+    raw: res.text(),
+  }
+}
+
+async function deepseekImportRoute(harness, zip, selectedIndexes) {
+  const params = new URLSearchParams({ workspaceId: harness.importWorkspace.id })
+  if (selectedIndexes !== undefined) params.set('selected', selectedIndexes.join(','))
+  const response = await deepseekBinaryRoute(harness, 'deepseek-import', zip, `?${params.toString()}`)
+  return {
+    ...response,
+    lines: response.raw.split('\n').filter(line => line.length > 0).map(line => JSON.parse(line)),
+  }
+}
+
+async function deepseekInspectRoute(harness, zip) {
+  const response = await deepseekBinaryRoute(harness, 'deepseek-import-inspect', zip)
+  return { ...response, json: JSON.parse(response.raw) }
+}

@@ -20,7 +20,9 @@
 // client hides the turn's transcript rows.
 
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, open as openFile, rm as removePath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { tmpdir as systemTempDir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -115,6 +117,12 @@ import {
   syncAgentTurn,
 } from './native.js'
 import { findWorkspaceGitRepos, GitReferenceError, resolveGitReference } from './git-refs.js'
+import {
+  DEEPSEEK_IMPORT_DEFAULTS,
+  DeepseekImportError,
+  importDeepseekExport,
+  inspectDeepseekExport,
+} from './deepseek-import.js'
 import Schema from '@deepseek-ai/schemastery'
 import {
   DEFAULT_GOAL_MESSAGE_POLICY,
@@ -139,13 +147,15 @@ export {
 const ROUTE_BASE = '/dsh-chatlike'
 const MAX_BODY_BYTES = 4 * 1024 * 1024
 const MAX_EDIT_BODY_BYTES = 64 * 1024 * 1024
+const MAX_IMPORT_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024
+const MAX_IMPORT_SESSIONS = DEEPSEEK_IMPORT_DEFAULTS.maxSessions
+const MAX_IMPORT_ENTRY_BYTES = DEEPSEEK_IMPORT_DEFAULTS.maxEntryBytes
+const MAX_IMPORT_TITLE_BYTES = DEEPSEEK_IMPORT_DEFAULTS.maxTitleBytes
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const SESSION_STORE_SPECIFIER = '@deepseek-ai/dsh-session-store'
 const PROJECTION_KEY = '__DSH_CHATLIKE_VARIANT_PROJECTION__'
 const PROJECTION_HANDLER_KEY = '__DSH_CHATLIKE_VARIANT_HANDLER__'
 const IDLE_POLL_MS = 250
-const IDLE_WAIT_MS = 10 * 60 * 1000
-const NATIVE_PROMPT_DEADLINE_MS = 30_000
 
 function parseBranchGroup(record) {
   if (record === null || typeof record !== 'object' || Array.isArray(record)) {
@@ -860,6 +870,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   const sessionQueues = new Map()
   const generations = new Map()
   let exportInFlight = null
+  let deepseekImportClaim = null
   const ALL_GOAL_CAPABILITIES = Object.freeze({
     edit: true, regenerate: true, hide: true, delete: true, branch: true,
   })
@@ -4044,6 +4055,24 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const updates = new Map()
     const seenTurns = new Set()
     let previousRecord
+    const recordForVisibleAssistant = (message) => {
+      for (const entry of byKey.values()) {
+        const record = entry.record
+        if (record.turn !== message.turn) continue
+        const active = activeBranch2Of(activeBranch1Of(record))
+        if (active?.messageId === message.messageId) return record
+      }
+      return undefined
+    }
+    // Compaction can remove the prompt of the last visible turn while keeping
+    // its reply. A new human prompt after that compaction still continues from
+    // that reply, not from a new root.
+    for (const message of messages) {
+      if (message.role === 'user') break
+      if (message.role !== 'assistant') continue
+      const record = recordForVisibleAssistant(message)
+      if (record !== undefined) previousRecord = record
+    }
     for (const prompt of messages) {
       if (prompt.role !== 'user' || seenTurns.has(prompt.turn)) continue
       seenTurns.add(prompt.turn)
@@ -4176,7 +4205,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
    * only replaced out of the surface.
    */
   async function syncDescendantsLocked({
-    sessionId, agent, table, target, now = Date.now(),
+    sessionId, agent, table, target, now = Date.now(), detached = false, detachedTargetBranch2Id = null,
   }) {
     const log = await readLog(ctx, sessionId)
     const events = [...log.events]
@@ -4189,12 +4218,26 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       && item.messageId === target.userMessageId
     ))
     const answer = prompt === undefined ? undefined : answerAnchorOfTurn(messages, prompt.turn, index)
-    if (prompt === undefined || answer === undefined) {
+    if (!detached && (prompt === undefined || answer === undefined)) {
       throw new HttpError(409, 'target-gone', 'The branch target is no longer the completed reply on the surface.')
     }
-    const promptPosition = nodes.indexOf(prompt.seq)
-    if (promptPosition < 0) throw new HttpError(409, 'not-on-surface', 'The branch target is no longer on the surface.')
-    const replacedSurface = nodes.slice(promptPosition)
+    let replacedSurface
+    if (detached) {
+      const conversationStart = nodes.findIndex((seq) => {
+        const event = index.bySeq.get(seq)
+        return event?.type === 'user/message'
+          || event?.type === 'assistant/message'
+          || event?.type === 'tool/result'
+      })
+      replacedSurface = conversationStart < 0 ? [] : nodes.slice(conversationStart)
+      if (replacedSurface.length === 0) {
+        throw new HttpError(409, 'not-available', 'The current conversation has no surface to replace.')
+      }
+    } else {
+      const promptPosition = nodes.indexOf(prompt.seq)
+      if (promptPosition < 0) throw new HttpError(409, 'not-on-surface', 'The branch target is no longer on the surface.')
+      replacedSurface = nodes.slice(promptPosition)
+    }
 
     const entries = exchangeEntriesForSession(table, sessionId)
     if (!entries.some(entry => entry.record.id === target.id)) {
@@ -4215,17 +4258,51 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       chain.push(child.record)
       current = child.record
     }
+    // A reply keeps its stable host message id across every replay copy.
+    // Later compaction or history paging can surface an older copy again even
+    // when it is outside the current replacement range, so mask every raw turn
+    // that still carries one of the replayed replies. The new copies are
+    // appended with higher turn numbers after this extraction.
+    const replayReplyMessageIds = new Set()
+    for (const record of chain) {
+      const branch2 = activeBranch2Of(activeBranch1Of(record))
+      if (branch2 !== undefined) replayReplyMessageIds.add(branch2MessageId(branch2))
+    }
+    const replayCopyTurns = new Set()
+    if (replayReplyMessageIds.size > 0) {
+      for (const event of events) {
+        if (event.type !== 'assistant/message'
+          || !replayReplyMessageIds.has(event.data?.message?.id)) continue
+        const copyTurn = index.turnOf.get(event.seq)
+        if (Number.isInteger(copyTurn) && copyTurn > 0) replayCopyTurns.add(copyTurn)
+      }
+    }
+    const surfaceTurns = new Set()
+    for (const seq of nodes) {
+      const turn = index.turnOf.get(seq)
+      if (Number.isInteger(turn) && turn > 0) surfaceTurns.add(turn)
+    }
     const replacedTurns = [...new Set(replacedSurface
       .map(seq => index.turnOf.get(seq))
       .filter(turn => typeof turn === 'number' && turn > 0))]
-    const maskedTurns = replacedTurns.filter(turn => turn !== target.turn)
-    const superseded = replacedTurns.includes(target.turn) ? [target.turn] : []
+    const maskedTurns = [...new Set([
+      ...(detached ? replacedTurns : replacedTurns.filter(turn => turn !== target.turn)),
+      ...[...replayCopyTurns].filter(turn => (
+        !surfaceTurns.has(turn) && !replacedTurns.includes(turn) && (detached || turn !== target.turn)
+      )),
+    ])]
+    const superseded = !detached && replacedTurns.includes(target.turn) ? [target.turn] : []
     const operationId = randomUUID()
+    const targetBranch1 = activeBranch1Of(target)
+    const targetBranch2 = targetBranch1 === undefined ? undefined : activeBranch2Of(targetBranch1)
+    const targetTemplate = detached && targetBranch2 !== undefined
+      ? originalBranchTemplate(events, index, targetBranch2)
+      : undefined
     const carrier = pathSwitchCarrier({
       id: randomUUID(),
       operationId,
-      targetPromptSeq: target.userSeq,
-      targetAssistantSeq: answer.seq,
+      targetPromptSeq: detached ? targetTemplate?.userSeq ?? target.userSeq : target.userSeq,
+      targetAssistantSeq: detached ? targetTemplate?.assistantSeq ?? target.assistantSeq : answer.seq,
       targetTurn: target.turn,
       maskedTurns,
       supersededTurns: superseded,
@@ -4236,44 +4313,90 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     const sourceMeta = []
     const seenTurns = new Set()
     const bySeq = index.bySeq
+    const messageEvents = lineageMessageEvents(events)
+    const readableAnswer = (branch2) => Array.isArray(branch2.content)
+      ? branch2.content.length > 0
+      : typeof branch2.text === 'string' && branch2.text.trim() !== ''
     for (const record of chain) {
       const branch1 = activeBranch1Of(record)
       const branch2 = activeBranch2Of(branch1)
       if (branch1 === undefined || branch2 === undefined) {
+        if (detached) break
         throw new HttpError(409, 'tree-inconsistent', 'A replayed turn has no active version.')
       }
       const template = originalBranchTemplate(events, index, branch2)
-      const sourceTurn = template?.sourceTurn ?? index.turnOf.get(record.userSeq)
-      const userSeq = template?.userSeq ?? record.userSeq
-      const assistantSeq = template?.assistantSeq ?? record.assistantSeq
-      const virtual = template === undefined && isVirtualAnswerMessageId(record.assistantMessageId)
-      const assistantTurn = virtual ? sourceTurn : index.turnOf.get(assistantSeq)
+      let sourceTurn = template?.sourceTurn
+      let userSeq = template?.userSeq
+      let assistantSeq = template?.assistantSeq
+      let virtual = false
+      if (template === undefined) {
+        // A legacy or repaired reply can carry its text in a lineage content
+        // anchor without a raw assistant/message event. Replay the prompt turn
+        // and synthesize the answer from that stored content, the same way a
+        // virtual unfinished version is replayed.
+        const promptEvent = messageEvents.users.get(branch1.messageId)
+          ?? (bySeq.get(record.userSeq)?.type === 'user/message' ? bySeq.get(record.userSeq) : undefined)
+        const promptTurn = promptEvent === undefined ? undefined : index.turnOf.get(promptEvent.seq)
+        const bracketEnd = promptEvent !== undefined && typeof promptTurn === 'number'
+          ? bracketFor(index, promptEvent.seq, promptTurn)?.endSeq
+          : undefined
+        const canSynthesize = readableAnswer(branch2)
+          || (!detached && isVirtualAnswerMessageId(record.assistantMessageId))
+        if (!canSynthesize || promptEvent === undefined
+          || typeof promptTurn !== 'number' || typeof bracketEnd !== 'number') {
+          if (detached) break
+          throw new HttpError(409, 'tree-inconsistent', 'A descendant turn has no usable source events.')
+        }
+        sourceTurn = promptTurn
+        userSeq = promptEvent.seq
+        assistantSeq = bracketEnd
+        virtual = true
+      }
       const promptEvent = bySeq.get(userSeq)
+      const assistantTurn = virtual ? sourceTurn : index.turnOf.get(assistantSeq)
       const assistantEvent = virtual ? undefined : bySeq.get(assistantSeq)
-      if (typeof sourceTurn !== 'number' || promptEvent?.type !== 'user/message'
+      if (typeof sourceTurn !== 'number' || userSeq === undefined || assistantSeq === undefined
+        || promptEvent?.type !== 'user/message'
         || (!virtual && (assistantTurn !== sourceTurn || assistantEvent?.type !== 'assistant/message'))) {
+        if (detached) break
         throw new HttpError(409, 'tree-inconsistent', 'A descendant turn has no usable source events.')
       }
       if (virtual && bracketFor(index, userSeq, sourceTurn)?.endSeq !== assistantSeq) {
+        if (detached) break
         throw new HttpError(409, 'tree-inconsistent', 'A descendant turn has no usable source events.')
       }
       if (seenTurns.has(sourceTurn)) {
+        if (detached) break
         throw new HttpError(409, 'tree-inconsistent', 'Two descendant turns share one physical log turn.')
       }
-      seenTurns.add(sourceTurn)
-      sourceTurns.push(sourceTurn)
       const seeded = []
       for (const event of events) {
         if (index.turnOf.get(event.seq) !== sourceTurn) continue
-        if (event.type !== 'user/message' && event.type !== 'assistant/message' && event.type !== 'tool/result') continue
         if (isPluginCarrier(event)) continue
+        if (virtual) {
+          if (event.type !== 'user/message') continue
+        } else if (event.type !== 'user/message'
+          && event.type !== 'assistant/message'
+          && event.type !== 'tool/result') continue
         seeded.push(event.seq)
       }
       if (!seeded.includes(userSeq) || (!virtual && !seeded.includes(assistantSeq))) {
+        if (detached) break
         throw new HttpError(409, 'tree-inconsistent', 'A descendant turn is missing its prompt or reply source.')
       }
+      seenTurns.add(sourceTurn)
+      sourceTurns.push(sourceTurn)
       sourceSeqs.push(...seeded)
       sourceMeta.push({ record, branch1, branch2, sourceTurn, userSeq, assistantSeq, virtual })
+    }
+    if (detached) {
+      const targetIncluded = detachedTargetBranch2Id !== null
+        && sourceMeta.some(item => item.branch2.id === detachedTargetBranch2Id)
+      if (!targetIncluded) {
+        sourceSeqs.length = 0
+        sourceTurns.length = 0
+        sourceMeta.length = 0
+      }
     }
 
     const carrierIntent = {
@@ -4938,8 +5061,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     }
   }
 
+  // Wait indefinitely for a terminal native turn. Long agent/tool turns can
+  // legitimately outlast any fixed wall-clock limit; the host Stop control
+  // ends the native turn, and entry.signal cancels the wait.
   async function waitForNativeOutcome(sessionId, entry) {
-    const deadline = Date.now() + IDLE_WAIT_MS
     const wake = createWakeSignal()
     const disposers = [
       addWakeListener('session/event', (session, event) => (
@@ -5009,14 +5134,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
                 end,
               }
             }
-          }
-        }
-        if (Date.now() > deadline) {
-          return {
-            ok: false,
-            timedOut: true,
-            ...(promptEvent === undefined ? {} : { promptEvent }),
-            error: nativeError('regenerate-failed', 'The official regeneration did not finish in time.'),
           }
         }
         await wake.wait(IDLE_POLL_MS)
@@ -5368,7 +5485,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
             mode: 'queue',
             content: entry.plan.requestContent,
           },
-          AbortSignal.timeout(NATIVE_PROMPT_DEADLINE_MS),
+          entry.signal,
         )
       } catch (error) {
         entry.phase = 'rolling-back'
@@ -5383,12 +5500,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       entry.phase = 'waiting'
       const outcome = await waitForNativeOutcome(sessionId, entry)
       if (outcome.ok !== true) {
-        if (outcome.timedOut === true && outcome.promptEvent !== undefined) {
-          entry.preserveOnFailure = true
-          entry.preserveWarning = 'native-outcome-timeout'
-          finishGeneration(sessionId, entry, outcome.error)
-          return
-        }
         if (outcome.unfinished === true && outcome.promptEvent !== undefined) {
           entry.preserveOnFailure = true
           entry.preserveWarning = 'unfinished-not-preserved'
@@ -6080,8 +6191,10 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     }
   }
 
+  // No wall-clock deadline here either. A queued step or a stopped native turn
+  // may still take time to settle; the host Stop control or entry.signal ends
+  // the wait.
   async function waitForIdle(agent, signal) {
-    const started = Date.now()
     const wake = createWakeSignal()
     const disposers = [
       addWakeListener('agent/status', (payload) => payload?.agent?.id === agent.id, wake),
@@ -6098,11 +6211,6 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         }
         const events = [...(await agent.session.readEvents())]
         if (agent.status !== 'running' && !hasPendingInput(agent) && !isBusyEvents(events)) return events
-        if (Date.now() - started > IDLE_WAIT_MS) {
-          const error = new Error('The session did not become idle while applying the branch reply.')
-          error.code = 'idle-timeout'
-          throw error
-        }
         await wake.wait(IDLE_POLL_MS)
       }
     } finally {
@@ -8103,11 +8211,12 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       activeMessageIds = new Set(Object.keys(view.messages ?? {}))
     }
     const goalLocked = branchTreeGoalLockedIds(records, events, index, Object.values(view.messages ?? {}))
+    const locateAnchors = branchTreeLocateAnchors(events, index)
     const projected = branchTreeRecords(records, activeMessageIds, goalLocked, {
       userMessageIds: surfaceUserMessageIds,
       assistantMessageIds: surfaceAssistantMessageIds,
       durableAssistantMessageIds,
-    })
+    }, locateAnchors)
     const includeHistoryShare = body !== null && typeof body === 'object' && body.share === true
     return {
       ok: true,
@@ -8190,10 +8299,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
       const prompt = messages.find(item => (
         item.role === 'user' && item.seq === root.userSeq && item.messageId === root.userMessageId
       ))
-      if (prompt === undefined) {
-        throw new HttpError(409, 'not-on-surface',
-          'This branch belongs to a detached history fragment and cannot be selected.')
-      }
+      const detached = prompt === undefined
       if (prompt?.goalLocked === true) assertGoalActionAllowed(prompt, goalAction)
       const now = Date.now()
       let changed = false
@@ -8222,12 +8328,22 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         for (const update of updates) {
           if (update.next !== update.record) await table.put(update.key, update.next)
         }
-        const synced = await syncDescendantsLocked({ sessionId, agent, table, target: updates[0].next, now })
+      }
+      if (changed || detached) {
+        const synced = await syncDescendantsLocked({
+          sessionId,
+          agent,
+          table,
+          target: updates[0].next,
+          now,
+          detached,
+          detachedTargetBranch2Id: detached ? branch2Id : null,
+        })
         warnings = synced.warnings ?? []
         const migratedTarget = synced.migrated?.find(entry => entry.oldKey === targetRecordId)?.record
         if (Number.isInteger(migratedTarget?.turn)) selectedTurn = migratedTarget.turn
       }
-      return { ok: true, changed, branch2Id, turn: selectedTurn, warnings }
+      return { ok: true, changed, branch2Id, turn: selectedTurn, warnings, ...(detached ? { detached: true } : {}) }
     }).then(async result => ({ ...result, state: await state(sessionId) }))
   }
 
@@ -8433,7 +8549,7 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
         commit = await resolveGitReference({ repo: ref.repo, commit: ref.commit })
       } catch (error) {
         if (error instanceof GitReferenceError) {
-          if (error.kind === 'unavailable' || error.kind === 'timeout') {
+          if (error.kind === 'unavailable') {
             throw new HttpError(503, 'git-unavailable', error.message)
           }
           throw new HttpError(400, 'invalid-git-reference', error.message)
@@ -8585,7 +8701,140 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
     return byMessage
   }
 
+  function deepseekImportLimits() {
+    return {
+      maxUploadBytes: MAX_IMPORT_UPLOAD_BYTES,
+      maxSessions: MAX_IMPORT_SESSIONS,
+    }
+  }
+
+  /** Reserve the one import slot for one upload-and-import route call. */
+  function claimDeepseekImport() {
+    if (deepseekImportClaim !== null) return undefined
+    const controller = new AbortController()
+    const claim = {
+      controller,
+      signal: controller.signal,
+      release() {
+        if (deepseekImportClaim === claim) deepseekImportClaim = null
+      },
+    }
+    deepseekImportClaim = claim
+    return claim
+  }
+
+  async function importDeepseek({ archivePath, workspaceId, selectedIndexes, signal, onProgress }) {
+    const workspaceRegistry = requireService(ctx, 'workspaceRegistry')
+    const sessionData = requireService(ctx, 'sessionData')
+    const agents = requireService(ctx, 'agents')
+    const attachments = ctx.get('attachments')
+    const currentWorkspace = () => {
+      const workspace = workspaceRegistry.get(workspaceId)
+      if (workspace === undefined) {
+        throw new DeepseekImportError('workspace-not-found', 'the chosen workspace no longer exists')
+      }
+      return workspace
+    }
+    const initialWorkspace = currentWorkspace()
+    const workspaceDirectory = workspace => {
+      const environments = workspaceRegistry.environments
+      if (environments !== undefined && environments !== null
+        && typeof environments.mainDirectory === 'function'
+        && typeof workspace.defaultEnvironmentId === 'string') {
+        try {
+          const directory = environments.mainDirectory(workspace.defaultEnvironmentId)
+          if (typeof directory === 'string' && directory !== '') return directory
+        } catch {
+          // Fall back to workspace.path for older hosts.
+        }
+      }
+      return typeof workspace.path === 'string' ? workspace.path : undefined
+    }
+    const result = await importDeepseekExport({
+      archivePath,
+      workspaceId,
+      maxSessions: MAX_IMPORT_SESSIONS,
+      maxEntryBytes: MAX_IMPORT_ENTRY_BYTES,
+      maxTitleBytes: MAX_IMPORT_TITLE_BYTES,
+      createId: () => randomUUID(),
+      saveImage: typeof attachments?.saveImage === 'function'
+        ? input => attachments.saveImage(input)
+        : undefined,
+      workspaceRegistered: id => workspaceRegistry.get(id) !== undefined,
+      selectedIndexes,
+      persistConversation: async ({ sessionId, createdAt, events, lineage }) => {
+        signal?.throwIfAborted?.()
+        const workspace = currentWorkspace()
+        const tables = await getLineageTables()
+        const removeLineage = async () => {
+          try {
+            for (const row of lineage.replies) await tables.replies.delete(row.id)
+            for (const row of lineage.prompts) await tables.prompts.delete(row.id)
+            for (const row of lineage.exchanges) await tables.exchanges.delete(row.id)
+            await tables.sessions.delete(sessionId)
+            await tables.modes.delete(sessionId)
+            branchModeCache.delete(sessionId)
+          } catch (error) {
+            logWarn(ctx, `[${PLUGIN_ID}] could not remove imported lineage rows for ${sessionId}: ${errorText(error)}`)
+          }
+        }
+        await writeBranchMode(sessionId, 'v2')
+        try {
+          await tables.sessions.put(sessionId, lineage.session)
+          for (const row of lineage.exchanges) await tables.exchanges.put(row.id, row)
+          for (const row of lineage.prompts) await tables.prompts.put(row.id, row)
+          for (const row of lineage.replies) await tables.replies.put(row.id, row)
+        } catch (error) {
+          await removeLineage()
+          throw error
+        }
+        let data
+        let sessionCreated = false
+        try {
+          signal?.throwIfAborted?.()
+          const cwd = workspaceDirectory(workspace)
+          data = await sessionData.create(
+            sessionId,
+            {
+              ...(cwd === undefined ? {} : { cwd }),
+              createdAt,
+            },
+            { seed: events, signal },
+          )
+          const handle = await agents.createFromData(data, { mode: 'create', signal })
+          await handle.dispose()
+          sessionCreated = true
+          await workspace.attachSession(sessionId)
+        } catch (error) {
+          if (!sessionCreated) {
+            try {
+              await data?.close?.()
+            } catch {
+              // The factory may already have closed the data.
+            }
+            await removeLineage()
+          }
+          throw error
+        }
+      },
+      onProgress,
+      warn: message => logWarn(ctx, `[${PLUGIN_ID}] ${message}`),
+      signal,
+    })
+    return {
+      ok: true,
+      workspaceId,
+      workspacePath: typeof initialWorkspace.path === 'string' ? initialWorkspace.path : '',
+      ...result,
+    }
+  }
+
   function dispose() {
+    try {
+      deepseekImportClaim?.controller.abort()
+    } catch {
+      // Ignore cancellation failures while the plugin is disposing.
+    }
     for (const entry of generations.values()) {
       try {
         entry.controller?.abort()
@@ -8616,6 +8865,9 @@ function createService(ctx, runtime = createHostRuntime(ctx), pluginConfig) {
   }
 
   return {
+    deepseekImportLimits,
+    claimDeepseekImport,
+    importDeepseek,
     state,
     continuationProgress,
     subscribeContinuationProgress,
@@ -8782,12 +9034,39 @@ function branchTreePreview(value) {
 }
 
 /**
+ * Locate the earliest raw assistant occurrence of each reply version. The
+ * tree uses that occurrence only as a read-only history anchor: it never
+ * writes a turn, and a version that exists only in the branch store has no
+ * anchor. The turn/start seq is preferred because DSH history paging cuts at
+ * turn boundaries.
+ */
+function branchTreeLocateAnchors(events, index) {
+  const turnStartSeq = new Map()
+  for (const event of events) {
+    if (event.type !== 'turn/start') continue
+    const turn = event.data?.turn
+    if (!Number.isInteger(turn) || turnStartSeq.has(turn)) continue
+    turnStartSeq.set(turn, event.seq)
+  }
+  const anchors = new Map()
+  for (const event of events) {
+    if (event.type !== 'assistant/message') continue
+    const messageId = event.data?.message?.id
+    if (typeof messageId !== 'string' || messageId === '' || anchors.has(messageId)) continue
+    const turn = index.turnOf.get(event.seq)
+    if (!Number.isInteger(turn)) continue
+    anchors.set(messageId, { turn, seq: turnStartSeq.get(turn) ?? event.seq })
+  }
+  return anchors
+}
+
+/**
  * Project exchange records into a small read-only snapshot for the tree view.
- * The snapshot carries only branch ids, previews, state marks, and counters;
- * the view never needs full message bodies or seq anchors.
+ * The snapshot carries branch ids, previews, state marks, counters and raw
+ * history anchors for locating a version without replaying it.
  */
 function branchTreeRecords(
-  records, activeMessageIds, goalLockedBranch2Ids = new Set(), surface = {},
+  records, activeMessageIds, goalLockedBranch2Ids = new Set(), surface = {}, locateAnchors = new Map(),
 ) {
   const active = activeMessageIds instanceof Set ? activeMessageIds : new Set(activeMessageIds ?? [])
   const surfaceUserIds = surface?.userMessageIds instanceof Set ? surface.userMessageIds : undefined
@@ -8858,6 +9137,7 @@ function branchTreeRecords(
       const branch2s = branch1.branch2s.map(branch2 => {
         totals.branch2s += 1
         const reply = branchTreePreview(branch2.text)
+        const locate = locateAnchors.get(branch2MessageId(branch2))
         return {
           id: branch2.id,
           messageId: branch2MessageId(branch2),
@@ -8874,6 +9154,7 @@ function branchTreeRecords(
           goalLocked: goalLockedBranch2Ids.has(branch2.id),
           unfinished: branch2.kind === 'unfinished',
           tokens: Number.isFinite(branch2.usage?.totalTokens) ? branch2.usage.totalTokens : null,
+          ...(locate === undefined ? {} : { locateTurn: locate.turn, locateSeq: locate.seq }),
         }
       })
       return {
@@ -8896,6 +9177,7 @@ function branchTreeRecords(
       active: isActive,
       selectable,
       compressed: promptRemoved || replyRemoved,
+      ...(activeReply?.id === undefined ? {} : { selectedBranch2Id: activeReply.id }),
       parentBranch2Id: record.parentBranch2Id,
       branch1s,
     }
@@ -8965,10 +9247,295 @@ function branchTreeGoalLockedIds(records, events, index, activeMessages) {
   return locked
 }
 
+const DEEPSEEK_IMPORT_NDJSON_HEADERS = Object.freeze({
+  'content-type': 'application/x-ndjson; charset=utf-8',
+  'cache-control': 'no-store, no-transform',
+  'x-content-type-options': 'nosniff',
+})
+
+function deepseekImportFailureBody(error) {
+  if (error instanceof DeepseekImportError) {
+    return {
+      reason: error.reason,
+      message: error.message,
+      ...(error.limit === undefined ? {} : { limit: error.limit }),
+    }
+  }
+  const http = serviceError(error)
+  if (http.status >= 500) return { reason: 'unknown', message: http.message }
+  return { reason: 'request-failed', message: http.message }
+}
+
+function startDeepseekImportResponse(res) {
+  res.writeHead(200, DEEPSEEK_IMPORT_NDJSON_HEADERS)
+  if (typeof res.flushHeaders === 'function') res.flushHeaders()
+}
+
+function writeDeepseekImportLine(res, line) {
+  if (res.writableEnded === true || res.destroyed === true) return false
+  try {
+    res.write(`${JSON.stringify(line)}\n`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function finishDeepseekImportFailure(res, error) {
+  if (res.writableEnded === true || res.destroyed === true) return
+  if (!res.headersSent) startDeepseekImportResponse(res)
+  writeDeepseekImportLine(res, {
+    type: 'outcome',
+    outcome: { ok: false, error: deepseekImportFailureBody(error) },
+  })
+  res.end()
+}
+
+async function stageDeepseekImportUpload(req, archivePath, maxBytes) {
+  const handle = await openFile(archivePath, 'w')
+  let total = 0
+  try {
+    const declared = Number(req.headers?.['content-length'])
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new DeepseekImportError(
+        'too-large',
+        `the uploaded archive is larger than the ${maxBytes}-byte limit`,
+        { limit: maxBytes },
+      )
+    }
+    for await (const chunk of req) {
+      total += chunk.length
+      if (total > maxBytes) {
+        throw new DeepseekImportError(
+          'too-large',
+          `the uploaded archive is larger than the ${maxBytes}-byte limit`,
+          { limit: maxBytes },
+        )
+      }
+      await handle.write(chunk)
+    }
+  } finally {
+    await handle.close().catch(() => {})
+  }
+}
+
+function finishDeepseekImportJsonFailure(res, error) {
+  if (res.writableEnded === true || res.destroyed === true) return
+  if (!res.headersSent) {
+    sendJson(res, 200, { ok: false, error: deepseekImportFailureBody(error) })
+    return
+  }
+  res.end()
+}
+
+function parseDeepseekSelectedIndexes(value) {
+  if (value === null) return undefined
+  if (value === '') throw new DeepseekImportError('request-failed', 'no conversations were selected')
+  const indexes = []
+  const seen = new Set()
+  for (const part of value.split(',')) {
+    if (!/^(?:0|[1-9]\d*)$/u.test(part)) {
+      throw new DeepseekImportError('request-failed', 'the selected conversation list is invalid')
+    }
+    const index = Number(part)
+    if (!Number.isSafeInteger(index) || seen.has(index)) {
+      throw new DeepseekImportError('request-failed', 'the selected conversation list is invalid')
+    }
+    seen.add(index)
+    indexes.push(index)
+  }
+  if (indexes.length > MAX_IMPORT_SESSIONS) {
+    throw new DeepseekImportError('request-failed', `at most ${MAX_IMPORT_SESSIONS} conversations can be imported at once`)
+  }
+  return indexes
+}
+
+async function serveDeepseekImportInspect(ctx, service, req, res) {
+  if (req.method !== 'POST') {
+    req.resume?.()
+    sendJson(res, 405, { ok: false, code: 'method', error: 'POST only' })
+    return
+  }
+  const contentType = String(req.headers?.['content-type'] ?? '').toLowerCase()
+  if (!contentType.startsWith('application/octet-stream') && !contentType.startsWith('application/zip')) {
+    req.resume?.()
+    sendJson(res, 415, { ok: false, code: 'invalid', error: 'Expected a ZIP upload with Content-Type application/octet-stream.' })
+    return
+  }
+  const claim = service.claimDeepseekImport()
+  if (claim === undefined) {
+    req.resume?.()
+    finishDeepseekImportJsonFailure(res, new DeepseekImportError('busy', 'another DeepSeek import is already running'))
+    return
+  }
+  let stagingDirectory
+  let cancel
+  let onClose
+  try {
+    cancel = new AbortController()
+    onClose = () => {
+      if (res.writableEnded !== true) cancel.abort()
+    }
+    if (typeof res.on === 'function') res.on('close', onClose)
+    const signal = AbortSignal.any([claim.signal, cancel.signal])
+    stagingDirectory = await mkdtemp(join(systemTempDir(), 'dsh-chatlike-import-'))
+    const archivePath = join(stagingDirectory, 'export.zip')
+    try {
+      await stageDeepseekImportUpload(req, archivePath, MAX_IMPORT_UPLOAD_BYTES)
+    } catch (error) {
+      if (res.destroyed === true || req.destroyed === true) return
+      if (error instanceof DeepseekImportError) finishDeepseekImportJsonFailure(res, error)
+      else {
+        finishDeepseekImportJsonFailure(res, new DeepseekImportError(
+          'staging-failed',
+          `the uploaded archive could not be staged: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        ))
+      }
+      return
+    }
+    const catalog = await inspectDeepseekExport({
+      archivePath,
+      maxEntryBytes: MAX_IMPORT_ENTRY_BYTES,
+      signal,
+    })
+    if (res.writableEnded === true || res.destroyed === true) return
+    sendJson(res, 200, {
+      ok: true,
+      sessions: catalog.sessions,
+      total: catalog.total,
+      maxSessions: MAX_IMPORT_SESSIONS,
+    })
+  } catch (error) {
+    if (res.writableEnded !== true && res.destroyed !== true) finishDeepseekImportJsonFailure(res, error)
+  } finally {
+    if (typeof res.removeListener === 'function' && onClose !== undefined) res.removeListener('close', onClose)
+    claim.release()
+    if (stagingDirectory !== undefined) {
+      await removePath(stagingDirectory, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+}
+
+async function serveDeepseekImport(ctx, service, req, res) {
+  if (req.method !== 'POST') {
+    req.resume?.()
+    sendJson(res, 405, { ok: false, code: 'method', error: 'POST only' })
+    return
+  }
+  const contentType = String(req.headers?.['content-type'] ?? '').toLowerCase()
+  if (!contentType.startsWith('application/octet-stream') && !contentType.startsWith('application/zip')) {
+    req.resume?.()
+    sendJson(res, 415, { ok: false, code: 'invalid', error: 'Expected a ZIP upload with Content-Type application/octet-stream.' })
+    return
+  }
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  const workspaceId = url.searchParams.get('workspaceId') ?? ''
+  let selectedIndexes
+  try {
+    selectedIndexes = parseDeepseekSelectedIndexes(url.searchParams.get('selected'))
+  } catch (error) {
+    req.resume?.()
+    finishDeepseekImportFailure(res, error)
+    return
+  }
+  const claim = service.claimDeepseekImport()
+  if (claim === undefined) {
+    req.resume?.()
+    finishDeepseekImportFailure(res, new DeepseekImportError('busy', 'another DeepSeek import is already running'))
+    return
+  }
+  let stagingDirectory
+  try {
+    const workspaceRegistry = ctx.get('workspaceRegistry')
+    if (workspaceId === '' || workspaceRegistry?.get?.(workspaceId) === undefined) {
+      req.resume?.()
+      finishDeepseekImportFailure(res, new DeepseekImportError('workspace-not-found', 'the chosen workspace no longer exists'))
+      return
+    }
+    stagingDirectory = await mkdtemp(join(systemTempDir(), 'dsh-chatlike-import-'))
+    const archivePath = join(stagingDirectory, 'export.zip')
+    try {
+      await stageDeepseekImportUpload(req, archivePath, MAX_IMPORT_UPLOAD_BYTES)
+    } catch (error) {
+      if (res.destroyed === true || req.destroyed === true) return
+      if (error instanceof DeepseekImportError) finishDeepseekImportFailure(res, error)
+      else {
+        finishDeepseekImportFailure(res, new DeepseekImportError(
+          'staging-failed',
+          `the uploaded archive could not be staged: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        ))
+      }
+      return
+    }
+    const cancel = new AbortController()
+    let closedByClient = false
+    const onClose = () => {
+      if (res.writableEnded !== true) {
+        closedByClient = true
+        cancel.abort()
+      }
+    }
+    if (typeof res.on === 'function') res.on('close', onClose)
+    const signal = AbortSignal.any([claim.signal, cancel.signal])
+    startDeepseekImportResponse(res)
+    try {
+      const value = await service.importDeepseek({
+        archivePath,
+        workspaceId,
+        selectedIndexes,
+        signal,
+        onProgress: (done, total) => {
+          writeDeepseekImportLine(res, { type: 'progress', done, total })
+        },
+      })
+      writeDeepseekImportLine(res, { type: 'outcome', outcome: { ok: true, value } })
+    } catch (error) {
+      if (!closedByClient && res.destroyed !== true && res.writableEnded !== true) {
+        writeDeepseekImportLine(res, {
+          type: 'outcome',
+          outcome: { ok: false, error: deepseekImportFailureBody(error) },
+        })
+      }
+    } finally {
+      if (typeof res.removeListener === 'function') res.removeListener('close', onClose)
+      if (res.writableEnded !== true && res.destroyed !== true) res.end()
+    }
+  } catch (error) {
+    if (!res.headersSent && res.writableEnded !== true && res.destroyed !== true) {
+      finishDeepseekImportFailure(res, error)
+    } else if (res.writableEnded !== true && res.destroyed !== true) {
+      res.end()
+    }
+  } finally {
+    claim.release()
+    if (stagingDirectory !== undefined) {
+      await removePath(stagingDirectory, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+}
+
 function route(ctx, service, kind) {
   return async (req, res) => {
     if (!guard(req, res)) return
     try {
+      if (kind === 'deepseek-import-limits') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+          return
+        }
+        sendJson(res, 200, { ok: true, ...service.deepseekImportLimits() })
+        return
+      }
+      if (kind === 'deepseek-import-inspect') {
+        await serveDeepseekImportInspect(ctx, service, req, res)
+        return
+      }
+      if (kind === 'deepseek-import') {
+        await serveDeepseekImport(ctx, service, req, res)
+        return
+      }
       if (kind === 'state') {
         if (req.method !== 'GET') {
           sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
@@ -9170,7 +9737,7 @@ export function apply(ctx, config) {
     logWarn(ctx, `${PLUGIN_ID}: webServer is unavailable; chat actions are not mounted.`)
     return
   }
-  for (const kind of ['state', 'continue-progress', 'continue-progress-stream', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'git-refs', 'workspace-repos', 'tree-delete', 'export-versions', 'repair-sessions']) {
+  for (const kind of ['state', 'continue-progress', 'continue-progress-stream', 'edit', 'attachment', 'branch1', 'branch2', 'regenerate', 'continue', 'continue-abort', 'visibility', 'delete', 'tree', 'tree-select', 'tree-visibility', 'tree-annotate', 'git-refs', 'workspace-repos', 'tree-delete', 'export-versions', 'repair-sessions', 'deepseek-import-limits', 'deepseek-import-inspect', 'deepseek-import']) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: `${ROUTE_BASE}/${kind}`,

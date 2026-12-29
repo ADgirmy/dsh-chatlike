@@ -21,6 +21,7 @@ import { buildReplayWrites } from '../native.js'
 import { messageUsageFromSummary, zeroUsageLike } from '../index.js'
 import { buildCleanConversationWrites, findLeafSnapshot } from '../exporting.js'
 import { HEALED_REPLAY_RECORD_TYPE, repairBranchReplayEvents } from '../session-repair.js'
+import { convertPreparedConversation, prepareConversation } from '../deepseek-import.js'
 import {
   LINEAGE_CONTENT_RECORD_TYPE,
   LINEAGE_CONTENT_VERSION,
@@ -1012,6 +1013,72 @@ testContract('a copied goal prompt stays replay data in the DSH goal fold', () =
     },
   ])
   assert.deepEqual(after, before)
+})
+
+function deepseekBranchImportFixture() {
+  const time = index => `2026-01-01T00:00:${String(index).padStart(2, '0')}Z`
+  const message = (id, parentId, role, content, index) => ({
+    id,
+    parent_id: parentId,
+    role,
+    status: 'FINISHED',
+    inserted_at: time(index),
+    fragments: [{ type: role === 'USER' ? 'REQUEST' : 'RESPONSE', content }],
+  })
+  return {
+    id: 'conv-import-branch',
+    title: 'Imported branch',
+    current_message_id: 5,
+    inserted_at: time(0),
+    messages: [
+      message(1, null, 'USER', 'root Q1', 1),
+      message(2, 1, 'ASSISTANT', 'answer 2', 2),
+      message(3, 1, 'ASSISTANT', 'alt root answer', 3),
+      message(4, 2, 'USER', 'follow-up Q1', 4),
+      message(5, 4, 'ASSISTANT', 'answer 5', 5),
+      message(6, 3, 'USER', 'branch Q', 6),
+      message(7, 6, 'ASSISTANT', 'answer 7', 7),
+      message(8, 6, 'ASSISTANT', 'answer 8', 8),
+      message(9, null, 'USER', 'other root', 9),
+    ],
+  }
+}
+
+testContract('DeepSeek branch import builds a stored-valid protected head and carrier', () => {
+  const prepared = prepareConversation(deepseekBranchImportFixture(), { sessionId: 'session-import-branch' })
+  let id = 0
+  const converted = convertPreparedConversation(prepared, {
+    createId: () => `id${++id}`,
+    row: { insertedAt: 1, updatedAt: 9 },
+    maxTitleBytes: 80,
+  })
+  const header = {
+    version: SESSION_FORMAT_VERSION,
+    id: 'session-import-branch',
+    createdAt: 1,
+    cwd: 'C:/work',
+    isSeeded: false,
+    delegationDepth: 0,
+  }
+  validateSessionLog(header, converted.events, undefined, undefined, [])
+  restoreReleasedV4Artifact({
+    header,
+    inheritedEventCount: 0,
+    events: structuredClone(converted.events),
+  }, KNOWN_SESSION_EVENT_TYPES)
+  foldSurface(converted.events, [])
+
+  const systems = converted.events.filter(event => event.type === 'system/message')
+  assert.equal(systems.length, 1)
+  assert.equal(systems[0].surfaceOp, 'append')
+  const carrier = converted.events.find(event => (
+    event.type === 'user/message' && event.data?.source?.kind === 'plugin:dsh-chatlike/shadow'
+  ))
+  assert.ok(carrier)
+  assert.equal(carrier.data.source.op, 'switch-path')
+  assert.equal(carrier.surfaceOp?.op, 'replace')
+  const surface = foldSurfaceNodes(converted.events)
+  assert.equal(converted.events[surface.nodes[0]].type, 'system/message')
 })
 
 function testContract(name, fn) {

@@ -104,13 +104,16 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(enKeys.includes('error.nativeRequired'))
   assert.ok(enKeys.includes('error.unfinishedNotPreserved'))
   assert.ok(enKeys.includes('error.branchUpdateFailed'))
-  assert.ok(enKeys.includes('error.nativeTimeoutKept'))
   assert.ok(enKeys.includes('error.recoveryPending'))
   assert.ok(enKeys.includes('action.gitBind'))
   assert.ok(enKeys.includes('action.gitBindDescription'))
   assert.ok(enKeys.includes('settings.quickButtons.gitCommit'))
   assert.ok(enKeys.includes('tree.detailContent'))
   assert.ok(enKeys.includes('gitBind.title'))
+  assert.ok(enKeys.includes('deepseekImport.dialog.searchPlaceholder'))
+  assert.ok(enKeys.includes('deepseekImport.dialog.searchEmpty'))
+  assert.ok(enKeys.includes('deepseekImport.dialog.selectResults'))
+  assert.ok(enKeys.includes('deepseekImport.dialog.selectNewestResults'))
   assert.equal(dictionaries.get('en')['error.regenerateAborted'].includes('restored'), false)
   assert.equal(enKeys.includes('notice.editedBranch1'), false)
   assert.equal(enKeys.includes('branch1.name'), false)
@@ -275,7 +278,7 @@ test('client module registers its slots and keeps locale dictionaries in sync', 
   assert.ok(source.includes('[data-clock="start"]:has(.dshcl-branch-group)>:first-child{order:-2}'))
   assert.ok(source.includes('.dshcl-branch-group{display:inline-flex;align-items:center;order:-1}'))
   assert.equal(source.includes('[data-chat-history]{display:block!important;position:fixed!important;top:-100000px!important;'), false)
-  assert.ok(source.includes('return installHistoryPrependFilter(source, hidden)'))
+  assert.ok(source.includes('return installHistoryPrependFilter(source, hidden, historyPreviewVisibleTurns ?? undefined)'))
   assert.equal(source.includes('result?.unchanged'), false)
   assert.match(source, /width: 18,\s+height: 18,/)
   assert.match(source, /strokeWidth: 1\.4,/)
@@ -459,7 +462,7 @@ test('the branch tree model connects reply versions to child turns and marks the
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
   const plugin = loaded.factory(() => reactStub())
   const {
-    branchTreeModel, branchTreeHasParallelPrompts, branchTreeHasParallelReplies,
+    branchTreeModel, branchTreeRows, branchTreeHasParallelPrompts, branchTreeHasParallelReplies,
     branchTreeShouldIndentReplies, branchTreeShouldIndentChild,
     branchTreeToggleCollapsed, branchTreeRestoreCollapsed, branchTreeResolveSelection,
     branchTreeBatchNodes, branchTreeVisibilityTargets, branchTreeDeleteTargets,
@@ -532,6 +535,13 @@ test('the branch tree model connects reply versions to child turns and marks the
   assert.equal(branchTreeShouldIndentChild(tree.records[1].branch1s[0], tree.records[0]), true)
   assert.deepEqual(Array.from(model.collapsibleIds), ['prompt:p1', 'a1', 'prompt:p2'])
   assert.deepEqual(Array.from(model.defaultCollapsedIds), ['prompt:p2'])
+  const flatRows = branchTreeRows(model, new Set(model.defaultCollapsedIds))
+  assert.deepEqual(Array.from(flatRows, row => row.id), [
+    'r1:turn', 'p1:prompt', 'a1:reply', 'r2:turn', 'c1:prompt', 'a4:reply',
+    'a2:reply', 'p2:prompt', 'r3:turn', 'd1:prompt', 'a5:reply',
+  ])
+  assert.deepEqual(Array.from(flatRows, row => row.indent), [0, 0, 16, 40, 40, 40, 16, 0, 0, 0, 0])
+  assert.equal(branchTreeRows(model, new Set()).length, 12)
   assert.deepEqual(Array.from(model.activeCollapseIds), ['prompt:p1', 'a1'])
   assert.deepEqual(Array.from(model.collapseDescendants.get('prompt:p1')), ['a1'])
   assert.deepEqual(Array.from(model.collapseDescendants.get('a1')), [])
@@ -744,6 +754,89 @@ test('the branch tree model connects reply versions to child turns and marks the
   assert.ok(source.includes("id: 'chatlike-tree'"))
 })
 
+test('branch tree locate plans follow ancestors and selected descendants without replay', () => {
+  let loaded
+  const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const { branchTreeModel, branchTreeLocatePlan } = plugin.__chatlikeTree
+  const tree = {
+    roots: ['r1'],
+    records: [
+      {
+        id: 'r1', turn: 1, active: true, parentBranch2Id: null, selectedBranch2Id: 'a1',
+        branch1s: [{
+          id: 'p1', text: 'first prompt', active: true, activeBranch2Id: 'a1',
+          branch2s: [
+            {
+              id: 'a1', kind: 'original', active: true, text: 'first answer',
+              messageId: 'm1', locateTurn: 1, locateSeq: 10,
+            },
+            {
+              id: 'a2', kind: 'edit', active: false, text: 'other first answer',
+              messageId: 'm2', locateTurn: 5, locateSeq: 50,
+            },
+          ],
+        }],
+      },
+      {
+        id: 'r2', turn: 2, active: true, parentBranch2Id: 'a1', selectedBranch2Id: 'a4',
+        branch1s: [{
+          id: 'c1', text: 'second prompt', active: true, activeBranch2Id: 'a4',
+          branch2s: [
+            {
+              id: 'a4', kind: 'original', active: true, text: 'second answer',
+              messageId: 'm4', locateTurn: 2, locateSeq: 20,
+            },
+            {
+              id: 'a5', kind: 'edit', active: false, text: 'other second answer',
+              messageId: 'm5', locateTurn: 7, locateSeq: 70,
+            },
+          ],
+        }],
+      },
+      {
+        id: 'r3', turn: 3, active: false, parentBranch2Id: 'a5', selectedBranch2Id: 'a6',
+        branch1s: [{
+          id: 'c2', text: 'third prompt', active: false, activeBranch2Id: 'a6',
+          branch2s: [{
+            id: 'a6', kind: 'original', active: false, text: 'third answer',
+            messageId: 'm6', locateTurn: 9, locateSeq: 90,
+          }],
+        }],
+      },
+      {
+        id: 'r4', turn: 4, active: true, parentBranch2Id: 'a6', selectedBranch2Id: 'a7',
+        branch1s: [{
+          id: 'c3', text: 'fourth prompt', active: true, activeBranch2Id: 'a7',
+          branch2s: [{
+            id: 'a7', kind: 'original', active: true, text: 'fourth answer',
+            messageId: 'm7', locateTurn: 11, locateSeq: 110,
+          }],
+        }],
+      },
+    ],
+  }
+  const model = branchTreeModel(tree)
+  const a5Plan = branchTreeLocatePlan(model, model.byBranch2.get('a5'))
+  assert.equal(a5Plan.targetTurn, 7)
+  assert.equal(a5Plan.targetSeq, 70)
+  assert.equal(a5Plan.visibleTurns.join(','), '1,7,9,11')
+  const a4Plan = branchTreeLocatePlan(model, model.byBranch2.get('a4'))
+  assert.equal(a4Plan.targetTurn, 2)
+  assert.equal(a4Plan.targetSeq, 20)
+  assert.equal(a4Plan.visibleTurns.join(','), '1,2')
+  const a2Plan = branchTreeLocatePlan(model, model.byBranch2.get('a2'))
+  assert.equal(a2Plan.targetTurn, 5)
+  assert.equal(a2Plan.targetSeq, 50)
+  assert.equal(a2Plan.visibleTurns.join(','), '5')
+  const unanchored = structuredClone(tree)
+  delete unanchored.records[1].branch1s[0].branch2s[1].locateTurn
+  delete unanchored.records[1].branch1s[0].branch2s[1].locateSeq
+  const unanchoredModel = branchTreeModel(unanchored)
+  assert.equal(branchTreeLocatePlan(unanchoredModel, unanchoredModel.byBranch2.get('a5')), null)
+})
+
 test('branch tree rail filtering removes hidden turns from both the loaded navigation and turnOutline data', () => {
   let loaded
   const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
@@ -785,7 +878,7 @@ test('branch tree rail filtering removes hidden turns from both the loaded navig
   assert.equal(store.rows.get('turnOutline').value, nextItems)
 })
 
-test('the branch tree view renders reply nodes, current-path border styling, and a switch action', () => {
+test('the branch tree view renders reply nodes, current-path border styling, and hides off-surface navigation', () => {
   let loaded
   const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
@@ -804,6 +897,7 @@ test('the branch tree view renders reply nodes, current-path border styling, and
           {
             id: 'a2', kind: 'edit', active: false, text: 'edited answer', hidden: true, unfinished: false, tokens: null,
             name: '实验版',
+            locateTurn: 1, locateSeq: 1,
             fullText: 'edited answer full body',
             gitRefs: [{
               id: 'ref-a2', repo: 'C:/repo', commit: 'abcdef0123456789',
@@ -857,8 +951,8 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.equal(hookIndex, hookValues.length)
   assert.equal(layoutEffects.length, 2)
   assert.equal(rendered.props['data-dshcl-branch-tree'], '1')
-  assert.equal(rendered.props['data-conversation-composer-overlay'], '')
-  assert.ok(source.includes('.dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px 24px;overscroll-behavior-y:none}'))
+  assert.equal(source.includes('data-conversation-composer-overlay'), false)
+  assert.ok(source.includes('.dshcl-tree-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;padding:0 24px calc(var(--dsh-composer-height,152px) + 32px);overscroll-behavior-y:none}'))
   assert.ok(source.includes('.dshcl-tree-layout{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) 288px;align-items:stretch;gap:20px;width:100%;max-width:none;min-height:0;margin:0}'))
   assert.ok(source.includes('.dshcl-tree-tree-pane{width:100%;max-width:100%;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}'))
   assert.ok(source.includes('.dshcl-tree-heading{position:relative;'))
@@ -931,12 +1025,14 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.equal(sectionToggles.length, 1)
   assert.equal(sectionToggles.every(node => node.props['aria-expanded'] === 'true'), true)
   assert.equal(nodes.some(node => node.props?.role === 'alert'), false)
-  assert.ok(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
-    && node.children.includes('tree.switch')))
+  assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.switch')), false)
   assert.ok(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
     && node.children.includes('tree.showVersion')))
   assert.ok(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
     && node.children.includes('tree.deleteVersion')))
+  assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
+    && node.children.includes('tree.locateInChat')), false)
   assert.ok(source.includes('.dshcl-tree-detail-secondary{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;flex-basis:100%}'))
   const secondaryActions = nodes.find(node =>
     String(node.props?.className ?? '').split(' ').includes('dshcl-tree-detail-secondary'))
@@ -949,8 +1045,12 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.ok(source.includes('branchTreeOutlineRows(rows)'))
   assert.ok(source.includes("row.closest('[data-conversation-scroll]')"))
   assert.ok(source.includes('if (!inView(user) && typeof user.scrollIntoView'))
-  assert.ok(source.includes('const deadline = startedAt + 800'))
+  assert.ok(source.includes('const deadline = startedAt + (Number.isFinite(options.timeoutMs) ? options.timeoutMs : 800)'))
   assert.ok(source.includes("window.addEventListener(type, stopWatching, { capture: true, passive: true })"))
+  assert.ok(source.includes("t('tree.locateInChat')"))
+  assert.equal(source.includes('tree.exitPreview'), false)
+  assert.equal(source.includes('dshcl-history-preview'), false)
+  assert.ok(source.includes('const historyPreviewStore = createStore({})'))
   assert.ok(source.includes('.dshcl-tree-locate-outline{position:fixed;'))
   assert.ok(source.includes("requestJson('/tree-visibility'"))
   assert.ok(source.includes("requestJson('/tree-delete'"))
@@ -1024,7 +1124,7 @@ test('the branch tree view renders reply nodes, current-path border styling, and
   assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
     && node.children.includes('tree.deleteVersion')), false)
   assert.equal(nodes.some(node => node.type === 'button' && Array.isArray(node.children)
-    && node.children.includes('tree.switch')), true)
+    && node.children.includes('tree.switch')), false)
   const nonChatMulti = nodes.find(node => node.type === 'button'
     && Array.isArray(node.children) && node.children.includes('tree.multiSelect'))
   assert.ok(nonChatMulti)
@@ -1249,7 +1349,7 @@ test('the branch tree shows historical and active roots in one ordered forest', 
   assert.ok(JSON.stringify(rendered).includes('new prompt'))
 })
 
-test('branch tree grays compacted records and disables their branch actions', () => {
+test('branch tree grays compacted records and hides off-surface navigation', () => {
   let loaded
   const sandbox = { window: { __ModuleLoader__: { load(entry) { loaded = entry } } }, setTimeout, clearTimeout }
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
@@ -1331,11 +1431,13 @@ test('branch tree grays compacted records and disables their branch actions', ()
   }
   const buttonWithText = text => nodes.find(node => node.type === 'button'
     && Array.isArray(node.children) && node.children.includes(text))
-  for (const label of ['tree.switch', 'tree.hideVersion', 'tree.deleteVersion']) {
+  for (const label of ['tree.hideVersion', 'tree.deleteVersion']) {
     const button = buttonWithText(label)
     assert.ok(button)
     assert.equal(button.props.disabled, true)
   }
+  assert.equal(buttonWithText('tree.switch'), undefined)
+  assert.equal(buttonWithText('tree.locateInChat'), undefined)
   const secondSnapshot = {
     ...snapshot,
     records: snapshot.records.map(record => ({ ...record, compressed: false })),
@@ -1357,9 +1459,36 @@ test('branch tree grays compacted records and disables their branch actions', ()
   visitSecond(secondRendered)
   const secondButtonWithText = text => secondNodes.find(node => node.type === 'button'
     && Array.isArray(node.children) && node.children.includes(text))
-  assert.equal(secondButtonWithText('tree.switch').props.disabled, true)
+  assert.equal(secondButtonWithText('tree.switch'), undefined)
   assert.equal(secondButtonWithText('tree.deleteVersion').props.disabled, true)
   assert.equal(secondButtonWithText('tree.hideVersion').props.disabled, false)
+  const unreachableSnapshot = {
+    ...secondSnapshot,
+    records: secondSnapshot.records.map(record => ({
+      ...record,
+      active: false,
+      selectable: false,
+    })),
+  }
+  hookValues[0] = unreachableSnapshot
+  hookIndex = 0
+  const thirdRendered = component({
+    sessionId: 'session-x',
+    controller: { get: () => liveState, subscribe: () => () => {}, load: async () => {} },
+    t: key => key,
+  })
+  const thirdNodes = []
+  const visitThird = value => {
+    if (Array.isArray(value)) { for (const item of value) visitThird(item); return }
+    if (value === null || typeof value !== 'object') return
+    thirdNodes.push(value)
+    visitThird(value.children)
+  }
+  visitThird(thirdRendered)
+  assert.equal(thirdNodes.some(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes('tree.switch')), false)
+  assert.equal(thirdNodes.some(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.includes('tree.locateInChat')), false)
 })
 
 test('branch tree shows ordinary actions for a goal-related branch', () => {
@@ -4818,7 +4947,10 @@ test('bold Chatlike icons default on and follow the live config form setting', a
   assert.equal(setting.value.options.key, 'dsh-chatlike')
   assert.equal(registrations.some(item => item.key === 'settings.general.item'), false)
   assert.equal(setting.value.options.locale, 'chatlike')
-  assert.equal(setting.value.options.inject().configForm, configForm)
+  const settingInjected = setting.value.options.inject()
+  assert.equal(settingInjected.configForm, configForm)
+  assert.equal(typeof settingInjected.prepareArchive, 'function')
+  assert.equal(typeof settingInjected.importArchive, 'function')
   assert.equal(root.getAttribute('data-dshcl-ui-weight'), null)
   assert.ok(source.includes('[data-plugin-detail="dsh-chatlike"] [class*="_detailSections"]{margin-top:20px}'))
   assert.ok(source.includes('[data-plugin-detail="dsh-chatlike"] [class*="_detailSections"]>[data-plugin-config]:has(.dshcl-settings-section){order:-1}'))
@@ -4869,6 +5001,9 @@ test('bold Chatlike icons default on and follow the live config form setting', a
 
   const row = renderRow()
   assert.equal(switchesOf(row).length, 9)
+  assert.equal(hasText(row, 'deepseekImport.title'), false)
+  assert.equal(hasText(row, 'deepseekImport.description'), false)
+  assert.equal(hasText(row, 'deepseekImport.action'), false)
   assert.equal(hasText(row, 'settings.group.general'), true)
   assert.equal(hasText(row, 'settings.group.animation'), true)
   assert.equal(hasText(row, 'settings.group.experimental'), true)
@@ -7463,6 +7598,150 @@ test('older history pages filter off-branch turns at the event-window boundary',
   historySource.prepend(page, false)
   assert.equal(calls[1].entries.length, page.length)
   assert.equal(calls[1].hasMore, false)
+})
+
+test('a target history preview allowlists its branch and reprojects cached older pages', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const { filterHistoryEventEntries, installHistoryPrependFilter } = plugin.__chatlikeHistory
+  const event = (seq, type, data = {}) => ({ type: 'event', event: { seq, type, data } })
+  const page = [
+    event(1, 'turn/start', { turn: 1 }),
+    event(2, 'user/message', { id: 'u1' }),
+    event(3, 'assistant/message', { turn: 1, step: 1 }),
+    event(4, 'turn/end', { turn: 1 }),
+    event(5, 'turn/start', { turn: 2 }),
+    event(6, 'user/message', { id: 'u2' }),
+    event(7, 'assistant/message', { turn: 2, step: 1 }),
+    event(8, 'turn/end', { turn: 2 }),
+  ]
+  const preview = filterHistoryEventEntries(page, new Set([2]), new Set([1]))
+  assert.equal(preview.map(entry => entry.event.seq).join(','), '1,2,3,4')
+
+  const snapshot = { entries: [], hasMore: true }
+  const historySource = {
+    getSnapshot() { return snapshot },
+    prepend(entries, hasMore) {
+      snapshot.entries = [...entries, ...snapshot.entries]
+      snapshot.hasMore = hasMore
+    },
+    replace(entries, hasMore) {
+      snapshot.entries = entries
+      snapshot.hasMore = hasMore
+    },
+  }
+  const stopCurrent = installHistoryPrependFilter(historySource, new Set([1]))
+  historySource.prepend(page, false)
+  assert.equal(snapshot.entries.some(entry => entry.event.seq === 1), false)
+  const stopPreview = installHistoryPrependFilter(historySource, new Set(), new Set([1]))
+  assert.equal(snapshot.entries.map(entry => entry.event.seq).join(','), '1,2,3,4')
+  stopPreview()
+  stopCurrent()
+})
+
+test('a read-only history preview hides current-surface turns until it clears', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const { installHistoryPrependFilter } = plugin.__chatlikeHistory
+  const event = (seq, type, data = {}) => ({ type: 'event', event: { seq, type, data } })
+  const turnEntries = (turn, base) => [
+    event(base, 'turn/start', { turn }),
+    event(base + 1, 'user/message', { id: `u${turn}` }),
+    event(base + 2, 'assistant/message', { turn, step: 1 }),
+    event(base + 3, 'turn/end', { turn }),
+  ]
+  const turns = (entries) => {
+    const out = []
+    let current
+    for (const { event } of entries) {
+      if (event.type === 'turn/start') current = event.data.turn
+      else if (event.type === 'turn/end') current = undefined
+      if (event.type === 'user/message') out.push(current)
+      else if (event.type === 'assistant/message') out.push(event.data.turn ?? current)
+    }
+    return out
+  }
+  const snapshot = { entries: [...turnEntries(1, 0), ...turnEntries(2, 4)], hasMore: true }
+  const historySource = {
+    getSnapshot() { return snapshot },
+    prepend(entries, hasMore) {
+      snapshot.entries = [...entries, ...snapshot.entries]
+      snapshot.hasMore = hasMore
+    },
+    replace(entries, hasMore) {
+      snapshot.entries = entries
+      snapshot.hasMore = hasMore
+    },
+  }
+  const current = installHistoryPrependFilter(historySource, new Set(), undefined)
+  const preview = installHistoryPrependFilter(historySource, new Set(), new Set([1]))
+  assert.deepEqual(turns(snapshot.entries), [1, 1])
+  const cleared = installHistoryPrependFilter(historySource, new Set(), undefined)
+  assert.deepEqual(turns(snapshot.entries), [1, 1, 2, 2])
+  cleared()
+  preview()
+  current()
+})
+
+test('older pages loaded only for a read-only history preview are removed when it clears', () => {
+  let loaded
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }, { filename: 'client.js' })
+  const plugin = loaded.factory(() => reactStub())
+  const { installHistoryPrependFilter } = plugin.__chatlikeHistory
+  const event = (seq, type, data = {}) => ({ type: 'event', event: { seq, type, data } })
+  const turnEntries = (turn, base) => [
+    event(base, 'turn/start', { turn }),
+    event(base + 1, 'user/message', { id: `u${turn}` }),
+    event(base + 2, 'assistant/message', { turn, step: 1 }),
+    event(base + 3, 'turn/end', { turn }),
+  ]
+  const turns = (entries) => {
+    const out = []
+    let current
+    for (const { event } of entries) {
+      if (event.type === 'turn/start') current = event.data.turn
+      else if (event.type === 'turn/end') current = undefined
+      if (event.type === 'user/message') out.push(current)
+      else if (event.type === 'assistant/message') out.push(event.data.turn ?? current)
+    }
+    return out
+  }
+  const snapshot = { entries: turnEntries(2, 4), hasMore: true }
+  const historySource = {
+    getSnapshot() { return snapshot },
+    prepend(entries, hasMore) {
+      snapshot.entries = [...entries, ...snapshot.entries]
+      snapshot.hasMore = hasMore
+    },
+    replace(entries, hasMore) {
+      snapshot.entries = entries
+      snapshot.hasMore = hasMore
+    },
+  }
+  const current = installHistoryPrependFilter(historySource, new Set(), undefined)
+  const preview = installHistoryPrependFilter(historySource, new Set(), new Set([1]))
+  historySource.prepend(turnEntries(1, 0), false)
+  assert.deepEqual(turns(snapshot.entries), [1, 1])
+  const cleared = installHistoryPrependFilter(historySource, new Set(), undefined)
+  assert.deepEqual(turns(snapshot.entries), [2, 2])
+  assert.equal(snapshot.hasMore, true)
+  cleared()
+  preview()
+  current()
 })
 
 test('task lists and inline/display math round-trip through Tiptap-compatible markup', () => {
@@ -10482,8 +10761,69 @@ test('completion avoids remounting message actions and redundant visibility scan
   assert.ok(source.includes('}, UnfinishedTurnActions)'))
   assert.ok(source.includes('const runningStatusOnly = running === true && !fullVisibilityActive'))
   assert.ok(source.includes(
-    '[sessionId, hiddenKey, modelHiddenKey, nativeSettling, runningStatusOnly]',
+    '[sessionId, hiddenKey, historyPreviewKey, modelHiddenKey, nativeSettling, runningStatusOnly]',
   ))
   assert.ok(source.includes('// A settled root only needs to repair blocks with live fades.'))
   assert.ok(source.includes('root.contains(fade.block)'))
+})
+
+test('the live opening window drops replaced branch turns instead of leaving them above new ones', () => {
+  const react = { Fragment: Symbol('Fragment'), createElement: () => null }
+  let loaded
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry } } },
+    setTimeout,
+    clearTimeout,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const plugin = loaded.factory(() => react)
+  const { installHistoryPrependFilter } = plugin.__chatlikeHistory
+  const makeEntry = (seq, type, data) => ({ type: 'event', event: { type, seq, time: seq, data } })
+  const turnEntries = (turn, base) => [
+    makeEntry(base, 'turn/start', { turn }),
+    makeEntry(base + 1, 'user/message', { id: `u${turn}`, role: 'user', content: [] }),
+    makeEntry(base + 2, 'assistant/message', {
+      turn,
+      step: 1,
+      message: { id: `a${turn}`, role: 'assistant', content: [] },
+    }),
+    makeEntry(base + 3, 'turn/end', { turn }),
+  ]
+  const turnsOf = (entries) => {
+    const out = []
+    let currentTurn
+    for (const entry of entries) {
+      const event = entry.event
+      if (event.type === 'turn/start') currentTurn = event.data.turn
+      else if (event.type === 'turn/end') currentTurn = undefined
+      if (event.type === 'user/message') out.push(currentTurn)
+      else if (event.type === 'assistant/message') out.push(event.data.turn ?? currentTurn)
+    }
+    return out
+  }
+  let window = { entries: [...turnEntries(1, 0), ...turnEntries(2, 4)], hasMore: true }
+  const fakeSource = {
+    getSnapshot: () => window,
+    subscribe: () => () => {},
+    prepend(entries, hasMore) {
+      window = { entries: [...entries, ...window.entries], hasMore }
+    },
+    replace(entries, hasMore) {
+      window = { entries: entries.slice(), hasMore }
+    },
+    append(entry) {
+      window = { entries: [...window.entries, entry], hasMore: window.hasMore }
+    },
+  }
+  const first = installHistoryPrependFilter(fakeSource, new Set([2]), undefined)
+  // The opening snapshot is now filtered before DSH builds conversation nodes.
+  assert.deepEqual(turnsOf(window.entries), [1, 1])
+  // The user switches branch; the new replay turn arrives as a live append.
+  const replay = turnEntries(3, 8)
+  for (const entry of replay) fakeSource.append(entry)
+  const second = installHistoryPrependFilter(fakeSource, new Set([1, 2]), undefined)
+  // The replaced turns from the opening window disappear above the new turn.
+  assert.deepEqual(turnsOf(window.entries), [3, 3])
+  first()
+  second()
 })

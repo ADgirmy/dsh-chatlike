@@ -5,9 +5,15 @@
 ## 中文
 
 
+### 2.0.3 — 2026-12-29
+
+- **兼容 DSH 0.4.0。** 适配 DSH 0.4.0 的树视图浮层与工作区接口，并更新插件兼容范围。
+
+
+
 ### 2.0.2 — 2026-12-24
 
-- **富文本编辑器支持代码块内 Shiki 渲染。** 现在编辑器也会同步 DSH 的代码块 Shiki 渲染了。
+- **富文本编辑器支持代码块内 Shiki 高亮渲染。** 现在编辑器也会同步 DSH 的代码块 Shiki 渲染了。
 - **修复终止消息会导致按钮卡住的问题。** 现在终止消息不再会使按钮处于等待状态。
 
 
@@ -190,6 +196,10 @@
 ---
 
 ## English
+
+### 2.0.3 — 2026-12-29
+
+- **DSH 0.4.0 compatibility.** Adapted the tree view overlay and workspace APIs for DSH 0.4.0 and updated the plugin's compatibility range.
 
 ### 2.0.2 — 2026-12-24
 
